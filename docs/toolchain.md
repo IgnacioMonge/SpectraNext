@@ -219,6 +219,36 @@ Enable the Spectranext cartridge and the GDB server. The SDK and
 
 This is FuseX with Spectranext, not stock Fuse.
 
+### Setup
+
+Two switches and one folder. Either use the launcher, which sets both:
+
+```
+.\tools\fusex.ps1
+.\tools\fusex.ps1 -Tap ..\sampleboard\build\APPBOARD.tap
+```
+
+or click them once in the GUI (they persist in `%USERPROFILE%\fuse.cfg`):
+
+| What | Where | Note |
+| --- | --- | --- |
+| Cartridge on | `Options` → `Peripherals` → `General…` → checkbox **Spectranet** | The label still says Spectranet; the emulation is Spectranext, and `detect` reports Spectranext |
+| Debug server on | `Machine` → `Advanced (gdbserver) Debugger…` | Port 1337. Needed for `spx` over TCP and for `z88dk-gdb` |
+| Machine | `Machine` → `Select…` | `48` matches what the cart leaves the host in. `plus2a` / `plus3` match the hardware sessions |
+
+Command-line equivalents: `--spectranet`, `--gdbserver-enable`,
+`--gdbserver-port 1337`, `--machine 48`. Leave `Spectranet disable`
+unchecked; that switch simulates the cart's disable jumper.
+
+Paths on Windows (`compat/win32/paths.c` returns `%USERPROFILE%` as the
+config path):
+
+| Path | Role |
+| --- | --- |
+| `%USERPROFILE%\xfs` | The cart's `xfs://ram/`. Created on first run; `tools\deploy.ps1` copies builds here |
+| `%USERPROFILE%\fuse.cfg` | Saved settings |
+| `%USERPROFILE%\roms` | Extra ROMs. `spectranet.rom` ships with the install and needs no setup |
+
 ### What it emulates
 
 Read from the fork's sources 2026-08-17
