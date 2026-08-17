@@ -37,7 +37,7 @@ reach hardware at all. Three tiers, cheapest first:
 
 | Tier | Where | How | Cost per iteration |
 | --- | --- | --- | --- |
-| A | FuseX on the PC | Open the `.tap` from `build/` directly. `spx` over TCP and GDB also work here, no cable involved | seconds, zero risk |
+| A | FuseX on the PC | Drop the `.tap` in the RAMFS folder, or open it directly. `spx` over TCP and GDB also work here, no cable involved. Sockets, DNS, TLS, XFS and HTTP mounts are real; Wi-Fi management is stubbed (see below) | seconds, zero risk |
 | B | Real hardware | PC serves `serve\`; the Spectrum pulls with `%tapein` + `LOAD ""` | two typed commands |
 | C | Real hardware (later) | Wi-Fi **push**: a resident receiver on the Spectrum listens on TCP and writes XFS | one PC command, nothing typed on the Spectrum |
 
@@ -218,6 +218,45 @@ Enable the Spectranext cartridge and the GDB server. The SDK and
 `spx` use the same path as hardware (TCP instead of USB).
 
 This is FuseX with Spectranext, not stock Fuse.
+
+### What it emulates
+
+Read from the fork's sources 2026-08-17
+(`peripherals/nic/spectranext_controller.c`, `peripherals/fs/xfs.c`,
+`peripherals/security/`, `peripherals/spectranet.c`).
+
+| Surface | In FuseX |
+| --- | --- |
+| Detect (`$033B` bit 7) | Reads back inverted, so `detect == 1`: it presents as Spectranext, not classic Spectranet |
+| Sockets, W5100 | Real host sockets |
+| `GETHOSTBYNAME`, `$3EF0` op 5 | Real DNS (`getaddrinfo`) |
+| TLS on destination 443 | Real, mbedTLS on the host |
+| SSH on 22 | Implemented, with a host identity file |
+| XFS, `xfs://ram/` | Real, backed by a host folder |
+| HTTP / HTTPS mounts | Real requests (HEAD then GET) |
+| Host stdout (`$043B`) | Implemented |
+| GDB server | Port 1337, with `spx`-style file operations over the same link |
+
+Stubbed — the emulator has no radio:
+
+| `$3EF0` op | Stub behaviour |
+| --- | --- |
+| 0 controller status | Always operational, always "IP obtained", IPv4 = the host's |
+| 1 Wi-Fi scan | Always exactly one AP, named `spectranext` |
+| 2 scanned SSID | That one fake name |
+| 3 connect AP | Always succeeds; SSID and password ignored |
+| 4 disconnect | Flips the state variable only |
+
+So a Wi-Fi setup screen, a weak signal, a wrong password, a dropout, and
+real throughput cannot be exercised here. Everything else — including
+the exact HTTP mount used for hardware delivery — can.
+
+### RAMFS folder
+
+`File` → `Open Extra Folders` → `Spectranext RAMFS` opens the host
+folder that backs `xfs://ram/` (`<config path>/xfs`; the config path is
+created on first run). Dropping a build there is the emulator's whole
+delivery step: no HTTP server, nothing typed on the Spectrum.
 
 ## GDB
 
