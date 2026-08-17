@@ -114,6 +114,17 @@ or, against the HTTP server:
 
 ### Two-line mount after boot
 
+**`%save` and `%chmod` write to the *current slot*.** The loader ends on
+`%fs 3`, so a `%save "boot.zx"` right after running it lands on the TNFS
+server, not on the cart — confirmed by the file appearing in `serve\`.
+The `%chmod` commit then went over TNFS too and returned `Operation
+timeout`, because the XFS commit flag means nothing to a TNFS server.
+Always `%fs 0` before saving or committing anything meant for the cart.
+The same trap applies to anything an application saves.
+
+**`%save "name" LINE n` is accepted**, and the autostart line is really
+stored: the recovered `boot.zx` header carries line 20 as its start line.
+
 Confirmed on hardware 2026-08-18:
 
 - **`%load "file"` loads without running it.** `RUN` executes it. Proven

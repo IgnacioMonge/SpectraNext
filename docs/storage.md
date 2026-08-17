@@ -112,6 +112,10 @@ Read the flag from the SDK header rather than reusing `S_IFREG`.
   flag).
 - Paths carry no `0:` prefix. `%fs n` selects a slot, it does not
   mount.
+- Writes go to the **current slot**. Selecting a network mount and then
+  saving sends the file to that server, and an XFS commit
+  (`%chmod name, 32768`) aimed at a TNFS server just times out. Select
+  the target slot before writing.
 - Buffers passed to `READ` / `WRITE` follow the same rule as socket
   buffers: Spectrum RAM, `$4000+`, never the cart window
   `$0000–$3FFF` (`driver.md`).
