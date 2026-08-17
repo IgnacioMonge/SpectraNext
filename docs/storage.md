@@ -83,7 +83,15 @@ STAT_GID   0x04   STAT_CTIME    0x12
 STAT_SIZE  0x06   STAT_STRINGS  0x16
 ```
 
-`STAT_SIZE` is 4 bytes. `STAT_MODE` uses `S_IF*` bits: `S_IFREG`
+`STAT_SIZE` is 4 bytes. The three time fields are 4 bytes each. Nothing
+in these sources says whether the cart writes a real wall-clock value
+into `STAT_MTIME`, and no other surface reports time to the Z80 (checked
+2026-08-17: `api/syscalls`, `api/basic`, `api/ports`, the docs index,
+and `spectranet.inc`). If `STAT_MTIME` is real it is the only clock a
+program can read without opening a socket. Probe it before relying on
+it (`porting.md`, question 2).
+
+`STAT_MODE` uses `S_IF*` bits: `S_IFREG`
 `0x8000`, `S_IFDIR` `0x4000`, `S_IFLNK` `0xA000`, `S_IFSOCK` `0xC000`,
 mask `S_IFMT` `0xF000`. Permission bits are the usual `S_IRUSR`
 `0x0100` … `S_IXOTH` `0x0001`.

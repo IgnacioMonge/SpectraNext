@@ -23,8 +23,8 @@ Nothing else is a target.
 | RX ring fed by polling a UART port | `POLLFD` then `RECV` | Ring can stay as the parser's buffer, fed by `RECV` |
 | "one send writes the whole buffer" | `SEND` returns `0…len` | Caller loops on the tail |
 | Blocking-free reads | `RECV` and `ACCEPT` **block** | Poll first, always |
-| SNTP over the modem (`AT+CIPSNTP*`) | No documented time source | Absolute timestamps lose their source |
-| esxDOS / NextZXOS RTC via `RST 8` | Same | Same |
+| SNTP over the modem (`AT+CIPSNTP*`) | No time syscall. Read `Date:` from an HTTP response over the socket instead | ~40 bytes of parsing replaces the AT dialogue |
+| esxDOS / NextZXOS RTC via `RST 8` | Same. No RTC is exposed to the Z80 | Same |
 | Own NMI handler | Forbidden. Magic is their NMI | Treat NMI as a hard pause |
 | 128K RAM banks | Assume unavailable (`memory.md`) | 48K budget only |
 | Next hardware: NextRegs, Layer 2, sprites, Next UART, `.nex` | Not this machine (`identity.md`) | Not a port. A different product |
@@ -125,7 +125,7 @@ measurement or an SDK read, not a guess.
 | # | Question | Blocks |
 | --- | --- | --- |
 | 1 | `LSEEK`, `READDIR` entry layout, `SETMOUNTPOINT`, `RENAME`, `VPOLL` registers | File pickers, random access, save slots |
-| 2 | Any time source at all (RTC, HTTP date, `$3EF0` extension) | IRC timestamps, MQTT presence, dated saves |
+| 2 | Does `STAT` report a real `STAT_MTIME` on a file the cart just created? (probe: create on XFS RAM, `stat`, compare) | Whether wall-clock time is readable without a socket. **Answered so far:** no syscall, no `%` command, no port, no jump-table entry reports time; the fallback is `Date:` from an HTTP response. TLS CA checking implies the controller itself has a clock |
 | 3 | `SEND` / `RECV` throughput, latency, and max bytes per call | Game loop budget, scroll rate, chunk sizes |
 | 4 | Does host `$7FFD` banking work after cart init? (`memory.md`) | Whether a port may exceed 48K |
 | 5 | What Magic / NMI restores on return (registers, screen, paging) | Whether a paused app resumes correctly |
