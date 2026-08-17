@@ -38,7 +38,7 @@ reach hardware at all. Three tiers, cheapest first:
 | Tier | Where | How | Cost per iteration |
 | --- | --- | --- | --- |
 | A | FuseX on the PC | Drop the `.tap` in the RAMFS folder, or open it directly. `spx` over TCP and GDB also work here, no cable involved. Sockets, DNS, TLS, XFS and HTTP mounts are real; Wi-Fi management is stubbed (see below) | seconds, zero risk |
-| B | Real hardware | PC serves `serve\` over TNFS (read-write) or HTTP (read-only); the Spectrum pulls with `%tapein` + `LOAD ""` | two typed commands |
+| B | Real hardware | PC serves `serve\` over TNFS (read-write) or HTTP (read-only); the cart mounts it at power-on and the Spectrum pulls with `%tapein` + `LOAD ""` | two typed commands, none for the mount |
 | C | Real hardware (later) | Wi-Fi **push**: a resident receiver on the Spectrum listens on TCP and writes XFS | one PC command, nothing typed on the Spectrum |
 
 Tier C is the BridgeZX equivalent. It cannot exist before the driver and
@@ -112,68 +112,59 @@ or, against the HTTP server:
 %fs 3
 ```
 
-### Two-line mount after boot
+### Mounting at power-on, with no typing
 
-**`%save` and `%chmod` write to the *current slot*.** The loader ends on
-`%fs 3`, so a `%save "boot.zx"` right after running it lands on the TNFS
-server, not on the cart — confirmed by the file appearing in `serve\`.
-The `%chmod` commit then went over TNFS too and returned `Operation
-timeout`, because the XFS commit flag means nothing to a TNFS server.
-Always `%fs 0` before saving or committing anything meant for the cart.
-The same trap applies to anything an application saves.
+Working on hardware 2026-08-18: power on, and the cart mounts the PC by
+itself. Four requirements, and all four matter.
 
-**`%save "name" LINE n` is accepted**, and the autostart line is really
-stored: the recovered `boot.zx` header carries line 20 as its start line.
+**1. The program needs an autostart line.** `LINE n` is what makes a
+`.zx` execute; without it `%load` reads the file into memory and stops,
+which is why an earlier loader looked like a failed mount. `%save` does
+accept the clause and really stores it — the header of the recovered file
+carries line 20 as its start line.
 
-Confirmed on hardware 2026-08-18:
+**2. It must be saved from `%fs 0`.** `%save` and `%chmod` write to the
+*current slot*, and this loader ends on `%fs 3`, so saving right after
+running it lands the file on the TNFS server instead of the cart —
+confirmed by the file turning up in `serve\`. The follow-up `%chmod`
+commit then travelled over TNFS as well and returned `Operation timeout`,
+since the XFS commit flag means nothing to a TNFS server. The same trap
+will catch anything an application saves.
 
-- **`%load "file"` loads without running it.** `RUN` executes it. Proven
-  by the missing `PAUSE`: with `%load` there was no wait at all, and
-  after `RUN` the program paused, flashed the border blue (cart network
-  activity) and loaded the TAP.
-- Wi-Fi is already connected when the launcher appears, so mount failures
-  here were never a timing problem.
-- The `FS not mounted` right after `%load` fits the `.zx` carrying the
-  state it was saved with: slot 3 was current at save time, and slot 3 is
-  not mounted after a reboot. Save from `%fs 0`.
+**3. Commit only the first time.** `%chmod name, 32768` moves a new file
+from RAM to flash. Once the path is in flash, `%save` writes it in place,
+and committing again answers `I/O Error`.
 
-Other facts from the same session:
+**4. Autoboot must be on**, in the launcher's Filesystem Mounts, for the
+local XFS. That toggle is what runs the flash `boot.zx`. Turning it off
+leaves the machine booting into BASIC with nothing at all, and there is no
+launcher left to turn it back on from.
 
-- A saved mount applied at boot can leave the slot half-mounted, so a
-  later manual `%mount` reports `FS already in use` or I/O. Keep saved
-  network mounts **off**.
-- **Autoboot cannot run your `boot.zx`.** ROMFS shadows flash
-  (`cart.md`), and the launcher already occupies that name, so a flash
-  `boot.zx` is invisible at boot. The Filesystem Mounts autoboot toggle
-  is the *launcher's*: turning it off leaves the machine booting to BASIC
-  with nothing.
-
-So the loop costs two lines after boot — `%load "boot.zx"` then `RUN` —
-with this program on XFS slot 0:
+The program:
 
 ```
- 10 %umount 3
- 20 %mount 3, "tnfs://192.168.0.211/"
- 30 %fs 3
- 40 %cat
- 50 %tapein "app.tap"
- 60 LOAD ""
+ 10 REM montaje
+ 20 PAUSE 150
+ 30 %umount 3
+ 40 %mount 3, "tnfs://192.168.0.211/"
+ 50 %fs 3
+ 60 %cat
 ```
 
 ```
 %fs 0
-%save "boot.zx"
+%save "boot.zx" LINE 20
 %chmod "boot.zx", 32768
 ```
 
 `%umount 3` first clears a half-mounted slot; on an empty slot it says
-"Filesystem not mounted", which is harmless. The `%cat` at line 40 is the
-proof: files listed means mounted. If not, `RUN` again — no reboot, no
-power cycle. `%chmod` with 32768 is the XFS commit flag, so the file
-survives power-off (`cart.md`).
+"Filesystem not mounted", which is harmless. `%cat` is the visible proof:
+files listed means mounted. If not, `RUN` again — no reboot needed. Wi-Fi
+is already up when the launcher appears, so the `PAUSE` is only a small
+margin for the cart's own start-up, not a wait for the network.
 
-Save the program from `%fs 0`, so the `.zx` does not carry slot 3 as its
-current filesystem.
+Add `%tapein "app.tap"` and `LOAD ""` at the end if the same program
+should also start the build.
 
 ```
 .\tools\deploy.ps1 ..\MirrorShift\build\MIRSHIFT.tap

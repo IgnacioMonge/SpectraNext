@@ -40,21 +40,21 @@ New-NetFirewallRule -DisplayName 'Spectranext HTTP 8000' -Direction Inbound `
 Serving from the PC to itself never exercises that rule, so a local 200,
 or a passing `tools\tnfs_probe.py`, proves the server and not the path.
 
-Boot behaviour, confirmed 2026-08-18. Wi-Fi is **already connected** when
-the launcher appears, so mount failures are not a timing problem — an
-earlier note here claiming otherwise was wrong. The real cause: **`%load`
-loads a program without running it**; `RUN` executes it. With `%load`
-there was no `PAUSE` at all; after `RUN` the program paused, flashed the
-border blue (cart network activity) and loaded the TAP. The `FS not
-mounted` right after `%load` fits the `.zx` restoring slot 3, current when
-the file was saved, so save from `%fs 0`.
+**Boot mount, working 2026-08-18: power on and the cart mounts the PC by
+itself.** `boot.zx` on XFS slot 0, saved with `LINE 20`, committed once,
+and autoboot on for the local XFS in the launcher's Filesystem Mounts.
 
-Autoboot cannot reach a flash `boot.zx`: ROMFS shadows flash and the
-launcher owns that name; turning the Filesystem Mounts autoboot off just
-leaves the machine in BASIC with nothing.
+Two earlier notes here were wrong and are corrected in `toolchain.md`:
+Wi-Fi timing was never the cause (it is already connected when the
+launcher appears), and ROMFS does not shadow the file (`%load "boot.zx"`
+resolves to ours, so the firmware has no `boot.zx`). The real cause of the
+original failure was the missing `LINE`: without an autostart line a `.zx`
+loads and sits there.
 
-**Daily loop, working end to end:** `%load "boot.zx"` then `RUN`
-(`toolchain.md`).
+Traps confirmed: `%save` and `%chmod` write to the **current slot**, so a
+save after this loader lands on the TNFS server (`Operation timeout` on the
+commit); and a second commit of a path already in flash answers
+`I/O Error`, because `%save` writes flash paths in place.
 
 `%fsconfig` missing. Filesystem Mounts is in the **launcher**, not
 Magic. `%browser` only from `%fs 0`. `%fs` does not mount.
