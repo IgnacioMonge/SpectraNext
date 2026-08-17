@@ -40,6 +40,11 @@ New-NetFirewallRule -DisplayName 'Spectranext HTTP 8000' -Direction Inbound `
 Serving from the PC to itself never exercises that rule, so a local 200,
 or a passing `tools\tnfs_probe.py`, proves the server and not the path.
 
+Boot-time network mounts are unreliable by design: they are applied
+before Wi-Fi is up, nothing retries them, and a half-applied mount then
+blocks the manual one. Keep them off; mount from a `boot.zx` on XFS
+slot 0 with autoboot (`toolchain.md`).
+
 `%fsconfig` missing. Filesystem Mounts is in the **launcher**, not
 Magic. `%browser` only from `%fs 0`. `%fs` does not mount.
 `%aload` needs `CODE` addr. TAP = `%tapein` then `LOAD ""`.
