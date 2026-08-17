@@ -22,11 +22,82 @@ In CMake, `spectranext_sdk_init()` must run **before** `project()`.
 After `source.ps1`: `SPECTRANEXT_SDK_PATH`, `ZCCTARGET=zx`, `z88dk`
 and `spx` on `PATH`.
 
+## Development loop
+
+Policy for this workspace, not a vendor limitation:
+
+- **The cart is never removed.** Insertion wear and powered-insertion
+  accidents damage both the cart and the edge connector.
+- **No USB-C to the cart while the Spectrum is powered.** Tying a
+  Spectrum's ground to a PC's through a USB cable invites shorts and
+  supply overload.
+
+So the hardware path is **Wi-Fi pull only**, and most iterations never
+reach hardware at all. Three tiers, cheapest first:
+
+| Tier | Where | How | Cost per iteration |
+| --- | --- | --- | --- |
+| A | FuseX on the PC | Open the `.tap` from `build/` directly. `spx` over TCP and GDB also work here, no cable involved | seconds, zero risk |
+| B | Real hardware | PC serves `serve\`; the Spectrum pulls with `%tapein` + `LOAD ""` | two typed commands |
+| C | Real hardware (later) | Wi-Fi **push**: a resident receiver on the Spectrum listens on TCP and writes XFS | one PC command, nothing typed on the Spectrum |
+
+Tier C is the BridgeZX equivalent. It cannot exist before the driver and
+the XFS shim do (`driver.md`, `storage.md`), which makes it the first
+useful program built on them rather than a prerequisite.
+
+### Tier B, in practice
+
+PC, once per boot:
+
+```
+.\tools\serve.ps1
+```
+
+It resolves the LAN address itself, binds `0.0.0.0`, serves `serve\`,
+and refuses to be quiet about a missing firewall rule. One-time, in an
+**elevated** shell:
+
+```
+New-NetFirewallRule -DisplayName 'Spectranext HTTP 8000' -Direction Inbound `
+  -Action Allow -Protocol TCP -LocalPort 8000 -RemoteAddress 192.0.2.0/24 -Profile Any
+```
+
+Requests from the PC itself never touch that rule, so "it works in my
+browser" proves nothing about the Spectrum.
+
+Spectrum, once per session (after a reset):
+
+```
+%mount 3, "http://192.0.2.211:8000/"
+%fs 3
+```
+
+PC, after every build — agent-callable:
+
+```
+.\tools\deploy.ps1 ..\sampleboard\build\APPBOARD.tap
+```
+
+Spectrum, per build:
+
+```
+%tapein "app.tap"
+LOAD ""
+```
+
+The served name is constant and the mount fetches on open, so nothing
+above changes between builds. If the cart ever serves a stale image,
+deploy under a different name rather than fighting caches.
+
+An agent's whole job in this loop is: build, `deploy.ps1`, tell the
+human to press the two keys. Nothing on the Spectrum can be automated
+from the PC until tier C exists.
+
 ## Delivery
 
 The cart stays in the Spectrum edge connector. USB-C on the cart is
-a **second** plug, for the PC. You do not pull the cart out to use
-`spx`. For GDB / a parked cable, leave USB-C connected.
+a **second** plug, for the PC. It is not used on hardware in this
+workspace (see the policy above); `spx` over TCP against FuseX is.
 
 There is no BridgeZX here. BridgeZX writes an **SD** over Wi-Fi.
 This cart’s disk is **XFS**. Two official ways to get a TAP onto
@@ -120,7 +191,9 @@ is acceptable once Filesystem Mounts has the HTTP URL saved.
 
 ### USB `spx` (FuseX, GDB, persist)
 
-`spx` writes XFS over USB CDC on hardware, TCP on FuseX.
+`spx` writes XFS over USB CDC on hardware, TCP on FuseX. **Hardware USB
+is out of policy here**; treat this subsection as the FuseX path plus
+the reference for what USB would do.
 
 ```
 spx put build/app.tap /app.tap
