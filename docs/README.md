@@ -17,8 +17,8 @@ page disagrees with those sources, this canon wins.
 | [storage.md](storage.md) | ROM jump-table VFS ABI. Files, dirs, handles. |
 | [cart.md](cart.md) | Detect, `$3EF0`, TLS/SSH ports, XFS, stdout. |
 | [toolchain.md](toolchain.md) | SDK, `spx`, FuseX, GDB. |
-| [driver.md](driver.md) | **Ours:** comms driver contract. Not vendor text. |
-| [porting.md](porting.md) | **Ours:** what an existing ZX program must give up and satisfy. |
+| [driver.md](driver.md) | **Ours:** comms backend contract, seam, and build variables. Not vendor text. |
+| [porting.md](porting.md) | **Ours:** what a consumer tree must give up and satisfy. |
 | [status.md](status.md) | Last hardware session. |
 
 Sockets and files are both 8-bit handles in `A`, in different
