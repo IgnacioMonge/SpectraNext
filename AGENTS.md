@@ -22,6 +22,10 @@ Read `docs/README.md`, then the file for the surface you touch
 - File ABI: file fd also in **A**, different namespace. `VCLOSE`, not
   `CLOSE`. See `docs/storage.md`. No esxDOS, no SD.
 - Porting an existing ZX program: read `docs/porting.md` first.
+- Never propose pulling the cart or plugging USB-C into it while the
+  Spectrum is powered. Hardware delivery is Wi-Fi pull:
+  `tools\serve.ps1` + `tools\deploy.ps1`. FuseX first, hardware second.
+  See `docs/toolchain.md`.
 - Do not implement product code until the user asks to implement **here**.
 
 Canon: `docs/`.
