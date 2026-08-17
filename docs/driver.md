@@ -1,51 +1,157 @@
-# Driver (ours)
+# Comms backend (ours)
 
-Not vendor documentation. Device facts stay in the other `docs/`
-files. This is the contract a comms module in this tree must keep.
+Not vendor documentation. Device facts stay in the other `docs/` files.
+This is the contract for the Spectranext comms layer.
 
 Status: **specified**. No code yet.
 
-## Layer
+## What this is
 
-Replaces UART + ESP-AT as one capability. Same dependency position.
-Does not imitate the UART API.
+A third network backend beside the two UART ones, selected by build
+variables and compiled into an existing tree. Same dependency position
+as `asm/uart/divmmc_uart.asm` and `asm/uart/next_uart.asm`.
+
+Not a per-application rewrite. Not a fork. Not a vtable.
+
+## Where the seam goes
+
+The two UART backends differ at a **byte pipe** (`platform/uart.h`:
+`spectrum_uart_read`, `_ready`, `_send_bytes`). Everything above them,
+including the whole ESP-AT layer, is shared.
+
+That seam does not extend to this cart. There is no character port to
+poll: `SEND` and `RECV` are jump-table calls with a length, `RECV`
+**blocks**, and arrival is reported by `POLLFD`. A
+`spectrum_uart_read()` emulated over `RECV` would be a lie that costs a
+buffer and a state machine to maintain.
+
+So the Spectranext seam sits one layer up, at the existing
+`transport/link.h` surface:
 
 ```
-application / session / protocol     each program
+application / session / protocol / framing      unchanged
         |
-framing (lines, MQTT, …)             each program
+link.h   spectrum_net_*                          <-- backend seam
         |
-cart driver                          one TCP, jump table
-        |
-ROM jump table
+   +----+--------------------------+
+   |                              |
+esp_at.c + uart.h                spxn (jump table)
++ asm/uart/<divmmc|next>          + adapter
+NET_BACKEND=esp_at               NET_BACKEND=spectranext
+        |                              |
+UART byte pipe                   ROM jump table
 ```
 
-The driver owns detect, DNS, listen / accept / connect, poll, send,
-recv, close, and the two internal fds.
+The backend owns detect, DNS, listen / accept / connect, poll, send,
+recv, close, and the two internal fds. It does not own MQTT, game wire,
+chat, reconnection policy, `+IPD`, UART, NextRegs, or an RX ring.
 
-The driver does not own MQTT, game wire, chat, reconnection policy,
-`+IPD`, UART, NextRegs, or an RX ring.
+It does not own **files** either. VFS is a separate surface with its own
+handles (`storage.md`).
 
-It does not own **files** either. VFS is a separate surface with its
-own handles (`storage.md`); a storage shim, if a port needs one, is a
-sibling of this driver, not a member of it.
+## Two seams, not one
 
-`link.h` (and every other app transport) stays **above** this driver.
-Its *responsibility* does not move. Its *implementation* cannot stay
-as-is: UART, AT, ESP timing, and “one send writes the whole buffer”
-all go away.
+A comms backend alone does not boot an application on this cart. The
+existing trees load their overlay atlas, data file, config, and saved
+games through esxDOS `RST 8`, and esxDOS goes away with the edge
+connector (`identity.md`). Storage is a second, independent selection.
 
-## Layout
+| Seam | Variable | Values |
+| --- | --- | --- |
+| Network | `NET_BACKEND` | `esp_at` (default), `spectranext` |
+| UART flavour | `UART_BACKEND` | `divmmc` (default), `next` — only meaningful when `NET_BACKEND=esp_at` |
+| Storage | `FS_BACKEND` | `esxdos` (default), `xfs` |
 
+`NET_BACKEND=spectranext` with `FS_BACKEND=esxdos` builds, links, and
+then fails on the first overlay load. The tree's Makefile rejects that
+pair.
+
+## Build variables and defines
+
+```make
+NET_BACKEND ?= esp_at
+FS_BACKEND  ?= esxdos
+SPXN_DIR    ?= C:/src/SpectraNext/driver
 ```
-C:\src\SpectraNext\
-  driver\          this module
-  <app>\           one program per folder, links driver/
-```
 
-Do not add a Spectranext backend inside sampleboard, Sampleport, or
-any other existing tree. No vtables. No UART dual-stack. A second
-shared piece is extracted only after two ports show real duplication.
+Defines follow the existing prefix, passed to both `zcc` and the
+standalone assembler as `SAMPLEPORT_NEXT` already is:
+
+| Define | Set when |
+| --- | --- |
+| `SAMPLEPORT_SPECTRANEXT` | `NET_BACKEND=spectranext` |
+| `SAMPLEPORT_FS_XFS` | `FS_BACKEND=xfs` |
+| `SAMPLEPORT_SDCC_IY` | unchanged, always |
+| `SAMPLEPORT_NEXT` | unchanged, and **never** together with `SAMPLEPORT_SPECTRANEXT` — `#error` on both |
+
+Sources, by selection:
+
+| Selection | Adds | Drops |
+| --- | --- | --- |
+| `NET_BACKEND=spectranext` | `$(SPXN_DIR)/spxn.asm`, `$(SPXN_DIR)/adapters/<family>_link.c` | `transport/esp_at.c`, `platform/uart.h` users, `asm/uart/*_uart.asm`, AT preflight, baud recovery |
+| `FS_BACKEND=xfs` | `$(SPXN_DIR)/xfs.asm` + the tree's own loader variant | `asm/esxdos/*` |
+
+The tree keeps `transport/link.h` verbatim. It is the contract, not a
+file to edit.
+
+## Compatibility surface
+
+The driver exports product-neutral `spxn_*`. One adapter per tree
+family implements the existing `spectrum_net_*` names on top, so
+application and session code is untouched. Both chess-runtime trees
+share one adapter because they share the symbol set.
+
+| Existing symbol | Spectranext backend |
+| --- | --- |
+| `spectrum_net_start_uart` | detect (`== 1`) + controller status; no baud, no AT |
+| `spectrum_net_preflight_run` | `$3EF0` op 0: controller + Wi-Fi state + IPv4. Returns the existing `PREFLIGHT_*` codes |
+| `spectrum_net_last_ip` | IPv4 from op 0, **host** order, rendered into the same low-RAM text buffer |
+| `spectrum_net_connect_host` | `GETHOSTBYNAME` → `CONNECT` |
+| `spectrum_net_listen` | `SOCKET` / `BIND` / `LISTEN` |
+| `spectrum_net_wait_pc_connect` | poll for `POLLCON` → `ACCEPT`; listener closed after |
+| `spectrum_net_read_payload` | `POLLFD` → `RECV` into the tree's existing ring, then the tree's own line/payload parser |
+| `spectrum_net_send_text` | `SEND` in a loop until the tail is gone |
+| `spectrum_net_send_ping` | same loop, protocol unchanged |
+| `spectrum_net_background_drain` | `POLLFD`, then `RECV` only on `POLLIN` |
+| `spectrum_net_payload_scratch`, `_payload_flags`, `_link_activity` | unchanged semantics, backed by the adapter's own state |
+| `spectrum_net_sync_time` | **unsupported**. Returns failure; callers already treat that as "no clock" |
+| `mqtt_abort_stream_mode` | no-op. There is no `CIPMODE` to leave |
+| `spectrum_net_mqtt_*` | unchanged. MQTT is bytes over the socket, port 1883 plaintext |
+
+## What the backend absorbs
+
+These are the reasons the seam is at `link.h` and not lower. Each one is
+hidden inside the adapter so no session code changes:
+
+1. **Short send.** `SEND` returns `0…len`. `send_text` loops.
+2. **Poll before recv.** `RECV` blocks; the adapter never calls it
+   without `POLLIN`.
+3. **Drain before hangup.** `POLLIN|POLLHUP` drains first, then reports
+   the close.
+4. **Accept gating.** `ACCEPT` blocks unless `POLLCON` was seen.
+5. **One listener.** v0 closes it after `ACCEPT`; a second session
+   calls `listen` again.
+6. **Paging.** `HLCALL` / `IXCALL` page in and out per call. No public
+   function leaves the cart in.
+7. **No AT dialogue.** Preflight, prompts, guard waits, and baud
+   recovery collapse into two jump-table calls.
+
+## What leaks upward
+
+A build flag cannot hide these. They are product decisions, and the
+tree must answer them before its first Spectranext build:
+
+| Leak | Consequence |
+| --- | --- |
+| 48K only; assume no host banking (`memory.md`) | A tree that needs 128K has no Spectranext build |
+| No time source (`porting.md` q2) | Absolute timestamps unavailable; relative clocks fine |
+| TLS only on destination 443 | No MQTT 8883, no IRC 6697 |
+| Storage is XFS; HTTP mounts read-only | Config and saves need the RAM layer plus commit |
+| NMI belongs to the cart | No own NMI handler; Magic is a hard pause |
+| Foreground only | No jump-table call from an ISR |
+
+Refuse at compile time (`#error`) or return the existing failure code.
+Do not emulate.
 
 ## Target
 
@@ -57,8 +163,8 @@ v0 supports **Spectranext only** (`detect == 1`).
 | `0` | Classic Spectranet seen. Not a supported target. `connect` / `listen` return `SPXN_ENOTSUP`. |
 | `-1` | No cartridge. Same: no TCP. |
 
-Do not advertise classic Spectranet compatibility until a TAP has
-been run on that hardware.
+Do not advertise classic Spectranet compatibility until a TAP has been
+run on that hardware.
 
 ## State
 
@@ -69,10 +175,6 @@ CLOSED ──listen──► LISTENING ──accept──► CONNECTED
 CLOSED ──connect─► CONNECTED
 any    ──close───► CLOSED
 ```
-
-v0 **closes the listener after a successful `ACCEPT`**. `poll` then
-always refers to the connection. A later session calls `listen`
-again.
 
 Illegal calls return `SPXN_EBADSTATE` and change nothing:
 
@@ -98,33 +200,32 @@ C uses `int16_t`. `0` is success except `detect`, `poll`, `send`, and
 | `SPXN_ENOTSUP` | `-4` | Not Spectranext, or API not in v0 |
 | `SPXN_EPOLLIN` | `-5` | `recv` without `POLLIN` |
 
-If `SOCKET` succeeds and a later `BIND`, `LISTEN`, or `CONNECT`
-fails, the driver `CLOSE`s that fd before returning. No leaked
-handle.
+If `SOCKET` succeeds and a later `BIND`, `LISTEN`, or `CONNECT` fails,
+the driver `CLOSE`s that fd before returning. No leaked handle.
 
 `close` is valid from every state, including `CLOSED`. It closes
-whichever of listen-fd and conn-fd are open, then enters `CLOSED`.
-A failed `CLOSE` from the ROM still forgets the fd: the handle is
-unusable and must not be reused.
+whichever of listen-fd and conn-fd are open, then enters `CLOSED`. A
+failed `CLOSE` from the ROM still forgets the fd: the handle is unusable
+and must not be reused.
 
 ## Stream
 
-`send` may return `0 … len`. A short send is success, not an error.
-The application adapter must finish the remainder.
+`send` may return `0 … len`. A short send is success, not an error. The
+adapter finishes the remainder.
 
 `recv` is called only when `poll` has `POLLIN`. Otherwise the driver
 returns `SPXN_EPOLLIN` and does **not** call `RECV` (which blocks).
 
-If `poll` returns `POLLIN|POLLHUP`, drain with `recv` first, then
-treat hangup. Do not `close` while unread data is flagged.
+If `poll` returns `POLLIN|POLLHUP`, drain with `recv` first, then treat
+hangup. Do not `close` while unread data is flagged.
 
 `accept` is called only when `poll` has `POLLCON`. Otherwise
 `SPXN_EBADSTATE` (do not call blocking `ACCEPT`).
 
 ## Ports
 
-`connect` is raw TCP. It rejects destination **22** always, and
-**443** on Spectranext (`SPXN_EPORT`).
+`connect` is raw TCP. It rejects destination **22** always, and **443**
+on Spectranext (`SPXN_EPORT`).
 
 TLS on 443 is a later, explicit entry. SSH (22) is out.
 
@@ -135,9 +236,9 @@ TLS on 443 is a later, explicit entry. SSH (22) is out.
 
 Foreground only. Not from an ISR. Not from NMI. Not reentrant.
 
-`HLCALL` / `IXCALL` page the cart in and `PAGEOUT` on return. The
-driver does **not** `PAGEIN` around each public call. After every
-public function the cart is out.
+`HLCALL` / `IXCALL` page the cart in and `PAGEOUT` on return. The driver
+does **not** `PAGEIN` around each public call. After every public
+function the cart is out.
 
 Hostname, IPv4 buffer, and send/recv buffers must:
 
@@ -163,8 +264,8 @@ titles). Public symbols are the usual SDCC `_name`.
 | Alternate set | Not used by the driver |
 | Interrupts | Unchanged (no `DI`/`EI` in v0) |
 
-ASM next to the jump table may use carry / `A` as the ROM does. The
-C wrapper is the only public convention.
+ASM next to the jump table may use carry / `A` as the ROM does. The C
+wrapper is the only public convention.
 
 ```c
 int16_t spxn_detect(void);
@@ -181,21 +282,38 @@ void    spxn_close(void);
 `detect` returns `1` / `0` / `-1` as in `cart.md`, not the `SPXN_*`
 table.
 
-`resolve` writes four **big-endian** IPv4 bytes (`GETHOSTBYNAME`).
-Do not use `$3EF0` op 5 here.
+`resolve` writes four **big-endian** IPv4 bytes (`GETHOSTBYNAME`). Do
+not use `$3EF0` op 5 here.
 
 `poll` returns `0` if idle, or the wiki flag bits (`POLLCON=1`,
 `POLLHUP=2`, `POLLIN=4`, `POLLNVAL=128`), or a negative `SPXN_*`.
 In `LISTENING` it polls the listen fd; in `CONNECTED`, the conn fd.
 
-`send` / `recv` return the byte count (`0…len`) or a negative
-`SPXN_*`.
+`send` / `recv` return the byte count (`0…len`) or a negative `SPXN_*`.
 
 Do not link `libsocket` in v0. The body is an ASM jump-table shim.
 
+## Layout and source of truth
+
+```
+C:\src\SpectraNext\
+  driver\
+    spxn.asm            jump-table shim, spxn_* only
+    spxn.h
+    xfs.asm             VFS shim (storage.md), optional per tree
+    adapters\
+      <family>_link.c   spectrum_net_* on top of spxn_*
+    proof\              the standalone TAP below
+```
+
+This tree is the single source. Consuming trees reference it with
+`SPXN_DIR`. No copy, no vendoring, no submodule, no second definition of
+`spxn_*` anywhere.
+
 ## First proof
 
-A TAP that exercises **both** guest and host, not one path:
+Before any tree is touched, a standalone TAP in this workspace that
+exercises **both** guest and host, not one path:
 
 - `detect == 1`
 - `resolve` + `connect`
@@ -208,13 +326,30 @@ A TAP that exercises **both** guest and host, not one path:
 - cart paged out after every API return
 - size and symbols from the `.map`
 
-Run on FuseX, then on hardware. `spx put` is how the TAP is loaded.
-It does not, by itself, prove the driver.
+Run on FuseX, then on hardware. `spx put` is how the TAP is loaded. It
+does not, by itself, prove the driver.
 
 No game, no MQTT, no `link.h` in that TAP.
 
-## After the TAP
+## Integration, per tree
 
-One application port, with its **own** adapter on top of this API.
-Only after a second port, extract another shared piece if the two
-adapters actually duplicate.
+Only after the proof TAP passes on hardware, and only with explicit
+authorization for that tree:
+
+1. Add the three variables and the two defines to its Makefile;
+   `#error` on `NEXT` + `SPECTRANEXT` together.
+2. Add the family adapter and `spxn.asm` to the source lists under
+   `NET_BACKEND=spectranext`; drop `esp_at.c` and `asm/uart/*`.
+3. Add the `xfs` storage variant beside the existing `esxdos` one; make
+   the Makefile reject `spectranext` + `esxdos`.
+4. Keep `transport/link.h` unchanged. If a symbol cannot be honoured,
+   it returns the existing failure code — the header does not grow a
+   Spectranext branch.
+5. Prove it with that tree's own two-instance session test, on
+   hardware, before the second tree starts.
+
+Edits inside an application tree are limited to build variables, source
+lists, storage backend files, and `#ifdef` guards at the seam. Rules,
+UI, session, and protocol code do not change. If a port seems to need
+more than that, the seam is in the wrong place — fix the seam, not the
+tree.

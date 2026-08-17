@@ -1,10 +1,15 @@
 # Porting requirements
 
-What an existing ZX program must satisfy to run on this cart, and what
-it must give up. Device facts stay in the other `docs/` files; this file
-is the checklist that sits between them and an application folder.
+What an existing ZX program must satisfy to gain a Spectranext build,
+and what it must give up. Device facts stay in the other `docs/` files;
+this file is the checklist that sits between them and a product tree.
 
-A port targets **Classic 48K on the cart**: `ORG $4000+`, z88dk newlib
+A Spectranext build is a **backend selection**, not a rewrite: the tree
+keeps its rules, UI, session, and protocol code and swaps its network
+and storage backends by build variable (`driver.md`). This file lists
+what that swap cannot hide.
+
+The target is **Classic 48K on the cart**: `ORG $4000+`, z88dk newlib
 `zx`, jump-table comms (`sockets.md`), VFS storage (`storage.md`).
 Nothing else is a target.
 
@@ -33,10 +38,11 @@ UI, rendering, input, fonts, game rules, line parsers, framing, and the
 the same brokers, so cross-play with existing builds is preserved. The
 work is under the transport and storage seams, not in the product.
 
-## Rules an application adapter must keep
+## Rules the backend adapter must keep
 
-The driver (`driver.md`) owns one TCP connection and nothing else.
-Everything below is the application's side of that contract.
+The driver (`driver.md`) owns one TCP connection and nothing else. The
+family adapter absorbs items 1–4 and 9 so no session code changes; the
+rest are properties the tree must already satisfy.
 
 1. `poll` before `recv`. No `POLLIN`, no `recv`.
 2. `POLLIN|POLLHUP` → drain first, then treat hangup. Do not `close`
@@ -81,11 +87,12 @@ is what makes a file survive power-off. No BridgeZX, no SD copy.
 
 ## Readiness checklist
 
-A candidate is ready to port when all of these are true:
+A tree is ready for a Spectranext build when all of these are true:
 
 - [ ] Classic 48K build exists and fits without 128K banks
 - [ ] Resident image and all buffers live at `$4000+`
-- [ ] Transport is behind one seam (a header, not scattered calls)
+- [ ] Network calls go through one seam (a header, not scattered calls)
+      so a backend can replace it whole
 - [ ] The protocol tolerates short sends and byte-at-a-time arrival
 - [ ] File I/O is behind one seam and the read-only / writable split
       is known
@@ -93,23 +100,22 @@ A candidate is ready to port when all of these are true:
 - [ ] No own NMI handler, no ISR-time network or file calls
 - [ ] Plaintext port on the peer side (or 443 TLS, once supported)
 
-## Candidates in `C:\dev`
+## Consumer trees in `C:\dev`
 
-Assessed 2026-08-17. Sizes are the Spectrum-side plumbing that the port
-replaces, not the whole program.
+Assessed 2026-08-17. Two adapter families, because two symbol sets.
 
-| Program | Verdict | Why |
-| --- | --- | --- |
-| `Samplechat` (IRC, Classic) | **Port first** | One outbound TCP stream, line protocol, ring buffer already the parser's input. Loses `divmmc_uart.asm`, the AT layer, `esx_*` (`RST 8`), RTC timestamps. Overlay atlas is read-only → HTTP mount during development |
-| `Sampleport` / `sampleboard` (Classic) | **Portable, wider surface** | Same runtime, so one port serves both. Needs listen + accept, MQTT 1883 plaintext, save/restore writes, overlay atlas + DAT, and a new file-picker formatter. Loses ~2.4 k lines of UART/AT plumbing (`esp_at.c`, `asm/uart`, `transport/`) and 683 lines of esxDOS asm. SNTP dies; game clocks are relative, so play survives |
-| `sampleboard` / `Sampleport` **Next** artifacts | **Out of scope** | `.nex`, banked RAM, sprites, Next UART. Different machine |
-| `App_chat-Next` | **Out of scope** | Next-native by design: internal ESP over Next UART, banked history, one `.nex` |
-| `Sampleip` | **Skip** | Its product *is* AT-command Wi-Fi management. The cart has its own Wi-Fi UI and `$3EF0` ops 1–4. Nothing reusable; a replacement would be new code, not a port |
-| `BridgeZXadv` | **Not applicable** | Pushes files to an SD over Wi-Fi. This cart's disk is XFS and the documented path is pull |
+| Tree | Verdict | Seam it already has | What the backend must supply |
+| --- | --- | --- | --- |
+| `Sampleport` / `sampleboard` (Classic) | **Backend fits** | `transport/link.h`, ~20 `spectrum_net_*` symbols; `UART_BACKEND` variable; storage already has `esxdos` and `next` loader variants | One family adapter serves both trees. Needs listen + accept, MQTT 1883 plaintext, save/restore writes, overlay atlas + DAT, new file-picker row formatter. Drops ~2.4 k lines (`esp_at.c`, `transport/`, `asm/uart`) and 683 lines of esxDOS asm. `sync_time` dies; game clocks are relative, so play survives |
+| `Samplechat` (IRC, Classic) | **Backend fits; build a seam first** | No `link.h`. Eight symbols in C: `uart_send_string`, `uart_send_line`, `uart_send_crlf`, `uart_drain_to_buffer`, `uart_drain_limit`, `esp_init`, `esp_at_cmd`, `esp_hard_cmd`. `asm/divmmc_uart.asm` is hardcoded in `ASM_SOURCES`, no backend variable | Second adapter over those eight. `_send_line` becomes `SEND` + CRLF in a loop; `_drain_to_buffer` becomes `POLLFD` + `RECV` into the existing 2 KB ring; `esp_init` becomes detect + status; `esp_at_cmd` / `esp_hard_cmd` become no-ops or `$3EF0`. Add `NET_BACKEND` to the Makefile as part of the work |
+| `sampleboard` / `Sampleport` **Next** artifacts | **No build** | — | `.nex`, banked RAM, sprites, Next UART. Different machine |
+| `App_chat-Next` | **No build** | — | Next-native by design: internal ESP over Next UART, banked history, one `.nex` |
+| `Sampleip` | **Skip** | — | Its product *is* AT-command Wi-Fi management. The cart has its own Wi-Fi UI and `$3EF0` ops 1–4. Nothing to back |
+| `BridgeZXadv` | **Not applicable** | — | Pushes files to an SD over Wi-Fi. This cart's disk is XFS and the documented path is pull |
 
-Do not add a Spectranext backend inside any of those trees
-(`AGENTS.md`). A port lives in `C:\src\SpectraNext\<app>\` and links
-`driver\`.
+Integration order, and the limits on what may be edited inside a
+consumer tree, are in `driver.md`. The backend source stays in this
+tree; no tree gets its own copy of `spxn_*`.
 
 ## Open questions
 
