@@ -38,34 +38,74 @@ reach hardware at all. Three tiers, cheapest first:
 | Tier | Where | How | Cost per iteration |
 | --- | --- | --- | --- |
 | A | FuseX on the PC | Drop the `.tap` in the RAMFS folder, or open it directly. `spx` over TCP and GDB also work here, no cable involved. Sockets, DNS, TLS, XFS and HTTP mounts are real; Wi-Fi management is stubbed (see below) | seconds, zero risk |
-| B | Real hardware | PC serves `serve\`; the Spectrum pulls with `%tapein` + `LOAD ""` | two typed commands |
+| B | Real hardware | PC serves `serve\` over TNFS (read-write) or HTTP (read-only); the Spectrum pulls with `%tapein` + `LOAD ""` | two typed commands |
 | C | Real hardware (later) | Wi-Fi **push**: a resident receiver on the Spectrum listens on TCP and writes XFS | one PC command, nothing typed on the Spectrum |
 
 Tier C is the BridgeZX equivalent. It cannot exist before the driver and
 the XFS shim do (`driver.md`, `storage.md`), which makes it the first
 useful program built on them rather than a prerequisite.
 
+### Mount protocols
+
+| Protocol | Access | On hardware | In FuseX |
+| --- | --- | --- | --- |
+| `xfs://ram/` | read-write | yes, slot 0 at boot | yes, backed by a host folder |
+| `tnfs://host/` | **read-write** | yes | **no** — the emulator accepts only `xfs`, `http`, `https` |
+| `http://host:port/` | read-only | yes | yes, real requests |
+| `https://host/` | read-only | yes | yes |
+
+TNFS is the only network protocol the Spectrum can **write** to, which
+makes it the better hardware transport: builds go one way, and saved
+games, config, and dumps come back to the PC with no cable.
+
 ### Tier B, in practice
 
-PC, once per boot:
+PC, once per boot — TNFS (preferred, read-write):
+
+```
+.\tools\tnfs.ps1
+```
+
+or HTTP (read-only, enough for delivery alone):
 
 ```
 .\tools\serve.ps1
 ```
 
-It resolves the LAN address itself, binds `0.0.0.0`, serves `serve\`,
-and refuses to be quiet about a missing firewall rule. One-time, in an
-**elevated** shell:
+Both serve `serve\`, resolve the LAN address themselves, and refuse to be
+quiet about a missing firewall rule. One-time each, in an **elevated**
+shell:
 
 ```
+New-NetFirewallRule -DisplayName 'Spectranext TNFS 16384' -Direction Inbound `
+  -Action Allow -Protocol UDP -LocalPort 16384 -RemoteAddress 192.0.2.0/24 -Profile Any
 New-NetFirewallRule -DisplayName 'Spectranext HTTP 8000' -Direction Inbound `
   -Action Allow -Protocol TCP -LocalPort 8000 -RemoteAddress 192.0.2.0/24 -Profile Any
 ```
 
-Requests from the PC itself never touch that rule, so "it works in my
-browser" proves nothing about the Spectrum.
+Requests from the PC itself never touch those rules, so "it works in my
+browser" proves nothing about the Spectrum. What does prove the PC side:
+
+```
+python tools\tnfs_probe.py
+```
+
+It mounts, lists, writes a file, checks the bytes landed in `serve\`, then
+deletes it. Verified 2026-08-17 against `tnfsd` v24.0522.1, protocol 1.2.
+If that passes and the Spectrum still fails, the fault is the firewall or
+the Spectrum side, not the server.
+
+`tnfsd` binds every interface on its own, so TNFS has no equivalent of
+the `--bind 0.0.0.0` trap. Its port is **UDP** 16384.
 
 Spectrum, once per session (after a reset):
+
+```
+%mount 3, "tnfs://192.0.2.211/"
+%fs 3
+```
+
+or, against the HTTP server:
 
 ```
 %mount 3, "http://192.0.2.211:8000/"
@@ -100,8 +140,20 @@ a **second** plug, for the PC. It is not used on hardware in this
 workspace (see the policy above); `spx` over TCP against FuseX is.
 
 There is no BridgeZX here. BridgeZX writes an **SD** over Wi-Fi.
-This cart’s disk is **XFS**. Two official ways to get a TAP onto
-the machine:
+This cart’s disk is **XFS**.
+
+The vendor's own upload methods
+(https://docs.spectranext.net/development/syncing-with-computer) are both
+USB, so both are out of policy here:
+
+| Method | Transport | Note |
+| --- | --- | --- |
+| Browser file manager at https://device.spectranext.net | Web Serial over **USB CDC** | Drag and drop, plus "Commit To Flash". The simplest method that exists, and the one the cable rules out |
+| `spx put` / `get` / `commit` / `reboot` / `autoboot` | **USB CDC** on hardware, TCP on FuseX | Same story; against FuseX it is fine |
+
+Nothing there pushes over Wi-Fi. The wireless paths are the mounts below.
+
+Two official ways to get a TAP onto the machine:
 
 ### Wi-Fi, no USB (daily hardware)
 
