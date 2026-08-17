@@ -112,25 +112,38 @@ or, against the HTTP server:
 %fs 3
 ```
 
-### Mounting at boot without typing
+### One-line mount after boot
 
-A mount saved in the launcher's **Filesystem Mounts** is applied before
-Wi-Fi is up, so it fails, and worse, it can leave the slot half-mounted:
-a later manual `%mount` then reports `FS already in use` or I/O. Keep
-saved network mounts **off** and let a boot program do it, after the
-launcher has already brought Wi-Fi up.
+Measured on hardware 2026-08-18:
 
-`%load ""` loads `boot.zx` from the current filesystem, and the launcher
-has an **autoboot** toggle for the local XFS (Filesystem Mounts) that
-needs no USB. So: type this once, keep it on XFS slot 0, enable autoboot.
+- **Wi-Fi is not ready ~5 s after boot.** The same `%mount` failed then
+  and worked minutes later, unchanged.
+- **A failed `%mount` neither stops the BASIC program nor shouts.** The
+  program ran on into `%fs 3` (which only *selects* a slot), so `%cat`
+  then reported "not mounted". Retrying is therefore possible.
+- `%load "file"` **runs** the loaded program, it does not only load it.
+- A saved mount applied at boot fails for the same timing reason, and can
+  leave the slot half-mounted so a later manual `%mount` reports `FS
+  already in use` or I/O. Keep saved network mounts **off**.
+- **Autoboot cannot run your `boot.zx`.** ROMFS shadows flash
+  (`cart.md`), and the launcher already occupies that name, so a flash
+  `boot.zx` is invisible at boot. The Filesystem Mounts autoboot toggle
+  is the *launcher's*: turning it off leaves the machine booting to BASIC
+  with nothing.
+
+So the loop costs one line after boot, `%load "boot.zx"`, with this
+program on XFS slot 0:
 
 ```
- 10 REM wait for wifi, mount the PC
- 20 PAUSE 250
- 30 %mount 3, "tnfs://192.0.2.211/"
- 40 %fs 3
- 50 %tapein "app.tap"
- 60 LOAD ""
+ 10 REM wait for wifi, mount the PC, load the build
+ 20 PRINT "esperando wifi..."
+ 30 PAUSE 750
+ 40 %umount 3
+ 50 %mount 3, "tnfs://192.0.2.211/"
+ 60 %fs 3
+ 70 %cat
+ 80 %tapein "app.tap"
+ 90 LOAD ""
 ```
 
 ```
@@ -139,13 +152,12 @@ needs no USB. So: type this once, keep it on XFS slot 0, enable autoboot.
 %chmod "boot.zx", 32768
 ```
 
-`PAUSE 250` is about five seconds and any keypress cuts it short. The
-`%chmod` is the XFS commit flag, so the file survives power-off
-(`cart.md`).
-
-Unverified: whether a failed `%mount` raises a BASIC error that stops the
-program. If it does, recovery is `RUN`. If it does not, this listing can
-grow a retry loop.
+`PAUSE 750` is about 15 seconds and any keypress cuts it short.
+`%umount 3` first clears a half-mounted slot; on an empty slot it says
+"Filesystem not mounted", which is harmless. The `%cat` at line 70 is the
+proof: files listed means mounted. If not, `RUN` again — no reboot, no
+power cycle. `%chmod` with 32768 is the XFS commit flag, so the file
+survives power-off (`cart.md`).
 
 ```
 .\tools\deploy.ps1 ..\sampleboard\build\APPBOARD.tap
