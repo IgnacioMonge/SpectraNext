@@ -112,7 +112,40 @@ or, against the HTTP server:
 %fs 3
 ```
 
-PC, after every build — agent-callable:
+### Mounting at boot without typing
+
+A mount saved in the launcher's **Filesystem Mounts** is applied before
+Wi-Fi is up, so it fails, and worse, it can leave the slot half-mounted:
+a later manual `%mount` then reports `FS already in use` or I/O. Keep
+saved network mounts **off** and let a boot program do it, after the
+launcher has already brought Wi-Fi up.
+
+`%load ""` loads `boot.zx` from the current filesystem, and the launcher
+has an **autoboot** toggle for the local XFS (Filesystem Mounts) that
+needs no USB. So: type this once, keep it on XFS slot 0, enable autoboot.
+
+```
+ 10 REM wait for wifi, mount the PC
+ 20 PAUSE 250
+ 30 %mount 3, "tnfs://192.0.2.211/"
+ 40 %fs 3
+ 50 %tapein "app.tap"
+ 60 LOAD ""
+```
+
+```
+%fs 0
+%save "boot.zx"
+%chmod "boot.zx", 32768
+```
+
+`PAUSE 250` is about five seconds and any keypress cuts it short. The
+`%chmod` is the XFS commit flag, so the file survives power-off
+(`cart.md`).
+
+Unverified: whether a failed `%mount` raises a BASIC error that stops the
+program. If it does, recovery is `RUN`. If it does not, this listing can
+grow a retry loop.
 
 ```
 .\tools\deploy.ps1 ..\sampleboard\build\APPBOARD.tap
