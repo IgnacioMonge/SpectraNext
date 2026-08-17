@@ -24,5 +24,13 @@ if ($out.Length -ne $src.Length) {
 Write-Output ("{0}  {1} bytes  {2}" -f $Name, $out.Length, (Get-Date -Format 'HH:mm:ss'))
 Write-Output ('Spectrum:  %tapein "{0}"  then  LOAD ""' -f $Name)
 
+# FuseX's emulated disk is a plain host folder, so the same build can go
+# straight in with no server and nothing typed on the Spectrum.
+$ramfs = Join-Path $env:USERPROFILE 'xfs'
+if (Test-Path $ramfs) {
+    Copy-Item -LiteralPath $src.FullName -Destination (Join-Path $ramfs $Name) -Force
+    Write-Output ("FuseX   :  {0}\{1}  (xfs://ram/)" -f $ramfs, $Name)
+}
+
 # ponytail: if the cart ever serves a stale copy, deploy under a new
 # name instead of adding cache headers here.
