@@ -46,6 +46,8 @@ namespaces. If a session touches either, it reads both `sockets.md` and
    https://docs.spectranext.net/filesystem/overlayed-filesystem
    https://docs.spectranext.net/development/sdk
    https://docs.spectranext.net/api/basic
+   https://docs.spectranext.net/tutorials/setting-up-mounts
+   https://docs.spectranext.net/development/syncing-with-computer
 
 3. Spectranet ROM sources — the jump table itself. Binding for
    addresses, register conventions, and constants when a wiki page is
