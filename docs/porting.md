@@ -78,6 +78,39 @@ rest are properties the tree must already satisfy.
    esxDOS 8.3 directory entry. Any file-picker UI that parses esxDOS
    entries needs a new row formatter.
 6. Budget four open handles, total, files and directories together.
+7. **Pin the slot.** Every open resolves against whatever slot is
+   current, which the user or a boot program can change. Select the
+   application's slot explicitly (`SETMOUNTPOINT`, `$3EE7`) instead of
+   trusting the current one. This is the same trap that sends a `%save`
+   to a TNFS server instead of the cart, seen from inside a program.
+
+### Multi-file applications (TAP + OVL + DAT)
+
+Both families ship a loader plus an overlay atlas and a data file
+(SpecTalkZX: 35 KB + 15.7 KB + 14.8 KB; MirrorShift: 34 KB + 20 KB +
+1.7 KB). Delivery of all three is already solved — they sit in the served
+folder and the mount makes them visible. What differs is where they live
+at run time:
+
+| Model | Where OVL/DAT live | Cost |
+| --- | --- | --- |
+| Development | On the network mount, slot 3 | Change an asset on the PC and the next load has it. Every overlay open crosses the network, and these apps open overlays constantly |
+| Standalone | Committed to XFS flash, slot 0 | Local opens, no PC, no network. What the SD card does today |
+
+Installing to flash without USB: paths carry no slot prefix and `%cp` is
+not documented across slots, so stage through memory, one file at a time:
+
+```
+%fs 3
+%aload "SPECTALK.OVL" CODE 24576
+%fs 0
+%asave "SPECTALK.OVL" CODE 24576,15704
+%chmod "SPECTALK.OVL", 32768
+```
+
+Or let the ported application copy its own files on first run, once the
+storage backend exists — a slot-to-slot copy is a short loop over `READ`
+and `WRITE`, and it removes the manual step entirely.
 
 ## Delivery
 
