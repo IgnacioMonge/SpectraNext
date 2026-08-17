@@ -1,0 +1,128 @@
+# Porting requirements
+
+What an existing ZX program must satisfy to run on this cart, and what
+it must give up. Device facts stay in the other `docs/` files; this file
+is the checklist that sits between them and an application folder.
+
+A port targets **Classic 48K on the cart**: `ORG $4000+`, z88dk newlib
+`zx`, jump-table comms (`sockets.md`), VFS storage (`storage.md`).
+Nothing else is a target.
+
+## What does not survive
+
+| Existing dependency | On this cart | Cost |
+| --- | --- | --- |
+| esxDOS / divMMC `RST 8` file I/O | Gone. The cart owns the edge connector | Rewrite to VFS (`storage.md`) |
+| SD card as the data disk | XFS: RAM, flash, HTTP mount (`cart.md`) | Read-only data can be mounted; writes need XFS + commit |
+| UART byte pipe + ESP-AT modem | Gone. No `AT+…`, no `+IPD`, no `CIPMODE` | Delete; the ROM does connect / send / recv |
+| RX ring fed by polling a UART port | `POLLFD` then `RECV` | Ring can stay as the parser's buffer, fed by `RECV` |
+| "one send writes the whole buffer" | `SEND` returns `0…len` | Caller loops on the tail |
+| Blocking-free reads | `RECV` and `ACCEPT` **block** | Poll first, always |
+| SNTP over the modem (`AT+CIPSNTP*`) | No documented time source | Absolute timestamps lose their source |
+| esxDOS / NextZXOS RTC via `RST 8` | Same | Same |
+| Own NMI handler | Forbidden. Magic is their NMI | Treat NMI as a hard pause |
+| 128K RAM banks | Assume unavailable (`memory.md`) | 48K budget only |
+| Next hardware: NextRegs, Layer 2, sprites, Next UART, `.nex` | Not this machine (`identity.md`) | Not a port. A different product |
+| Spectrum ROM calls while the cart is paged in | ROM is gone below `$4000` | `CALLBAS`, or keep the cart out |
+| TLS on any port but 443, SSH | 443 client TLS only; 22 is SSH offload | No MQTT 8883, no IRC 6697 |
+
+## What survives untouched
+
+UI, rendering, input, fonts, game rules, line parsers, framing, and the
+**wire protocol**. A port keeps talking to the same desktop clients and
+the same brokers, so cross-play with existing builds is preserved. The
+work is under the transport and storage seams, not in the product.
+
+## Rules an application adapter must keep
+
+The driver (`driver.md`) owns one TCP connection and nothing else.
+Everything below is the application's side of that contract.
+
+1. `poll` before `recv`. No `POLLIN`, no `recv`.
+2. `POLLIN|POLLHUP` → drain first, then treat hangup. Do not `close`
+   with data flagged.
+3. `poll` for `POLLCON` before `accept`.
+4. Short `send` is success. Loop until the tail is gone or the caller
+   gives up.
+5. Every buffer — hostname, IPv4, payloads, file buffers — in Spectrum
+   RAM `$4000+`, valid for the whole call, never in `$0000–$3FFF`.
+6. Foreground only. No jump-table call from an ISR or from NMI. Not
+   reentrant.
+7. `IY` is preserved by the driver; the application keeps its own
+   `IY` contract (SDCC `-iy` builds and the ROM IM1 ISR both care).
+8. Sockets and files are not closed for you when the program returns
+   to BASIC. Close them.
+9. One connection at a time. A host that accepts then wants to listen
+   again calls `listen` again (v0 closes the listener after `accept`).
+10. Destination 22 is rejected; 443 is rejected until TLS is an
+    explicit entry.
+
+## Storage migration recipe
+
+1. Split the file layer into read-only assets and writable state.
+2. Read-only assets (overlay atlas, font, help, data blobs): ship them
+   on XFS slot 0, or mount them over HTTP during development
+   (`toolchain.md`). No code change beyond the ROM calls.
+3. Writable state (config, saved games): XFS RAM layer, then commit.
+   Never on an HTTP mount.
+4. Replace `RST 8` wrappers one for one with `OPEN` / `READ` /
+   `WRITE` / `VCLOSE`. Keep the parameter-passing-through-globals
+   style if the port already uses it; it survives paging fine.
+5. Directory browsing is `OPENDIR` / `READDIR` / `CLOSEDIR`, not an
+   esxDOS 8.3 directory entry. Any file-picker UI that parses esxDOS
+   entries needs a new row formatter.
+6. Budget four open handles, total, files and directories together.
+
+## Delivery
+
+Same as `toolchain.md`: `spx put` over USB, or `%mount` an HTTP
+directory and pull. A `.tap` is `%tapein` then `LOAD ""`. `spx commit`
+is what makes a file survive power-off. No BridgeZX, no SD copy.
+
+## Readiness checklist
+
+A candidate is ready to port when all of these are true:
+
+- [ ] Classic 48K build exists and fits without 128K banks
+- [ ] Resident image and all buffers live at `$4000+`
+- [ ] Transport is behind one seam (a header, not scattered calls)
+- [ ] The protocol tolerates short sends and byte-at-a-time arrival
+- [ ] File I/O is behind one seam and the read-only / writable split
+      is known
+- [ ] No absolute-time requirement, or a fallback exists
+- [ ] No own NMI handler, no ISR-time network or file calls
+- [ ] Plaintext port on the peer side (or 443 TLS, once supported)
+
+## Candidates in `C:\dev`
+
+Assessed 2026-08-17. Sizes are the Spectrum-side plumbing that the port
+replaces, not the whole program.
+
+| Program | Verdict | Why |
+| --- | --- | --- |
+| `SpecTalkZX` (IRC, Classic) | **Port first** | One outbound TCP stream, line protocol, ring buffer already the parser's input. Loses `divmmc_uart.asm`, the AT layer, `esx_*` (`RST 8`), RTC timestamps. Overlay atlas is read-only → HTTP mount during development |
+| `NetChessZX` / `MirrorShift` (Classic) | **Portable, wider surface** | Same runtime, so one port serves both. Needs listen + accept, MQTT 1883 plaintext, save/restore writes, overlay atlas + DAT, and a new file-picker formatter. Loses ~2.4 k lines of UART/AT plumbing (`esp_at.c`, `asm/uart`, `transport/`) and 683 lines of esxDOS asm. SNTP dies; game clocks are relative, so play survives |
+| `MirrorShift` / `NetChessZX` **Next** artifacts | **Out of scope** | `.nex`, banked RAM, sprites, Next UART. Different machine |
+| `Spectalk-Next` | **Out of scope** | Next-native by design: internal ESP over Next UART, banked history, one `.nex` |
+| `NetManZX` | **Skip** | Its product *is* AT-command Wi-Fi management. The cart has its own Wi-Fi UI and `$3EF0` ops 1–4. Nothing reusable; a replacement would be new code, not a port |
+| `BridgeZXadv` | **Not applicable** | Pushes files to an SD over Wi-Fi. This cart's disk is XFS and the documented path is pull |
+
+Do not add a Spectranext backend inside any of those trees
+(`AGENTS.md`). A port lives in `C:\dev\SpectraNext\<app>\` and links
+`driver\`.
+
+## Open questions
+
+Close these before a port depends on them. Each one is a hardware
+measurement or an SDK read, not a guess.
+
+| # | Question | Blocks |
+| --- | --- | --- |
+| 1 | `LSEEK`, `READDIR` entry layout, `SETMOUNTPOINT`, `RENAME`, `VPOLL` registers | File pickers, random access, save slots |
+| 2 | Any time source at all (RTC, HTTP date, `$3EF0` extension) | IRC timestamps, MQTT presence, dated saves |
+| 3 | `SEND` / `RECV` throughput, latency, and max bytes per call | Game loop budget, scroll rate, chunk sizes |
+| 4 | Does host `$7FFD` banking work after cart init? (`memory.md`) | Whether a port may exceed 48K |
+| 5 | What Magic / NMI restores on return (registers, screen, paging) | Whether a paused app resumes correctly |
+| 6 | Exact concurrent socket count | Listener + connection, or MQTT + direct |
+| 7 | `spectranext_enginecall()` op code and registers (`cart.md`) | Whether JSON work can move off the Z80 |
+| 8 | Does `O_CREAT` (`0x0100`) reach an 8-bit `D`? (`storage.md`) | Creating files from assembly |
