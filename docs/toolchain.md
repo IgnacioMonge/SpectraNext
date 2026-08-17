@@ -114,18 +114,17 @@ or, against the HTTP server:
 
 ### Two-line mount after boot
 
-Observed on hardware 2026-08-18. `%load "boot.zx"` printed `OK` and
-nothing was mounted; the same program started with `%tapein` + `LOAD ""`
-mounted fine. Wi-Fi was already connected at boot — the launcher showed
-it — so **timing is not the cause**. Best explanation, still to confirm:
+Confirmed on hardware 2026-08-18:
 
-- **`%load "file"` loads without running.** `RUN` is what executes it.
-- The `FS not mounted` seen right after `%load` fits the `.zx` carrying
-  the state it was saved with: slot 3 was the current slot at save time,
-  and slot 3 is not mounted after a reboot.
-
-Discriminating test: `%load "boot.zx"`, then `LIST` (program in memory but
-nothing happened), then `RUN`.
+- **`%load "file"` loads without running it.** `RUN` executes it. Proven
+  by the missing `PAUSE`: with `%load` there was no wait at all, and
+  after `RUN` the program paused, flashed the border blue (cart network
+  activity) and loaded the TAP.
+- Wi-Fi is already connected when the launcher appears, so mount failures
+  here were never a timing problem.
+- The `FS not mounted` right after `%load` fits the `.zx` carrying the
+  state it was saved with: slot 3 was current at save time, and slot 3 is
+  not mounted after a reboot. Save from `%fs 0`.
 
 Other facts from the same session:
 

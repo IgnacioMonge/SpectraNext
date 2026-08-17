@@ -40,17 +40,21 @@ New-NetFirewallRule -DisplayName 'Spectranext HTTP 8000' -Direction Inbound `
 Serving from the PC to itself never exercises that rule, so a local 200,
 or a passing `tools\tnfs_probe.py`, proves the server and not the path.
 
-Boot behaviour, 2026-08-18. Wi-Fi is **already connected** when the
-launcher appears, so mount failures are not a timing problem — an earlier
-note here claiming otherwise was wrong. What was observed: `%load
-"boot.zx"` printed `OK` and mounted nothing, while the same program via
-`%tapein` + `LOAD ""` mounted fine. Best explanation, to confirm with
-`%load` + `LIST` + `RUN`: `%load` does not execute the program, and the
-`.zx` restores the slot that was current when it was saved. Autoboot
-cannot reach a flash `boot.zx` at all: ROMFS shadows flash and the
+Boot behaviour, confirmed 2026-08-18. Wi-Fi is **already connected** when
+the launcher appears, so mount failures are not a timing problem — an
+earlier note here claiming otherwise was wrong. The real cause: **`%load`
+loads a program without running it**; `RUN` executes it. With `%load`
+there was no `PAUSE` at all; after `RUN` the program paused, flashed the
+border blue (cart network activity) and loaded the TAP. The `FS not
+mounted` right after `%load` fits the `.zx` restoring slot 3, current when
+the file was saved, so save from `%fs 0`.
+
+Autoboot cannot reach a flash `boot.zx`: ROMFS shadows flash and the
 launcher owns that name; turning the Filesystem Mounts autoboot off just
-leaves the machine in BASIC with nothing. Working recipe: `%load
-"boot.zx"` then `RUN` (`toolchain.md`).
+leaves the machine in BASIC with nothing.
+
+**Daily loop, working end to end:** `%load "boot.zx"` then `RUN`
+(`toolchain.md`).
 
 `%fsconfig` missing. Filesystem Mounts is in the **launcher**, not
 Magic. `%browser` only from `%fs 0`. `%fs` does not mount.
