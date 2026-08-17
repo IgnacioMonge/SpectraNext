@@ -114,7 +114,7 @@ share one adapter because they share the symbol set.
 | `spectrum_net_send_ping` | same loop, protocol unchanged |
 | `spectrum_net_background_drain` | `POLLFD`, then `RECV` only on `POLLIN` |
 | `spectrum_net_payload_scratch`, `_payload_flags`, `_link_activity` | unchanged semantics, backed by the adapter's own state |
-| `spectrum_net_sync_time` | **unsupported**. Returns failure; callers already treat that as "no clock" |
+| `spectrum_net_sync_time` | **unsupported**. Returns failure; callers already treat that as "no clock". A tree that needs the clock gets it above the backend: HTTP `GET` on the same socket API and parse `Date:`. Not the backend's job — it needs a connection the session owns |
 | `mqtt_abort_stream_mode` | no-op. There is no `CIPMODE` to leave |
 | `spectrum_net_mqtt_*` | unchanged. MQTT is bytes over the socket, port 1883 plaintext |
 
@@ -144,7 +144,7 @@ tree must answer them before its first Spectranext build:
 | Leak | Consequence |
 | --- | --- |
 | 48K only; assume no host banking (`memory.md`) | A tree that needs 128K has no Spectranext build |
-| No time source (`porting.md` q2) | Absolute timestamps unavailable; relative clocks fine |
+| No time syscall (`porting.md` q2) | Wall-clock time comes off the wire (`Date:` header) or nowhere; relative clocks fine |
 | TLS only on destination 443 | No MQTT 8883, no IRC 6697 |
 | Storage is XFS; HTTP mounts read-only | Config and saves need the RAM layer plus commit |
 | NMI belongs to the cart | No own NMI handler; Magic is a hard pause |
