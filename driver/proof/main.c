@@ -4,10 +4,10 @@
  * because on hardware there is no console to read: the report channel is
  * itself a test of the driver. tools/proof_collector.py is the peer.
  *
- * Three phases, one connection at a time, because the driver serves one:
+ * Two phases, one connection at a time, because the driver serves one:
  *   A  connect out, send the local results, close
- *   B  listen, let the collector connect back, echo, close
- *   C  connect out again with the verdict
+ *   B  listen, snapshot emulated W5100 state before/during a live peer,
+ *      write the snapshots to TNFS, and stop without CLOSE or ACCEPT
  *
  * Every line also goes to the screen and to the cart console ($043B), so
  * a run can be watched without the PC.
@@ -18,10 +18,20 @@
 #include <string.h>
 
 #include "spxn.h"
+#include "spxn_rom.h"
 #include "spxf.h"
 
-/* The PC running tools/proof_collector.py. */
-#define COLLECTOR "192.0.2.211"
+/* The machine running tools/proof_collector.py. tools/dev.py, or the Makefile
+   when called directly, supplies its current LAN address as four numeric
+   defines. Stringizing the octets avoids shell-dependent quoting of a C
+   string. */
+#define SPXN_STRING_INNER(value) #value
+#define SPXN_STRING(value) SPXN_STRING_INNER(value)
+#define COLLECTOR                                 \
+    SPXN_STRING(SPXN_COLLECTOR_A) "."             \
+    SPXN_STRING(SPXN_COLLECTOR_B) "."             \
+    SPXN_STRING(SPXN_COLLECTOR_C) "."             \
+    SPXN_STRING(SPXN_COLLECTOR_D)
 #define COLLECTOR_PORT 2000
 #define LISTEN_PORT 2000
 /* Nothing listens here, but the firewall must still let it through:
@@ -30,10 +40,8 @@
 #define DEAD_PORT 2001
 
 extern void con_putc(uint8_t c) __z88dk_fastcall;
-extern uint16_t spxn_rom_probe(void);
-
 static uint8_t ip4[4];
-static char report[900];
+static char report[1500];
 static uint16_t report_len;
 static uint8_t failures;
 
@@ -96,6 +104,28 @@ static int16_t wait_for(uint8_t wanted, uint8_t rounds)
         }
     }
     return 0;
+}
+
+/* spxn_rom_dump is deliberately proof-only. It observes the emulated W5100
+   register banks without issuing ACCEPT or altering the fd map. */
+static void report_socket_state(const char *tag, const uint8_t *raw)
+{
+    char line[64];
+    uint8_t i;
+
+    for (i = 0; i < 4; ++i) {
+        uint8_t off = (uint8_t)(i * 4);
+        sprintf(line, "DUMP %s S%u MR%02X CR%02X IR%02X SR%02X",
+                tag, (unsigned)i,
+                (unsigned)raw[off], (unsigned)raw[off + 1],
+                (unsigned)raw[off + 2], (unsigned)raw[off + 3]);
+        say(line);
+    }
+    sprintf(line, "DUMP %s FDS %02X %02X %02X %02X %02X",
+            tag,
+            (unsigned)raw[16], (unsigned)raw[17], (unsigned)raw[18],
+            (unsigned)raw[19], (unsigned)raw[20]);
+    say(line);
 }
 
 /* ------------------------------------------------------------------ */
@@ -163,38 +193,63 @@ static void phase_refusal(void)
     check(spxn_poll() == SPXN_EBADSTATE, "failed connect leaves it closed");
 }
 
+static uint8_t save_register_dump(const uint8_t *pre, const uint8_t *live)
+{
+    static const char name[] = "spxn-regdump.bin";
+    int16_t fd;
+    int16_t n1;
+    int16_t n2;
+
+    (void)spxf_unlink(name);
+    fd = spxf_open_raw(name, SPXF_WRONLY | SPXF_CREAT | SPXF_TRUNC);
+    if (fd < 0) return 0;
+    n1 = spxf_write((uint8_t)fd, pre, 21);
+    n2 = spxf_write((uint8_t)fd, live, 21);
+    if (spxf_close((uint8_t)fd) != SPXN_OK) return 0;
+    return (uint8_t)(n1 == 21 && n2 == 21);
+}
+
 static void phase_b(void)
 {
-    char buf[16];
+    uint8_t pre[21];
+    uint8_t live[21];
+    int16_t listen_result;
+    int16_t accept_result;
     int16_t flags;
-    int16_t n;
+    uint8_t saved;
 
-    check(spxn_listen(LISTEN_PORT) == SPXN_OK, "listen");
-    check(spxn_accept() == SPXN_EBADSTATE, "accept before POLLCON refused");
-
-    flags = wait_for(SPXN_POLLCON, 12);
-    check((flags & SPXN_POLLCON) != 0, "peer connected (POLLCON)");
-    if (!(flags & SPXN_POLLCON)) {
-        spxn_close();
+    /* Capture first, print later. Screen output is slow enough for the host's
+       peer hold to expire, which would turn LIVE into CLOSE_WAIT. */
+    listen_result = spxn_listen(LISTEN_PORT);
+    if (listen_result != SPXN_OK) {
+        check(0, "listen for register probe");
         return;
     }
+    spxn_rom_dump(pre);
 
-    check(spxn_accept() == SPXN_OK, "accept");
+    flags = wait_for(SPXN_POLLCON, 8);
+    spxn_rom_dump(live);
 
-    flags = wait_for(SPXN_POLLIN, 8);
-    check((flags & SPXN_POLLIN) != 0, "data from peer (POLLIN)");
+    /* This must return immediately and must not enter the ROM's hard lock. */
+    accept_result = spxn_accept();
 
-    n = spxn_recv(buf, sizeof buf);
-    check(n > 0, "recv from peer");
+    /* Persist the only two snapshots needed for the verdict before CLOSE.
+       The same firmware path can leave ROM CLOSE waiting for DISCON forever
+       on an inbound socket, so this diagnostic deliberately never enters it. */
+    saved = save_register_dump(pre, live);
 
-    check(send_all("PONG\n", 5) == 1, "send to peer");
+    check(1, "listen for register probe");
+    report_socket_state("PRE", pre);
+    check((flags & SPXN_POLLCON) != 0, "incoming handshake reports POLLCON");
+    report_socket_state("LIVE", live);
+    check(accept_result == SPXN_ENOTSUP, "unsafe accept refused");
+    check(saved, "register dump saved to TNFS");
+    say(saved ? "DONE register dump saved" : "DONE register dump failed");
 
-    /* The collector closes; draining before the hangup is the rule. */
-    flags = wait_for(SPXN_POLLHUP, 8);
-    check((flags & SPXN_POLLHUP) != 0, "peer hangup seen");
-
-    spxn_close();
-    check(spxn_poll() == SPXN_EBADSTATE, "closed after the session");
+    /* The host collector reads the file and terminates. Keep this diagnostic
+       image away from every known-blocking inbound CLOSE/ACCEPT path. */
+    for (;;) {
+    }
 }
 
 static void phase_relisten(void)
@@ -218,6 +273,9 @@ static void phase_files(void)
     char line[64];
     int16_t fd;
     int16_t n;
+
+    /* Make repeated proof runs deterministic. A missing path is harmless. */
+    (void)spxf_unlink(name);
 
     /* Encoding A: flags in D, mode in E, as vfsinterface.txt says. */
     fd = spxf_open_raw(name, (uint16_t)((SPXF_WRONLY << 8) | 0xB6));
@@ -275,10 +333,5 @@ int main(void)
     phase_a();
     phase_refusal();
     phase_b();
-    phase_relisten();
-    phase_files();
-    phase_c();
-
-    for (;;) {
-    }
+    return 0;                       /* phase_b deliberately does not return */
 }

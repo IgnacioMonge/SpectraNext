@@ -4,7 +4,7 @@ Mounts the root, lists it, writes a file and deletes it. Run it whenever
 the Spectrum reports a mount error, to tell "server or firewall" apart
 from "Spectrum side".
 
-    python tools\\tnfs_probe.py [host]
+    tools/dev probe [host]
 
 Header layout (tnfs-protocol.md): session id (2, LE), sequence, command.
 Reply byte 4 is the status; 0 is success.

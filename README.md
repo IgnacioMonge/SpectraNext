@@ -12,9 +12,17 @@ selected by build variable beside `divmmc` and `next` — not a rewrite
 per application.
 
 ```
-C:\src\SpectraNext\
+SpectraNext/
   AGENTS.md
   README.md
-  docs\           cartridge contract
-  driver\         backend source: spxn.asm, xfs.asm, adapters\ (none yet)
+  docs/           cartridge contract
+  driver/         backend source, host tests, and standalone proof TAP
+    spxn.c         network state machine
+    spxn_rom.asm   ROM jump-table bridge
+    spxf.c         VFS backend
+    proof/         hardware proof program
+  tools/dev.py     Windows/Linux/macOS development entry point
 ```
+
+Start with `tools/dev doctor` (`tools\dev doctor` on Windows). Full setup and
+hardware-safe delivery: [docs/toolchain.md](docs/toolchain.md).

@@ -22,7 +22,7 @@ Nothing else is a target.
 | UART byte pipe + ESP-AT modem | Gone. No `AT+…`, no `+IPD`, no `CIPMODE` | Delete; the ROM does connect / send / recv |
 | RX ring fed by polling a UART port | `POLLFD` then `RECV` | Ring can stay as the parser's buffer, fed by `RECV` |
 | "one send writes the whole buffer" | `SEND` returns `0…len` | Caller loops on the tail |
-| Blocking-free reads | `RECV` and `ACCEPT` **block** | Poll first, always |
+| Blocking-free reads | `RECV` blocks; ROM `ACCEPT` hard-locks on tested Spectranext firmware | Poll before `RECV`; inbound TCP is unavailable in v0 |
 | SNTP over the modem (`AT+CIPSNTP*`) | No time syscall. Read `Date:` from an HTTP response over the socket instead | ~40 bytes of parsing replaces the AT dialogue |
 | esxDOS / NextZXOS RTC via `RST 8` | Same. No RTC is exposed to the Z80 | Same |
 | Own NMI handler | Forbidden. Magic is their NMI | Treat NMI as a hard pause |
@@ -47,7 +47,8 @@ rest are properties the tree must already satisfy.
 1. `poll` before `recv`. No `POLLIN`, no `recv`.
 2. `POLLIN|POLLHUP` → drain first, then treat hangup. Do not `close`
    with data flagged.
-3. `poll` for `POLLCON` before `accept`.
+3. Do not expose inbound TCP. `POLLCON` is observable, but `accept` returns
+   `SPXN_ENOTSUP` without entering the ROM on the tested firmware.
 4. Short `send` is success. Loop until the tail is gone or the caller
    gives up.
 5. Every buffer — hostname, IPv4, payloads, file buffers — in Spectrum
@@ -58,8 +59,8 @@ rest are properties the tree must already satisfy.
    `IY` contract (SDCC `-iy` builds and the ROM IM1 ISR both care).
 8. Sockets and files are not closed for you when the program returns
    to BASIC. Close them.
-9. One connection at a time. A host that accepts then wants to listen
-   again calls `listen` again (v0 closes the listener after `accept`).
+9. One outbound connection at a time. `listen` exists only for the standalone
+   firmware diagnostic and is not mapped into a product adapter.
 10. Destination 22 is rejected; 443 is rejected until TLS is an
     explicit entry.
 
@@ -94,8 +95,8 @@ at run time:
 
 | Model | Where OVL/DAT live | Cost |
 | --- | --- | --- |
-| Development | On the network mount, slot 3 | Change an asset on the PC and the next load has it. Every overlay open crosses the network, and these apps open overlays constantly |
-| Standalone | Committed to XFS flash, slot 0 | Local opens, no PC, no network. What the SD card does today |
+| Development | On the network mount, slot 3 | Change an asset on the host and the next load has it. Every overlay open crosses the network, and these apps open overlays constantly |
+| Standalone | Committed to XFS flash, slot 0 | Local opens, no host, no network. What the SD card does today |
 
 Installing to flash without USB: paths carry no slot prefix and `%cp` is
 not documented across slots, so stage through memory, one file at a time:
@@ -114,9 +115,11 @@ and `WRITE`, and it removes the manual step entirely.
 
 ## Delivery
 
-Same as `toolchain.md`: `spx put` over USB, or `%mount` an HTTP
-directory and pull. A `.tap` is `%tapein` then `LOAD ""`. `spx commit`
-is what makes a file survive power-off. No BridgeZX, no SD copy.
+Same as `toolchain.md`: on hardware, pull from the development host over TNFS
+(read-write, preferred) or HTTP (read-only fallback). A `.tap` is
+`%tapein` then `LOAD ""`. `spx` is the FuseX path in this workspace;
+hardware USB is out of policy. XFS files survive power-off only after an
+XFS commit. No BridgeZX, no SD copy.
 
 ## Readiness checklist
 
@@ -133,13 +136,13 @@ A tree is ready for a Spectranext build when all of these are true:
 - [ ] No own NMI handler, no ISR-time network or file calls
 - [ ] Plaintext port on the peer side (or 443 TLS, once supported)
 
-## Consumer trees in `C:\dev`
+## Sibling consumer trees
 
 Assessed 2026-08-17. Two adapter families, because two symbol sets.
 
 | Tree | Verdict | Seam it already has | What the backend must supply |
 | --- | --- | --- | --- |
-| `Sampleport` / `sampleboard` (Classic) | **Backend fits** | `transport/link.h`, ~20 `spectrum_net_*` symbols; `UART_BACKEND` variable; storage already has `esxdos` and `next` loader variants | One family adapter serves both trees. Needs listen + accept, MQTT 1883 plaintext, save/restore writes, overlay atlas + DAT, new file-picker row formatter. Drops ~2.4 k lines (`esp_at.c`, `transport/`, `asm/uart`) and 683 lines of esxDOS asm. `sync_time` dies; game clocks are relative, so play survives |
+| `Sampleport` / `sampleboard` (Classic) | **Blocked for current firmware** | `transport/link.h`, ~20 `spectrum_net_*` symbols; `UART_BACKEND` variable; storage already has `esxdos` and `next` loader variants | The family requires listen + accept. Outbound MQTT and storage fit, but no adapter is honest while inbound TCP hard-locks in the ROM. Reconsider only after a firmware fix or an already-compatible role inversion above the backend |
 | `Samplechat` (IRC, Classic) | **Backend fits; build a seam first** | No `link.h`. Eight symbols in C: `uart_send_string`, `uart_send_line`, `uart_send_crlf`, `uart_drain_to_buffer`, `uart_drain_limit`, `esp_init`, `esp_at_cmd`, `esp_hard_cmd`. `asm/divmmc_uart.asm` is hardcoded in `ASM_SOURCES`, no backend variable | Second adapter over those eight. `_send_line` becomes `SEND` + CRLF in a loop; `_drain_to_buffer` becomes `POLLFD` + `RECV` into the existing 2 KB ring; `esp_init` becomes detect + status; `esp_at_cmd` / `esp_hard_cmd` become no-ops or `$3EF0`. Add `NET_BACKEND` to the Makefile as part of the work |
 | `sampleboard` / `Sampleport` **Next** artifacts | **No build** | — | `.nex`, banked RAM, sprites, Next UART. Different machine |
 | `App_chat-Next` | **No build** | — | Next-native by design: internal ESP over Next UART, banked history, one `.nex` |
@@ -157,6 +160,7 @@ measurement or an SDK read, not a guess.
 
 | # | Question | Blocks |
 | --- | --- | --- |
+| 0 | During a real inbound handshake, what do MR/CR/IR/SR and the fd map report for all four emulated W5100 banks? | Whether the fault is a missing `Sn_SR` transition, a stuck SYN_RECV, a stale read, or an invisible child socket; all inbound TCP |
 | 1 | `LSEEK`, `READDIR` entry layout, `SETMOUNTPOINT`, `RENAME`, `VPOLL` registers | File pickers, random access, save slots |
 | 2 | Does `STAT` report a real `STAT_MTIME` on a file the cart just created? (probe: create on XFS RAM, `stat`, compare) | Whether wall-clock time is readable without a socket. **Answered so far:** no syscall, no `%` command, no port, no jump-table entry reports time; the fallback is `Date:` from an HTTP response. TLS CA checking implies the controller itself has a clock |
 | 3 | `SEND` / `RECV` throughput, latency, and max bytes per call | Game loop budget, scroll rate, chunk sizes |

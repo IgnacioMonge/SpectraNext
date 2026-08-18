@@ -30,7 +30,7 @@
 #define SPXN_EPOLLIN    -5  /* recv without POLLIN */
 
 /* poll() flag bits, as the ROM reports them */
-#define SPXN_POLLCON     1  /* peer connected to our listener: accept */
+#define SPXN_POLLCON     1  /* peer reached a listening socket */
 #define SPXN_POLLHUP     2  /* peer closed */
 #define SPXN_POLLIN      4  /* data ready: recv will not block */
 #define SPXN_POLLNVAL  128  /* poll error */
@@ -48,11 +48,12 @@ int16_t spxn_connect(const uint8_t *ip4be, uint16_t port) SPXN_CALLEE;
 
 int16_t spxn_listen(uint16_t port) SPXN_FASTCALL;
 
-/* Only after poll() reported SPXN_POLLCON, else SPXN_EBADSTATE: the
-   ROM's ACCEPT blocks. Closes the listener on success. */
+/* Inbound TCP is not usable on the tested Spectranext firmware: the ROM
+   ACCEPT hard-locks after a real peer handshake. Refuse without ROM I/O. */
 int16_t spxn_accept(void);
 
-/* 0 when idle, else the flag bits above, else a negative SPXN_*. */
+/* Listening or connected sockets: 0 when idle, else flag bits, else SPXN_*.
+   POLLCON is observable for diagnostics but does not make ACCEPT usable. */
 int16_t spxn_poll(void);
 
 /* Returns bytes sent, 0..len. A short send is success, not an error:

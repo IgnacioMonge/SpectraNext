@@ -26,8 +26,8 @@ Carry set means error. After `HLCALL`/`IXCALL` the cart is paged out.
 | `SOCKET` | `$3E00` | HLCALL | `C` = `SOCK_STREAM` (TCP) or `SOCK_DGRAM` (UDP) | `A` = fd |
 | `CLOSE` | `$3E03` | HLCALL | `A` = fd | — |
 | `LISTEN` | `$3E06` | HLCALL | `A` = fd | — |
-| `ACCEPT` | `$3E09` | HLCALL | `A` = listen fd | `A` = new connection fd. Blocks until a peer connects. |
-| `BIND` | `$3E0C` | HLCALL | `A` = fd, `DE` = port in host order (ROM does htons) | — |
+| `ACCEPT` | `$3E09` | HLCALL | `A` = listen fd | `A` = new connection fd. The original ROM spins until the listener's `Sn_SR` is `$17` (ESTABLISHED) or `$1C` (CLOSE_WAIT). |
+| `BIND` | `$3E0C` | HLCALL | `A` = fd, `DE` = 16-bit port value; the ROM copies `D` to the high byte and `E` to the low byte | — |
 | `CONNECT` | `$3E0F` | HLCALL | `A` = fd, `DE` → 4-byte **big-endian** IPv4, `BC` = port in host order | — |
 | `SEND` | `$3E12` | HLCALL | `A` = fd, `DE` = buf, `BC` = len | `BC` = bytes sent |
 | `RECV` | `$3E15` | HLCALL | `A` = fd, `DE` = buf, `BC` = max | `BC` = bytes received. **Blocks until data.** |
@@ -48,7 +48,7 @@ Same bits in asm `C` and C `revents`:
 
 | Symbol | Value | Meaning |
 | --- | --- | --- |
-| `POLLCON` | 1 | Peer connected to a listening socket. Call `ACCEPT`. |
+| `POLLCON` | 1 | The emulated `Sn_IR.CON` bit is set for a listening socket. On original hardware this precedes `ACCEPT`; on the tested Spectranext firmware it does not make `ACCEPT` return. |
 | `POLLHUP` | 2 | Peer closed. |
 | `POLLIN` | 4 | Data ready. `RECV` will not block for that data. |
 | `POLLNVAL` | 128 | Poll error. |
@@ -56,11 +56,26 @@ Same bits in asm `C` and C `revents`:
 `RECV` blocks. Call `POLLFD` (or `POLLALL`) first if the program must
 keep running.
 
-`ACCEPT` blocks unless `POLLCON` was seen.
+`POLLFD` only reads these registers; it does not clear or consume `POLLCON`.
+The original `ACCEPT` does not inspect `POLLCON`: it spins on `Sn_SR` until
+ESTABLISHED or CLOSE_WAIT.
+
+## Spectranext inbound limitation (measured 2026-08-18)
+
+On the tested Spectranext hardware a host completed the TCP handshake and
+`POLLFD` reported `POLLCON`, but ROM `ACCEPT` never returned. The same happened
+when `ACCEPT` was entered before the host connected, proving that polling did
+not cause the block. Treating the listener fd as the data socket also failed:
+data did not become readable while the peer remained open.
+
+The working hypothesis is an incoherent software emulation of `Sn_IR` and
+`Sn_SR`; it remains an inference until the register snapshot described in
+`driver.md` is run. The v0 driver therefore refuses `spxn_accept` without
+calling the ROM. Inbound TCP is unsupported; outbound TCP is hardware-proven.
 
 ## Sequences
 
-Listen:
+Reference listen sequence on original Spectranet hardware:
 
 ```
 SOCKET(SOCK_STREAM) → listen_fd
@@ -72,6 +87,9 @@ SEND / RECV on conn_fd
 CLOSE(conn_fd)
 CLOSE(listen_fd) on exit
 ```
+
+Do not run that sequence through v0 on Spectranext: the `ACCEPT` step is the
+known hard lock above.
 
 Connect:
 
@@ -94,7 +112,7 @@ use for a comms layer.
 | --- | --- | --- |
 | `GETHOSTBYNAME` | 4 bytes big-endian at `(DE)` | — |
 | `CONNECT` | 4 bytes big-endian at `(DE)` | `BC` host order |
-| `BIND` | local IP implicit | `DE` host order |
+| `BIND` | local IP implicit | 16-bit value in `DE`; ROM writes `D` then `E` |
 | `$3EF0` op 0 and op 5 | 4 bytes **host** order at `(DE)` | — |
 
 Do not pass `$3EF0` IPv4 buffers to `CONNECT` without converting to

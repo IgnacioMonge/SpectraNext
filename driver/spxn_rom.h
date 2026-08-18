@@ -59,5 +59,10 @@ uint8_t spxn_rom_ixcall(uint16_t addr) SPXN_FASTCALL;
 /* Cartridge probe on CTRLREG $033B (docs/cart.md): 1 Spectranext,
    0 classic Spectranet, -1 nothing. Restores the register. */
 int16_t spxn_rom_detect(void);
+uint16_t spxn_rom_probe(void);
+
+/* Proof-only register snapshot: four sets of MR/CR/IR/SR followed by the
+   five-byte fd map. Preserves the caller's interrupt state. */
+void spxn_rom_dump(uint8_t *out) SPXN_FASTCALL;
 
 #endif

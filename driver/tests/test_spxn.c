@@ -149,7 +149,7 @@ static void test_failed_bind_closes_socket(void)
     assert(fake_rom_drained());
 }
 
-static void test_listen_accept_closes_listener(void)
+static void test_listen_signal_accept_unsupported(void)
 {
     driver_reset(1);
 
@@ -158,34 +158,23 @@ static void test_listen_accept_closes_listener(void)
     expect(ROM_LISTEN, 0, 0, 0);
     assert(spxn_listen(2000) == SPXN_OK);
 
-    /* accept without POLLCON must not reach the blocking ROM call. */
-    assert(spxn_accept() == SPXN_EBADSTATE);
-
-    expect(ROM_POLLFD, 0, 0, SPXN_POLLCON);
+    struct rom_step poll_listener = { 0 };
+    poll_listener.addr = ROM_POLLFD;
+    poll_listener.check_a = 1;
+    poll_listener.want_a = 2;
+    poll_listener.out_bc = SPXN_POLLCON;
+    fake_rom_expect(poll_listener);
     assert(spxn_poll() == SPXN_POLLCON);
 
-    expect(ROM_ACCEPT, 0, 11, 0);
+    /* Never enter the ROM's non-returning ACCEPT on Spectranext. */
+    assert(spxn_accept() == SPXN_ENOTSUP);
+    assert(fake_rom_position() == 4);
+
     struct rom_step close_listener = { 0 };
     close_listener.addr = ROM_CLOSE;
     close_listener.check_a = 1;
-    close_listener.want_a = 2;             /* the listener, not the peer */
+    close_listener.want_a = 2;
     fake_rom_expect(close_listener);
-    assert(spxn_accept() == SPXN_OK);
-
-    /* Now connected: poll follows the connection fd. */
-    struct rom_step poll_conn = { 0 };
-    poll_conn.addr = ROM_POLLFD;
-    poll_conn.check_a = 1;
-    poll_conn.want_a = 11;
-    poll_conn.out_bc = SPXN_POLLIN;
-    fake_rom_expect(poll_conn);
-    assert(spxn_poll() == SPXN_POLLIN);
-
-    struct rom_step close_conn = { 0 };
-    close_conn.addr = ROM_CLOSE;
-    close_conn.check_a = 1;
-    close_conn.want_a = 11;
-    fake_rom_expect(close_conn);
     spxn_close();
     assert(fake_rom_drained());
 }
@@ -274,7 +263,7 @@ int main(void)
     test_poll_idle_and_flags();
     test_failed_connect_leaks_nothing();
     test_failed_bind_closes_socket();
-    test_listen_accept_closes_listener();
+    test_listen_signal_accept_unsupported();
     test_state_gating();
     test_offloaded_ports_refused();
     test_listen_close_listen();

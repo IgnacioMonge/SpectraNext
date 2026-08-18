@@ -1,155 +1,203 @@
-# Toolchain
+# Toolchain and development loop
 
-## SDK
+The repository supports Windows, Linux, and macOS. Platform detection belongs
+to `tools/dev.py`; paths, IP addresses, executable suffixes, and firewall
+commands do not belong in build instructions.
 
-https://github.com/spectranext/spectranext-sdk
+## Hardware safety
 
-Windows:
+- The cart stays in the Spectrum. Insert or remove it only with the Spectrum
+  powered off.
+- Do not connect the cart's USB-C while the Spectrum is powered.
+- Hardware delivery is Wi-Fi pull: TNFS first, HTTP as a read-only fallback.
+- FuseX and `spx` are host-side conveniences. They do not change the hardware
+  safety rule.
 
-```
-git clone https://github.com/spectranext/spectranext-sdk
-cd spectranext-sdk
-.\install.bat
-```
+## One entry point
 
-Load `source.ps1` in the shell or IDE that builds.
-
-In CMake, `spectranext_sdk_init()` must run **before** `project()`.
-
-`spectranext_add_extra_outputs(name)` adds `name_upload_bin`,
-`name_upload_tap`, and optional autoboot targets.
-
-After `source.ps1`: `SPECTRANEXT_SDK_PATH`, `ZCCTARGET=zx`, `z88dk`
-and `spx` on `PATH`.
-
-## Development loop
-
-Policy for this workspace, not a vendor limitation:
-
-- **The cart is never removed.** Insertion wear and powered-insertion
-  accidents damage both the cart and the edge connector.
-- **No USB-C to the cart while the Spectrum is powered.** Tying a
-  Spectrum's ground to a PC's through a USB cable invites shorts and
-  supply overload.
-
-So the hardware path is **Wi-Fi pull only**, and most iterations never
-reach hardware at all. Three tiers, cheapest first:
-
-| Tier | Where | How | Cost per iteration |
-| --- | --- | --- | --- |
-| A | FuseX on the PC | Drop the `.tap` in the RAMFS folder, or open it directly. `spx` over TCP and GDB also work here, no cable involved. Sockets, DNS, TLS, XFS and HTTP mounts are real; Wi-Fi management is stubbed (see below) | seconds, zero risk |
-| B | Real hardware | PC serves `serve\` over TNFS (read-write) or HTTP (read-only); the cart mounts it at power-on and the Spectrum pulls with `%tapein` + `LOAD ""` | two typed commands, none for the mount |
-| C | Real hardware (later) | Wi-Fi **push**: a resident receiver on the Spectrum listens on TCP and writes XFS | one PC command, nothing typed on the Spectrum |
-
-Tier C is the BridgeZX equivalent. It cannot exist before the driver and
-the XFS shim do (`driver.md`, `storage.md`), which makes it the first
-useful program built on them rather than a prerequisite.
-
-### Mount protocols
-
-| Protocol | Access | On hardware | In FuseX |
-| --- | --- | --- | --- |
-| `xfs://ram/` | read-write | yes, slot 0 at boot | yes, backed by a host folder |
-| `tnfs://host/` | **read-write** | yes | **no** — the emulator accepts only `xfs`, `http`, `https` |
-| `http://host:port/` | read-only | yes | yes, real requests |
-| `https://host/` | read-only | yes | yes |
-
-TNFS is the only network protocol the Spectrum can **write** to, which
-makes it the better hardware transport: builds go one way, and saved
-games, config, and dumps come back to the PC with no cable.
-
-### Tier B, in practice
-
-PC, once per boot — TNFS (preferred, read-write):
+Python 3.9 or newer and only its standard library are required by the tools.
+The canonical entry point is:
 
 ```
-.\tools\tnfs.ps1
+tools/dev <command>
 ```
 
-or HTTP (read-only, enough for delivery alone):
+On Linux/macOS that executable selects `python3` and falls back to `python`.
+On Windows use the same logical launcher with native separators,
+`tools\dev <command>`; `dev.cmd` selects `py -3` and falls back to `python`.
+
+| Command | Role |
+| --- | --- |
+| `doctor` | Detect OS, CPU, LAN IPv4, compiler, TNFS, SDK, FuseX and RAMFS. |
+| `bootstrap-tnfs` | Download the official native `tnfsd` into ignored `tools/tnfsd/`. |
+| `build` | Run host tests and build the proof TAP for this host's collector IP. |
+| `deploy PATH` | Copy a build to `serve/app.tap` and to FuseX RAMFS when found. |
+| `tnfs` | Serve `serve/` read-write over UDP 16384. |
+| `probe` | Mount, list, write and delete against a running TNFS daemon. |
+| `http` | Serve `serve/` read-only over TCP 8000. |
+| `proof` | Run the TCP 2000 hardware proof collector. |
+| `fusex` | Launch FuseX with the cart and GDB server enabled. |
+
+Run this first on every checkout:
 
 ```
-.\tools\serve.ps1
+tools/dev doctor
 ```
 
-Both serve `serve\`, resolve the LAN address themselves, and refuse to be
-quiet about a missing firewall rule. One-time each, in an **elevated**
-shell:
+The command exits non-zero only when the build essentials (`make`, `gcc`, or
+`zcc`) are missing. TNFS, `spx`, and FuseX are reported separately because
+they are optional for different parts of the loop.
+
+### Machine-local overrides
+
+Discovery should normally be enough. These environment variables handle
+non-standard installations without editing a script or document:
+
+| Variable | Meaning |
+| --- | --- |
+| `SPXN_LAN_IP` | IPv4 advertised to the Spectrum and compiled into the proof. |
+| `TNFSD` | Full path to a manually installed TNFS daemon. |
+| `FUSEX_EXE` | Full path to the FuseX executable. |
+| `FUSEX_RAMFS` | Host directory backing FuseX `xfs://ram/`. |
+
+Every command also accepts the relevant `--ip`, `--exe`, or `--ramfs` option
+for a one-off override.
+
+## SDK and build prerequisites
+
+Official SDK: https://github.com/spectranext/spectranext-sdk
+
+| Host | Install |
+| --- | --- |
+| macOS | `brew tap spectranext/homebrew-spectranext` then `brew install spectranext-sdk` |
+| Linux | Clone the SDK and run `./install.sh`. |
+| Windows | Clone the SDK and run `install.ps1` or `install.bat`. |
+
+Load `source.sh` on macOS/Linux or `source.ps1` on Windows. The Homebrew
+package's exact command is:
 
 ```
-New-NetFirewallRule -DisplayName 'Spectranext TNFS 16384' -Direction Inbound `
-  -Action Allow -Protocol UDP -LocalPort 16384 -RemoteAddress 192.0.2.0/24 -Profile Any
-New-NetFirewallRule -DisplayName 'Spectranext HTTP 8000' -Direction Inbound `
-  -Action Allow -Protocol TCP -LocalPort 8000 -RemoteAddress 192.0.2.0/24 -Profile Any
+source "$(brew --prefix spectranext-sdk)/libexec/source.sh"
 ```
 
-Requests from the PC itself never touch those rules, so "it works in my
-browser" proves nothing about the Spectrum. What does prove the PC side:
+The loaded environment supplies `SPECTRANEXT_SDK_PATH`, `ZCCTARGET=zx`,
+z88dk, the headers/libraries, CMake integration, and `spx`. This repository's
+Makefile currently needs z88dk but not the rest of the SDK. `spx` is therefore
+optional unless using its FuseX file/GDB channel.
+
+For SDK CMake projects, `spectranext_sdk_init()` must run before `project()`.
+`spectranext_add_extra_outputs(name)` adds upload and autoboot targets.
+
+## Build and deploy
+
+Build host tests and the standalone TAP:
 
 ```
-python tools\tnfs_probe.py
+tools/dev build
 ```
 
-It mounts, lists, writes a file, checks the bytes landed in `serve\`, then
-deletes it. Verified 2026-08-17 against `tnfsd` v24.0522.1, protocol 1.2.
-If that passes and the Spectrum still fails, the fault is the firewall or
-the Spectrum side, not the server.
-
-`tnfsd` binds every interface on its own, so TNFS has no equivalent of
-the `--bind 0.0.0.0` trap. Its port is **UDP** 16384.
-
-Spectrum, once per session (after a reset):
+The command detects the current LAN address and compiles it into the proof as
+four numeric octets. If the collector will run on another machine:
 
 ```
-%mount 3, "tnfs://192.0.2.211/"
+tools/dev build --collector 192.168.1.50
+```
+
+Deploy any TAP under the stable served name `app.tap`:
+
+```
+tools/dev deploy driver/build/proof.tap
+```
+
+The deploy command verifies the copy, prints its SHA-256, and copies it to an
+existing FuseX RAMFS when one is detected. The Spectrum command never changes:
+
+```
+%tapein "app.tap"
+LOAD ""
+```
+
+If a network mount ever returns a cached file, deploy once with `--name` and
+use that new name instead of adding cache logic to the server.
+
+## TNFS: normal hardware transport
+
+TNFS is read-write and uses UDP 16384. The native daemon is installed locally,
+not committed:
+
+```
+tools/dev bootstrap-tnfs
+tools/dev tnfs
+```
+
+The bootstrap selects the official `tnfsd` v24.0522.1 asset for Windows x64,
+Linux x64, macOS x64, or macOS arm64. On a host without a prebuilt asset,
+build the official source and set `TNFSD` to the resulting executable.
+
+`tnfs` prints the detected URL, the two Spectrum commands, and firewall advice
+for the current OS. It always serves the repository's `serve/` directory and
+binds through the daemon to all interfaces.
+
+Verify the server locally while it is running:
+
+```
+tools/dev probe
+```
+
+The probe mounts, lists, writes, verifies the bytes in `serve/`, deletes the
+test file, and unmounts. A passing local probe proves the daemon and protocol;
+it does not prove that the host firewall admits packets from the Spectrum.
+
+The Spectrum uses the address printed by `tnfs`:
+
+```
+%mount 3, "tnfs://<printed-ip>/"
 %fs 3
+%cat
 ```
 
-or, against the HTTP server:
+TNFS is not supported by FuseX; it is the real-cart development transport.
+
+## HTTP fallback
+
+HTTP mounts are read-only. Start the standard-library server with:
 
 ```
-%mount 3, "http://192.0.2.211:8000/"
+tools/dev http
+```
+
+The tool binds IPv4 `0.0.0.0`, prints the correct URL and emits platform-aware
+firewall guidance. This avoids the IPv6-only and hard-coded-address failures
+of ad-hoc `python -m http.server` commands.
+
+```
+%mount 3, "http://<printed-ip>:8000/"
 %fs 3
+%cat
+%tapein "app.tap"
+LOAD ""
 ```
 
-### Mounting at power-on, with no typing
+HTTP(S) fetches on open, so rebuilding and deploying does not require a
+remount. `%fs n` only selects a slot; it never mounts one.
 
-Working on hardware 2026-08-18: power on, and the cart mounts the PC by
-itself. Four requirements, and all four matter.
+## Optional power-on mount
 
-**1. The program needs an autostart line.** `LINE n` is what makes a
-`.zx` execute; without it `%load` reads the file into memory and stops,
-which is why an earlier loader looked like a failed mount. `%save` does
-accept the clause and really stores it — the header of the recovered file
-carries line 20 as its start line.
-
-**2. It must be saved from `%fs 0`.** `%save` and `%chmod` write to the
-*current slot*, and this loader ends on `%fs 3`, so saving right after
-running it lands the file on the TNFS server instead of the cart —
-confirmed by the file turning up in `serve\`. The follow-up `%chmod`
-commit then travelled over TNFS as well and returned `Operation timeout`,
-since the XFS commit flag means nothing to a TNFS server. The same trap
-will catch anything an application saves.
-
-**3. Commit only the first time.** `%chmod name, 32768` moves a new file
-from RAM to flash. Once the path is in flash, `%save` writes it in place,
-and committing again answers `I/O Error`.
-
-**4. Autoboot must be on**, in the launcher's Filesystem Mounts, for the
-local XFS. That toggle is what runs the flash `boot.zx`. Turning it off
-leaves the machine booting into BASIC with nothing at all, and there is no
-launcher left to turn it back on from.
-
-The program:
+A committed `boot.zx` can remount the current development host after startup.
+Its IP is machine/network configuration, so use the address printed by
+`tools/dev tnfs`; do not put a workstation address in this documentation.
 
 ```
- 10 REM montaje
+ 10 REM development mount
  20 PAUSE 150
  30 %umount 3
- 40 %mount 3, "tnfs://192.0.2.211/"
+ 40 %mount 3, "tnfs://<printed-ip>/"
  50 %fs 3
  60 %cat
 ```
+
+Save it from slot 0 with an autostart line and commit it only when first moved
+from RAM to flash:
 
 ```
 %fs 0
@@ -157,250 +205,91 @@ The program:
 %chmod "boot.zx", 32768
 ```
 
-`%umount 3` first clears a half-mounted slot; on an empty slot it says
-"Filesystem not mounted", which is harmless. `%cat` is the visible proof:
-files listed means mounted. If not, `RUN` again — no reboot needed. Wi-Fi
-is already up when the launcher appears, so the `PAUSE` is only a small
-margin for the cart's own start-up, not a wait for the network.
+Important hardware observations:
 
-Add `%tapein "app.tap"` and `LOAD ""` at the end if the same program
-should also start the build.
+- Without `LINE 20`, `%load` loads the BASIC file and does not run it.
+- `%save` and `%chmod` target the current slot. Saving while slot 3 is selected
+  writes to the TNFS server, not to cart XFS.
+- A second commit of an existing flash path returns `I/O Error`; overwrite it
+  in place without committing again.
+- Autoboot is configured in the launcher's Filesystem Mounts, not in Magic.
+
+## Hardware proof
+
+The proof TAP contains the collector IP selected at build time. Normally the
+same host builds, serves, and collects:
 
 ```
-.\tools\deploy.ps1 ..\sampleboard\build\APPBOARD.tap
+tools/dev build
+tools/dev deploy driver/build/proof.tap
 ```
 
-Spectrum, per build:
+With TNFS still running, start the collector in another terminal:
+
+```
+tools/dev proof
+```
+
+Then on the Spectrum:
 
 ```
 %tapein "app.tap"
 LOAD ""
 ```
 
-The served name is constant and the mount fetches on open, so nothing
-above changes between builds. If the cart ever serves a stale image,
-deploy under a different name rather than fighting caches.
+TCP 2000-2001 must reach the collector host. Port 2000 is the collector and
+2001 must reach a closed socket so the OS returns a reset. A firewall that
+drops 2001 leaves the ROM's blocking `CONNECT` waiting indefinitely.
 
-An agent's whole job in this loop is: build, `deploy.ps1`, tell the
-human to press the two keys. Nothing on the Spectrum can be automated
-from the PC until tier C exists.
-
-## Delivery
-
-The cart stays in the Spectrum edge connector. USB-C on the cart is
-a **second** plug, for the PC. It is not used on hardware in this
-workspace (see the policy above); `spx` over TCP against FuseX is.
-
-There is no BridgeZX here. BridgeZX writes an **SD** over Wi-Fi.
-This cart’s disk is **XFS**.
-
-The vendor's own upload methods
-(https://docs.spectranext.net/development/syncing-with-computer) are both
-USB, so both are out of policy here:
-
-| Method | Transport | Note |
-| --- | --- | --- |
-| Browser file manager at https://device.spectranext.net | Web Serial over **USB CDC** | Drag and drop, plus "Commit To Flash". The simplest method that exists, and the one the cable rules out |
-| `spx put` / `get` / `commit` / `reboot` / `autoboot` | **USB CDC** on hardware, TCP on FuseX | Same story; against FuseX it is fine |
-
-Nothing there pushes over Wi-Fi. The wireless paths are the mounts below.
-
-Two official ways to get a TAP onto the machine:
-
-### Wi-Fi, no USB (daily hardware)
-
-The Spectrum **pulls** the file. Serve the build folder on the PC
-(HTTP for the LAN, or TNFS). Slot 3 is the usual app mount.
-
-On Windows, `python -m http.server 8000` may listen on IPv6 only
-(`::`). The Spectrum is IPv4. Bind explicitly:
-
-```
-python -m http.server 8000 --bind 0.0.0.0
-```
-
-A Spectrum `%mount` I/O error with a working browser on this PC is
-usually that bind (or the firewall). This Ethernet profile is
-**Public**; inbound TCP 8000 is often blocked. Allow port 8000
-inbound (elevated) or set the LAN profile to Private.
-
-```
-%umount 3
-%mount 3, "http://192.168.1.20:8000/"
-%fs 3
-%aload "app.tap"
-```
-
-HTTP(s) fetches on open. Rebuild on the PC, `%aload` again. No
-remount unless the URL changes. Plain HTTP is the documented local
-test form; HTTPS is for public trees.
-
-`%mount "http://…"` without a slot is Spectranext-only (picks a free
-slot and switches `%fs`). Prefer the explicit slot if you also keep
-XFS on 0.
-
-This is the comfortable analogue of BridgeZX: cart stays in, no
-cable dance. It is pull (BASIC load), not push (PC client).
-
-Checked on hardware (2026-08-17, +2/+3, `192.0.2.211:8000`):
-
-```
-%mount 3, "http://<pc-ip>:8000/"
-%fs 3
-%cat
-%tapein "ok.tap"
-LOAD ""
-```
-
-`%cat` listed the HTTP directory. `%tapein` + `LOAD ""` ran the TAP.
-`%umount 3` on an empty slot reports “Filesystem not mounted” — ignore.
-
-Do **not** use `%aload "file"` alone. `%aload` is only
-`%aload "file" CODE address` (raw bytes). A `.tap` is
-`%tapein` then Sinclair `LOAD ""`. A `.zx` / `boot.zx` is `%load`.
-Open a text stream with `%open #4,"file","r"` (not `%fopen`).
-
-`%fs n` only **selects** slot n. It does not mount.
-
-On this firmware, **Filesystem Mounts** is an item of the **boot
-launcher**, not of the Magic/NMI menu. `%fsconfig` was not present.
-
-Observed on hardware: boot prints `Mount 3:http://192.0.2.211:8000`
-but afterwards `%fs 3` + `%cat` is **not mounted**. The same URL
-works with a later `%mount 3, "http://192.0.2.211:8000/"`. Treat
-HTTP automount at boot as unreliable (Wi-Fi or the PC HTTP server
-often not ready yet). After BASIC, mount slot 3 again by hand. XFS
-on slot 0 does come up at boot.
-
-`%browser` uses the **current** slot. After `%fs 3` it looks on
-slot 3. The browser TAP is on XFS slot 0 (`/sys/bin`). From BASIC:
-
-```
-%fs 0
-%browser
-```
-
-or File Browser **from the launcher** (after a reset; mounts come
-back if they were saved in Filesystem Mounts).
-
-```
-%fs 0
-%tapein "/sys/bin/browser.tap"
-LOAD ""
-```
-
-The launcher is a boot program. Magic is a different (NMI) menu.
-There is no documented “return to launcher” other than reset. Reset
-is acceptable once Filesystem Mounts has the HTTP URL saved.
-
-### USB `spx` (FuseX, GDB, persist)
-
-`spx` writes XFS over USB CDC on hardware, TCP on FuseX. **Hardware USB
-is out of policy here**; treat this subsection as the FuseX path plus
-the reference for what USB would do.
-
-```
-spx put build/app.tap /app.tap
-spx reboot
-```
-
-Then `%aload "app.tap"` from slot 0 (`xfs://ram/`). `spx commit`
-keeps the file across power-off. `spx autoboot` boots slot 0.
-
-GUI: https://device.spectranext.net (Chrome / Edge, hardware USB).
-CMake `*_upload_tap` is the same `spx`.
-
-A Wi-Fi **push** (PC app → cart, like BridgeZX) does not exist. It
-would be a later program on our driver that writes XFS. The official
-Wi-Fi path is the mount above.
+The collector exits non-zero on an early `FAIL` or a missing register dump.
+During phase B it holds one inbound connection while the TAP records `PRE` and
+`LIVE` without slow screen output. The TAP writes those two snapshots to the
+TNFS-served `spxn-regdump.bin` before entering either known-blocking inbound
+path, then stops without calling ROM `CLOSE` or `ACCEPT`. This hardware run is
+the binding proof; host tests and FuseX are not substitutes.
 
 ## FuseX
 
-https://github.com/speccytools/fusex/releases/latest
-
-Enable the Spectranext cartridge and the GDB server. The SDK and
-`spx` use the same path as hardware (TCP instead of USB).
-
-This is FuseX with Spectranext, not stock Fuse.
-
-### Setup
-
-Two switches and one folder. Either use the launcher, which sets both:
+FuseX is optional. Current prebuilt releases cover Windows and macOS; on Linux,
+install/build it separately and set `FUSEX_EXE`. Launch it without hard-coded
+paths:
 
 ```
-.\tools\fusex.ps1
-.\tools\fusex.ps1 -Tap ..\sampleboard\build\APPBOARD.tap
+tools/dev fusex
+tools/dev fusex --tap driver/build/proof.tap
 ```
 
-or click them once in the GUI (they persist in `%USERPROFILE%\fuse.cfg`):
+The launcher selects a 48K host, enables the Spectranext/Spectranet peripheral,
+and opens the GDB server on 1337. Set `FUSEX_RAMFS` if its `xfs://ram/` host
+folder is not discovered automatically.
 
-| What | Where | Note |
-| --- | --- | --- |
-| Cartridge on | `Options` → `Peripherals` → `General…` → checkbox **Spectranet** | The label still says Spectranet; the emulation is Spectranext, and `detect` reports Spectranext |
-| Debug server on | `Machine` → `Advanced (gdbserver) Debugger…` | Port 1337. Needed for `spx` over TCP and for `z88dk-gdb` |
-| Machine | `Machine` → `Select…` | `48` matches what the cart leaves the host in. `plus2a` / `plus3` match the hardware sessions |
+FuseX emulates real sockets, DNS, TLS on 443, XFS, HTTP(S) mounts, stdout, and
+the GDB link. Its Wi-Fi operations are stubs, and TNFS mounts are unsupported.
+For this proof specifically, the cart boot consumes the keyboard and snapshots
+have no cart attached, so the complete ROM path runs on hardware only.
 
-Command-line equivalents: `--spectranet`, `--gdbserver-enable`,
-`--gdbserver-port 1337`, `--machine 48`. Leave `Spectranet disable`
-unchecked; that switch simulates the cart's disable jumper.
+The Windows-only unattended runner and UI injection helpers
+(`fusex_run.ps1`, `fusex_key.ps1`, `fusex_click.ps1`, and
+`fusex_shot.ps1`) remain diagnostic utilities, not part of the portable loop.
 
-Paths on Windows (`compat/win32/paths.c` returns `%USERPROFILE%` as the
-config path):
+## `spx` and GDB
 
-| Path | Role |
-| --- | --- |
-| `%USERPROFILE%\xfs` | The cart's `xfs://ram/`. Created on first run; `tools\deploy.ps1` copies builds here |
-| `%USERPROFILE%\fuse.cfg` | Saved settings |
-| `%USERPROFILE%\roms` | Extra ROMs. `spectranet.rom` ships with the install and needs no setup |
-
-### What it emulates
-
-Read from the fork's sources 2026-08-17
-(`peripherals/nic/spectranext_controller.c`, `peripherals/fs/xfs.c`,
-`peripherals/security/`, `peripherals/spectranet.c`).
-
-| Surface | In FuseX |
-| --- | --- |
-| Detect (`$033B` bit 7) | Reads back inverted, so `detect == 1`: it presents as Spectranext, not classic Spectranet |
-| Sockets, W5100 | Real host sockets |
-| `GETHOSTBYNAME`, `$3EF0` op 5 | Real DNS (`getaddrinfo`) |
-| TLS on destination 443 | Real, mbedTLS on the host |
-| SSH on 22 | Implemented, with a host identity file |
-| XFS, `xfs://ram/` | Real, backed by a host folder |
-| HTTP / HTTPS mounts | Real requests (HEAD then GET) |
-| Host stdout (`$043B`) | Implemented |
-| GDB server | Port 1337, with `spx`-style file operations over the same link |
-
-Stubbed — the emulator has no radio:
-
-| `$3EF0` op | Stub behaviour |
-| --- | --- |
-| 0 controller status | Always operational, always "IP obtained", IPv4 = the host's |
-| 1 Wi-Fi scan | Always exactly one AP, named `spectranext` |
-| 2 scanned SSID | That one fake name |
-| 3 connect AP | Always succeeds; SSID and password ignored |
-| 4 disconnect | Flips the state variable only |
-
-So a Wi-Fi setup screen, a weak signal, a wrong password, a dropout, and
-real throughput cannot be exercised here. Everything else — including
-the exact HTTP mount used for hardware delivery — can.
-
-### RAMFS folder
-
-`File` → `Open Extra Folders` → `Spectranext RAMFS` opens the host
-folder that backs `xfs://ram/` (`<config path>/xfs`; the config path is
-created on first run). Dropping a build there is the emulator's whole
-delivery step: no HTTP server, nothing typed on the Spectrum.
-
-## GDB
+`spx` uses USB CDC on hardware and TCP against FuseX. Hardware USB is outside
+this workspace policy; `spx` is useful here only with FuseX.
 
 ```
-z88dk-gdb -d <COM-port> -x program.map
-z88dk-gdb -h <host> -p <port> -x program.map
+z88dk-gdb -h <host> -p 1337 -x program.map
 ```
 
-Compile with `-debug` and `-m`. RAM (`≥ $4000`): four software
-breakpoints (`RST $08`). ROM (`< $4000`): one hardware breakpoint.
+Compile with `-debug` and `-m`. RAM at `$4000+` permits four software
+breakpoints; ROM below `$4000` has one hardware breakpoint. On a trap the cart
+maps its debugger stub at `$0000-$0FFF`; the Z80 executes that stub rather than
+being electrically halted.
 
-On a trap the cart maps debugger code at `$0000–$0FFF`. The Z80 is
-not halted; it runs a stub.
+## BASIC command traps
+
+- TAP: `%tapein "file.tap"`, then `LOAD ""`.
+- Raw bytes: `%aload "file.bin" CODE address`.
+- BASIC `.zx`: `%load "file.zx"`.
+- Text stream: `%open #4,"file","r"`, not `%fopen`.
+- File browser: select slot 0 before `%browser`; `/sys/bin` is on local XFS.
