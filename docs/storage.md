@@ -121,6 +121,18 @@ Read the flag from the SDK header rather than reusing `S_IFREG`.
   `$0000–$3FFF` (`driver.md`).
 - Foreground only. Not from an ISR, not from NMI.
 
+## Ours
+
+`driver/spxf.c` implements this surface: open, read, write, close,
+unlink, commit and stat, plus a handle count so a fifth open is refused
+here rather than by the ROM, and `spxf_close_all()` for a clean exit.
+Host tests assert on the registers, because a shim that passes the buffer
+in DE to `WRITE` compiles and looks right.
+
+`spxf_open_raw()` exists while the flag encoding is unverified: it hands
+DE to the ROM untouched, so the proof TAP can try both readings and
+report which one the cart accepts.
+
 ## Not files
 
 Socket fds, `POLL` flags, and byte order are `sockets.md`. `$3EF0`
