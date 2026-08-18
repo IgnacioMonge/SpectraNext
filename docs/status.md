@@ -71,8 +71,10 @@ SDK (`spx`) is **not** installed yet, and is only needed for FuseX.
 Next: run the proof TAP on hardware. `serve\proof.tap` is already
 deployed, so it is:
 
-1. `python tools\proof_collector.py` on the PC (needs an inbound rule for
-   TCP 2000, like the other ports).
+1. `python tools\proof_collector.py` on the PC. It needs an inbound rule
+   for TCP **2000-2001**: 2000 is the collector, and 2001 must be allowed
+   through to a closed socket so it answers with a reset. A dropped SYN
+   would instead stall inside the ROM's blocking CONNECT.
 2. On the Spectrum, with the TNFS mount up: `%tapein "proof.tap"` then
    `LOAD ""`.
 3. Read the collector output. It prints every PASS/FAIL line and exits
