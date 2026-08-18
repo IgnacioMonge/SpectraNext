@@ -3,8 +3,10 @@
 Not vendor documentation. Device facts stay in the other `docs/` files.
 This is the contract for the Spectranext comms layer.
 
-Status: **written and host-tested** (`driver/`). The ROM path itself
-still needs one hardware run: see "Running the proof".
+Status: outbound TCP and VFS are **hardware-proven**. Inbound TCP is blocked by
+the tested Spectranext firmware: `POLLCON` is reported but ROM `ACCEPT` never
+returns. The proof TAP now snapshots the emulated W5100 registers to identify
+the exact `Sn_SR` failure; see "Running the proof".
 
 ## What this is
 
@@ -43,8 +45,8 @@ NET_BACKEND=esp_at               NET_BACKEND=spectranext
 UART byte pipe                   ROM jump table
 ```
 
-The backend owns detect, DNS, listen / accept / connect, poll, send,
-recv, close, and the two internal fds. It does not own MQTT, game wire,
+The backend owns detect, DNS, connect, poll, send, recv, close, and the
+defensive refusal of unsupported inbound TCP. It does not own MQTT, game wire,
 chat, reconnection policy, `+IPD`, UART, NextRegs, or an RX ring.
 
 It does not own **files** either. VFS is a separate surface with its own
@@ -72,7 +74,7 @@ pair.
 ```make
 NET_BACKEND ?= esp_at
 FS_BACKEND  ?= esxdos
-SPXN_DIR    ?= C:/dev/SpectraNext/driver
+SPXN_DIR    ?= ../SpectraNext/driver
 ```
 
 Defines follow the existing prefix, passed to both `zcc` and the
@@ -89,8 +91,11 @@ Sources, by selection:
 
 | Selection | Adds | Drops |
 | --- | --- | --- |
-| `NET_BACKEND=spectranext` | `$(SPXN_DIR)/spxn.asm`, `$(SPXN_DIR)/adapters/<family>_link.c` | `transport/esp_at.c`, `platform/uart.h` users, `asm/uart/*_uart.asm`, AT preflight, baud recovery |
-| `FS_BACKEND=xfs` | `$(SPXN_DIR)/xfs.asm` + the tree's own loader variant | `asm/esxdos/*` |
+| `NET_BACKEND=spectranext` | `$(SPXN_DIR)/spxn.c`, `$(SPXN_DIR)/spxn_rom.asm`, `$(SPXN_DIR)/adapters/<family>_link.c` | `transport/esp_at.c`, `platform/uart.h` users, `asm/uart/*_uart.asm`, AT preflight, baud recovery |
+| `FS_BACKEND=xfs` | `$(SPXN_DIR)/spxf.c` + the tree's own loader variant; also `spxn_rom.asm` if the network selection did not already add it | `asm/esxdos/*` |
+
+The family adapters are planned integration files; none exists before the
+standalone hardware proof and authorization for the first consumer tree.
 
 The tree keeps `transport/link.h` verbatim. It is the contract, not a
 file to edit.
@@ -108,8 +113,8 @@ share one adapter because they share the symbol set.
 | `spectrum_net_preflight_run` | `$3EF0` op 0: controller + Wi-Fi state + IPv4. Returns the existing `PREFLIGHT_*` codes |
 | `spectrum_net_last_ip` | IPv4 from op 0, **host** order, rendered into the same low-RAM text buffer |
 | `spectrum_net_connect_host` | `GETHOSTBYNAME` → `CONNECT` |
-| `spectrum_net_listen` | `SOCKET` / `BIND` / `LISTEN` |
-| `spectrum_net_wait_pc_connect` | poll for `POLLCON` → `ACCEPT`; listener closed after |
+| `spectrum_net_listen` | **unsupported in deliverable adapters** on the tested firmware; return the tree's existing failure code |
+| `spectrum_net_wait_pc_connect` | **unsupported**; ROM `ACCEPT` hard-locks after a real inbound handshake |
 | `spectrum_net_read_payload` | `POLLFD` → `RECV` into the tree's existing ring, then the tree's own line/payload parser |
 | `spectrum_net_send_text` | `SEND` in a loop until the tail is gone |
 | `spectrum_net_send_ping` | same loop, protocol unchanged |
@@ -129,9 +134,12 @@ hidden inside the adapter so no session code changes:
    without `POLLIN`.
 3. **Drain before hangup.** `POLLIN|POLLHUP` drains first, then reports
    the close.
-4. **Accept gating.** `ACCEPT` blocks unless `POLLCON` was seen.
-5. **One listener.** v0 closes it after `ACCEPT`; a second session
-   calls `listen` again.
+4. **Unsafe accept refusal.** Current Spectranext hardware reports `POLLCON`,
+   but ROM `ACCEPT` remains blocked whether or not `POLLFD` ran first. v0
+   returns `SPXN_ENOTSUP` without entering the ROM.
+5. **Diagnostic listener only.** `spxn_listen` and listener polling remain so
+   the standalone TAP can inspect firmware state. Product adapters expose no
+   inbound TCP until the register proof and a firmware correction exist.
 6. **Paging.** `HLCALL` / `IXCALL` page in and out per call. No public
    function leaves the cart in.
 7. **No AT dialogue.** Preflight, prompts, guard waits, and baud
@@ -150,6 +158,7 @@ tree must answer them before its first Spectranext build:
 | Storage is XFS; HTTP mounts read-only | Config and saves need the RAM layer plus commit |
 | NMI belongs to the cart | No own NMI handler; Magic is a hard pause |
 | Foreground only | No jump-table call from an ISR |
+| Inbound TCP unavailable on tested firmware | A product that must accept a peer is blocked; invert the role above the backend only if its existing protocol already permits it |
 
 Refuse at compile time (`#error`) or return the existing failure code.
 Do not emulate.
@@ -172,9 +181,10 @@ run on that hardware.
 One connection. Fds are private. The application never sees them.
 
 ```
-CLOSED ──listen──► LISTENING ──accept──► CONNECTED
-CLOSED ──connect─► CONNECTED
-any    ──close───► CLOSED
+CLOSED ──connect────────────────────────► CONNECTED
+CLOSED ──listen (diagnostic only)───────► LISTENING
+LISTENING ──accept──────────────────────► SPXN_ENOTSUP, state unchanged
+any ──close─────────────────────────────► CLOSED
 ```
 
 Illegal calls return `SPXN_EBADSTATE` and change nothing:
@@ -182,9 +192,9 @@ Illegal calls return `SPXN_EBADSTATE` and change nothing:
 | Call | Legal in |
 | --- | --- |
 | `listen`, `connect` | `CLOSED` |
-| `accept` | `LISTENING` (and only after `POLLCON`) |
+| `accept` | `LISTENING`; returns `SPXN_ENOTSUP` without ROM I/O |
 | `send`, `recv` | `CONNECTED` |
-| `poll` | `LISTENING` or `CONNECTED` |
+| `poll` | `LISTENING` (diagnostic flags) or `CONNECTED` |
 | `close`, `detect`, `resolve` | any |
 
 ## Errors and rollback
@@ -220,8 +230,14 @@ returns `SPXN_EPOLLIN` and does **not** call `RECV` (which blocks).
 If `poll` returns `POLLIN|POLLHUP`, drain with `recv` first, then treat
 hangup. Do not `close` while unread data is flagged.
 
-`accept` is called only when `poll` has `POLLCON`. Otherwise
-`SPXN_EBADSTATE` (do not call blocking `ACCEPT`).
+`spxn_accept` never invokes ROM `ACCEPT` on v0. Hardware runs on 2026-08-18
+showed a completed host TCP handshake and `POLLCON`, while `ACCEPT` did not
+return either after `POLLFD` or when entered before the peer connected. The
+original `F_pollfd` only reads `Sn_IR`/`Sn_SR`; it cannot consume `POLLCON`.
+
+Listener polling remains available only to observe the diagnostic state.
+`POLLCON` is not permission to call `ACCEPT` and does not create a connected
+driver state.
 
 ## Ports
 
@@ -263,7 +279,7 @@ titles). Public symbols are the usual SDCC `_name`.
 | IY | Preserved by every public function |
 | IX | Saved around every `IXCALL` |
 | Alternate set | Not used by the driver |
-| Interrupts | Unchanged (no `DI`/`EI` in v0) |
+| Interrupts | Unchanged by the public driver. The proof-only register dump disables them only while the cart window is mapped and restores the caller's IFF2 exactly |
 
 ASM next to the jump table may use carry / `A` as the ROM does. The C
 wrapper is the only public convention.
@@ -288,7 +304,9 @@ not use `$3EF0` op 5 here.
 
 `poll` returns `0` if idle, or the wiki flag bits (`POLLCON=1`,
 `POLLHUP=2`, `POLLIN=4`, `POLLNVAL=128`), or a negative `SPXN_*`.
-In `LISTENING` it polls the listen fd; in `CONNECTED`, the conn fd.
+It polls the listener in `LISTENING` for diagnostics and the connection fd in
+`CONNECTED`. Only connected `POLLIN` grants one `recv`; listener flags never
+do.
 
 `send` / `recv` return the byte count (`0…len`) or a negative `SPXN_*`.
 
@@ -297,19 +315,21 @@ Do not link `libsocket` in v0. The body is an ASM jump-table shim.
 ## Layout and source of truth
 
 ```
-C:\dev\SpectraNext\
-  driver\
-    spxn.asm            jump-table shim, spxn_* only
-    spxn.h
-    xfs.asm             VFS shim (storage.md), optional per tree
-    adapters\
-      <family>_link.c   spectrum_net_* on top of spxn_*
-    proof\              the standalone TAP below
+SpectraNext/
+  driver/
+    spxn.c spxn.h       network state machine and public API
+    spxn_rom.asm        shared jump-table bridge
+    spxn_rom.h          ROM entry points and register block
+    spxf.c spxf.h       VFS backend (storage.md)
+    console.asm         proof console on port $043B
+    tests/              host tests with a scripted ROM
+    proof/main.c        standalone hardware proof
 ```
 
 This tree is the single source. Consuming trees reference it with
-`SPXN_DIR`. No copy, no vendoring, no submodule, no second definition of
-`spxn_*` anywhere.
+`SPXN_DIR`. The future `adapters/<family>_link.c` files also live here.
+No copy, no vendoring, no submodule, no second definition of `spxn_*`
+anywhere.
 
 ## Implementation (v0, 2026-08-18)
 
@@ -341,17 +361,20 @@ block, call the trampoline, and write back what came out, reporting carry
 and zero as bits. IX and IY are pushed around every call: IY is the SDCC
 frame pointer and the ROM does not promise to keep it.
 
-That split leaves everything else as ordinary C, which runs on a PC
+That split leaves everything else as ordinary C, which runs on the host
 against a scripted ROM: `make test` checks state gating, rollback after a
 failed BIND or CONNECT, the poll-before-recv rule, one-poll-one-recv,
 short sends, closing twice, listen after close, and the refusal of ports
 22 and 443.
 
-Extra beyond the contract: `uint8_t spxn_rom_error(void)` returns the
-byte the ROM left in A on the last carry (`include/errno.inc`, e.g.
-`ECONNREFUSED` `$FA`). Diagnostics only.
+Extra beyond the contract: `uint8_t spxn_rom_error(void)` returns the byte the
+ROM left in A on the last carry (`include/errno.inc`, e.g. `ECONNREFUSED`
+`$FA`). The proof-only `spxn_rom_dump` copies MR/CR/IR/SR for the four emulated
+hardware socket banks plus the five-byte fd map. It preserves IFF2, IX and IY
+and leaves the cart paged out.
 
-Footprint from the map: about 890 bytes of C and 170 of assembly.
+The build map is the binding footprint record; do not preserve handwritten
+byte counts after the proof-only diagnostics change.
 
 ### Running the proof
 
@@ -361,20 +384,30 @@ time, because the driver serves one:
 
 | Phase | What happens |
 | --- | --- |
-| A | The Spectrum connects to the PC, sends its local results and the port it will listen on, closes |
-| B | The Spectrum listens; the collector connects back, sends `PING`, expects `PONG`, then hangs up so the drain-then-hangup rule is exercised |
-| C | The Spectrum connects again with the verdict and `DONE` |
+| A | The Spectrum connects to the collector host, sends its local results and the port it will listen on, closes |
+| B | The Spectrum records `PRE`, waits for one real inbound connection, records `LIVE` immediately without screen output, and writes both snapshots to `spxn-regdump.bin` through TNFS. It then stops without calling the inbound `CLOSE` or `ACCEPT` paths, both of which have blocked on this firmware |
+
+Interpret the `LIVE` snapshot by following the active fd-map byte (`$14` to
+`$17`) to its socket bank:
+
+| `LIVE` result | Meaning |
+| --- | --- |
+| Listener bank `SR=14` | Missing LISTEN→ESTABLISHED transition in the emulation |
+| Listener bank `SR=16` | Transition stuck in SYN_RECV |
+| Listener bank `SR=17` | Register is correct outside `F_accept`; investigate a stale closed-loop read |
+| Listener bank `SR=14`, another bank `SR=17` | Firmware created a child socket the original ROM fd map cannot see |
 
 ```
-python tools\proof_collector.py          # on the PC, first
+tools/dev proof                          # on the collector host, first
 ```
 
-Then load `proof.tap` on the Spectrum the usual way (`toolchain.md`). The
-collector prints every line and exits non-zero if any `FAIL` arrived or
-`DONE` never did.
+Build and deploy it as `app.tap`, then load it on the Spectrum as described in
+`toolchain.md`. The collector watches the served directory, decodes the two
+21-byte snapshots, and exits non-zero if an early `FAIL` arrived or the
+42-byte dump never appeared.
 
 Open inbound TCP **2000-2001**. 2000 is the collector; 2001 is the port
-the refusal check aims at, and it has to reach a closed socket so the PC
+the refusal check aims at, and it has to reach a closed socket so the host OS
 answers with a reset — a firewall that drops the SYN instead would stall
 the Spectrum inside the ROM's blocking CONNECT.
 
@@ -408,7 +441,8 @@ exercises **both** guest and host, not one path:
 
 - `detect == 1`
 - `resolve` + `connect`
-- `listen` + `POLLCON` + `accept` (listener closed afterwards)
+- `listen` + real inbound handshake + `POLLCON`, with raw MR/CR/IR/SR and fd-map snapshots before and during the live peer
+- `accept` safely refused without entering the ROM
 - short `send` (caller retries the tail)
 - `POLLIN|POLLHUP` drain then close
 - failed `connect` / `listen` leaves `CLOSED` and no extra fd
@@ -417,8 +451,12 @@ exercises **both** guest and host, not one path:
 - cart paged out after every API return
 - size and symbols from the `.map`
 
-Run on FuseX, then on hardware. `spx put` is how the TAP is loaded. It
-does not, by itself, prove the driver.
+Run the deterministic host tests first. FuseX can check the TAP's standalone
+startup and the no-cartridge path, but cannot execute this complete ROM proof
+with the emulated cart attached (see "Emulator notes"). The binding run is on
+hardware, loaded over TNFS with `%tapein "app.tap"` and `LOAD ""` as in
+`status.md`. `spx` remains a FuseX delivery option; loading a TAP there does
+not prove the driver.
 
 No game, no MQTT, no `link.h` in that TAP.
 
@@ -429,9 +467,10 @@ authorization for that tree:
 
 1. Add the three variables and the two defines to its Makefile;
    `#error` on `NEXT` + `SPECTRANEXT` together.
-2. Add the family adapter and `spxn.asm` to the source lists under
-   `NET_BACKEND=spectranext`; drop `esp_at.c` and `asm/uart/*`.
-3. Add the `xfs` storage variant beside the existing `esxdos` one; make
+2. Add the family adapter, `spxn.c`, and `spxn_rom.asm` to the source lists
+   under `NET_BACKEND=spectranext`; drop `esp_at.c` and `asm/uart/*`.
+3. Add `spxf.c` and the tree's `xfs` loader variant beside the existing
+   `esxdos` one; make
    the Makefile reject `spectranext` + `esxdos`.
 4. Keep `transport/link.h` unchanged. If a symbol cannot be honoured,
    it returns the existing failure code — the header does not grow a

@@ -20,10 +20,9 @@ static uint8_t conn_fd;
 static uint8_t have_listen;
 static uint8_t have_conn;
 
-/* One poll permits one recv, and one accept. Cleared when used, so a
-   caller cannot poll once and then read blindly for ever. */
+/* One poll permits one recv. Cleared when used, so a caller cannot poll
+   once and then read blindly for ever. */
 static uint8_t poll_in;
-static uint8_t poll_con;
 
 static uint8_t last_error;
 
@@ -134,42 +133,33 @@ int16_t spxn_listen(uint16_t port) SPXN_FASTCALL
 
 int16_t spxn_accept(void)
 {
-    uint8_t fd;
-
     if (state != ST_LISTENING) return SPXN_EBADSTATE;
-    /* ACCEPT blocks unless a peer is already waiting. */
-    if (!poll_con) return SPXN_EBADSTATE;
-    poll_con = 0;
 
-    spxn_regs.a = listen_fd;
-    if (rom_failed(spxn_rom_hlcall(ROM_ACCEPT))) return SPXN_EROM;
-    fd = spxn_regs.a;
-
-    /* v0 serves one session: the listener goes away with the accept. */
-    rom_close(listen_fd);
-    have_listen = 0;
-
-    conn_fd = fd;
-    have_conn = 1;
-    state = ST_CONNECTED;
-    return SPXN_OK;
+    /* The ROM's ACCEPT spins until the emulated W5100 Sn_SR becomes
+       ESTABLISHED. Real Spectranext runs on 2026-08-18 showed POLLCON and a
+       completed host TCP handshake while ACCEPT never returned, both with
+       and without a preceding POLLFD. Never enter that hard lock in a
+       deliverable backend. The proof TAP diagnoses the emulated registers. */
+    return SPXN_ENOTSUP;
 }
 
 int16_t spxn_poll(void)
 {
+    uint8_t fd;
     uint8_t flags;
     uint8_t bits;
 
-    if (state == ST_CLOSED) return SPXN_EBADSTATE;
+    if (state == ST_LISTENING) fd = listen_fd;
+    else if (state == ST_CONNECTED) fd = conn_fd;
+    else return SPXN_EBADSTATE;
 
-    spxn_regs.a = (state == ST_LISTENING) ? listen_fd : conn_fd;
+    spxn_regs.a = fd;
     flags = spxn_rom_hlcall(ROM_POLLFD);
     if (rom_failed(flags)) return SPXN_EROM;
     if (flags & ROM_ZERO) return 0;      /* nothing ready */
 
     bits = (uint8_t)(spxn_regs.bc & 0xFFu);
-    if (bits & SPXN_POLLIN) poll_in = 1;
-    if (bits & SPXN_POLLCON) poll_con = 1;
+    if (state == ST_CONNECTED && (bits & SPXN_POLLIN)) poll_in = 1;
     return (int16_t)bits;
 }
 
@@ -213,6 +203,5 @@ void spxn_close(void)
         have_listen = 0;
     }
     poll_in = 0;
-    poll_con = 0;
     state = ST_CLOSED;
 }

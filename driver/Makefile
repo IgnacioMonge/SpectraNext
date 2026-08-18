@@ -1,8 +1,9 @@
 # Spectranext comms backend and its proof TAP.
 #
 #   make            build/proof.tap
-#   make run        build it, run it in FuseX, print what the cart's
-#                   console said (see tools/fusex_run.ps1)
+#   make run        emulator diagnostic only: build it and launch FuseX.
+#                   The binding ROM proof still runs on hardware
+#                   (docs/driver.md).
 #
 # Classic 48K, z88dk newlib, SDCC with the IY frame pointer, same as the
 # trees this backend is meant to plug into (docs/driver.md).
@@ -10,14 +11,29 @@
 BUILD    := build
 TAP      := $(BUILD)/proof.tap
 
+ifeq ($(OS),Windows_NT)
+PYTHON   ?= python
+else
+PYTHON   ?= python3
+endif
+
 CC       := zcc
 TARGET   := +zx
 CLIB     := sdcc_iy
 ORG      := 32768
+COLLECTOR ?= $(shell $(PYTHON) ../tools/dev.py ip)
+COLLECTOR_PARTS = $(subst ., ,$(COLLECTOR))
+COLLECTOR_A = $(word 1,$(COLLECTOR_PARTS))
+COLLECTOR_B = $(word 2,$(COLLECTOR_PARTS))
+COLLECTOR_C = $(word 3,$(COLLECTOR_PARTS))
+COLLECTOR_D = $(word 4,$(COLLECTOR_PARTS))
 
-CFLAGS   := -vn $(TARGET) -clib=$(CLIB) -compiler=sdcc -SO3 --opt-code-size \
+CFLAGS    = -vn $(TARGET) -clib=$(CLIB) -compiler=sdcc -SO3 --opt-code-size \
             --max-allocs-per-node200000 -pragma-define:CRT_ORG_CODE=$(ORG) \
-            -m -I.
+            -DSPXN_COLLECTOR_A=$(COLLECTOR_A) \
+            -DSPXN_COLLECTOR_B=$(COLLECTOR_B) \
+            -DSPXN_COLLECTOR_C=$(COLLECTOR_C) \
+            -DSPXN_COLLECTOR_D=$(COLLECTOR_D) -m -I.
 
 SRCS     := spxn.c spxf.c proof/main.c
 ASMS     := spxn_rom.asm console.asm
@@ -40,16 +56,16 @@ $(TEST): spxn.c tests/test_spxn.c tests/fake_rom.c spxn.h spxn_rom.h tests/fake_
 
 $(TAP): $(SRCS) $(ASMS) spxn.h spxf.h | $(BUILD)
 	$(CC) $(CFLAGS) $(SRCS) $(ASMS) -o $(BUILD)/proof -create-app
-	@ls -l $(TAP)
+	@$(PYTHON) -c "from pathlib import Path; p=Path('$(TAP)'); print(p, p.stat().st_size, 'bytes')"
 
 $(TEST_FS): spxf.c tests/test_spxf.c tests/fake_rom.c spxf.h spxn_rom.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxf.c tests/test_spxf.c tests/fake_rom.c -o $@
 
 $(BUILD):
-	mkdir -p $(BUILD)
+	$(PYTHON) -c "from pathlib import Path; Path('$(BUILD)').mkdir(parents=True, exist_ok=True)"
 
 run: $(TAP)
-	powershell -NoProfile -File ../tools/fusex_run.ps1 -Tap $(TAP)
+	$(PYTHON) ../tools/dev.py fusex --tap $(TAP)
 
 clean:
-	rm -rf $(BUILD)
+	$(PYTHON) -c "import shutil; shutil.rmtree('$(BUILD)', ignore_errors=True)"

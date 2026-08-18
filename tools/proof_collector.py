@@ -1,24 +1,28 @@
 """Peer and log collector for the driver's proof TAP.
 
 The TAP has no console we can read on hardware, so it reports over the
-network — which also exercises the driver that is being tested. Three
+network — which also exercises the driver that is being tested. Two
 phases, one connection at a time, because the driver serves one:
 
   A  the Spectrum connects here, sends its early results, closes
-  B  the Spectrum listens; we connect back to it and echo-test
-  C  the Spectrum connects here again with the verdict
+  B  the Spectrum listens; we hold one inbound connection while it snapshots
+     the emulated W5100 registers and writes them to TNFS. It deliberately
+     calls neither CLOSE nor ACCEPT on that inbound socket
 
-    python tools\\proof_collector.py [--port 2000]
+    tools/dev proof
 
-Prints every line the Spectrum sends, and exits non-zero unless it saw
-the final PASS/FAIL summary with no FAIL lines.
+Prints every line the Spectrum sends and decodes the TNFS register dump.
+It exits non-zero if an early FAIL arrived or the 42-byte dump never appears.
 """
+
+from __future__ import annotations
 
 import argparse
 import socket
 import sys
 import threading
 import time
+from pathlib import Path
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--port", type=int, default=2000)
@@ -28,6 +32,8 @@ args = ap.parse_args()
 lines: list[str] = []
 peer_ip: str | None = None
 done = threading.Event()
+dump_received = threading.Event()
+dump_path = Path(__file__).resolve().parents[1] / "serve" / "spxn-regdump.bin"
 
 
 def note(text: str) -> None:
@@ -36,16 +42,21 @@ def note(text: str) -> None:
 
 
 def connect_back(ip: str, port: int) -> None:
-    """Phase B: the Spectrum is listening, so we are the client now."""
-    time.sleep(1.0)
+    """Phase B: hold a live peer while the Spectrum snapshots registers."""
+    # Leave enough time for the 48K target to close phase A, exercise the
+    # refused-connect rollback, create the listener, and record PRE before the
+    # inbound handshake changes any emulated register.
+    time.sleep(10.0)
     for attempt in range(1, 6):
         try:
             with socket.create_connection((ip, port), timeout=5) as s:
                 note(f"phase B: connected to {ip}:{port}")
                 s.sendall(b"PING\n")
-                data = s.recv(64)
-                note(f"phase B: got {data!r}")
-                # Close from this side so the Spectrum sees POLLHUP.
+                # Keep the handshake and RX data live long enough for the
+                # LIVE snapshot. No PONG is expected: ACCEPT is intentionally
+                # never called by this diagnostic.
+                time.sleep(20.0)
+                note("phase B: closing held diagnostic peer")
             return
         except OSError as exc:
             note(f"phase B: attempt {attempt} failed ({exc})")
@@ -53,12 +64,47 @@ def connect_back(ip: str, port: int) -> None:
     note("phase B: gave up connecting back")
 
 
+def watch_register_dump() -> None:
+    """Read the two 21-byte snapshots written through the TNFS mount."""
+    deadline = time.time() + args.timeout
+    while time.time() < deadline and not done.is_set():
+        try:
+            raw = dump_path.read_bytes()
+        except FileNotFoundError:
+            time.sleep(0.25)
+            continue
+        if len(raw) < 42:
+            time.sleep(0.25)
+            continue
+
+        raw = raw[:42]
+        for label, base in (("PRE", 0), ("LIVE", 21)):
+            for bank in range(4):
+                off = base + bank * 4
+                note(
+                    f"DUMP {label} S{bank} "
+                    f"MR{raw[off]:02X} CR{raw[off + 1]:02X} "
+                    f"IR{raw[off + 2]:02X} SR{raw[off + 3]:02X}"
+                )
+            fds = " ".join(f"{value:02X}" for value in raw[base + 16 : base + 21])
+            note(f"DUMP {label} FDS {fds}")
+        dump_received.set()
+        done.set()
+        return
+
+
 srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 srv.bind(("0.0.0.0", args.port))
 srv.listen(4)
-srv.settimeout(args.timeout)
+srv.settimeout(1.0)
 note(f"listening on 0.0.0.0:{args.port}")
+
+try:
+    dump_path.unlink()
+except FileNotFoundError:
+    pass
+threading.Thread(target=watch_register_dump, daemon=True).start()
 
 deadline = time.time() + args.timeout
 try:
@@ -66,7 +112,7 @@ try:
         try:
             conn, addr = srv.accept()
         except socket.timeout:
-            break
+            continue
         peer_ip = addr[0]
         note(f"connection from {addr[0]}:{addr[1]}")
         buf = b""
@@ -107,7 +153,7 @@ note(f"summary: {len(passes)} pass, {len(fails)} fail")
 for f in fails:
     note(f"  {f}")
 
-if not lines:
+if not lines and not dump_received.is_set():
     note("nothing received")
     sys.exit(2)
-sys.exit(1 if fails or not done.is_set() else 0)
+sys.exit(1 if fails or not dump_received.is_set() else 0)

@@ -7,7 +7,9 @@
 #
 #   .\tools\fusex_run.ps1 -Tap driver\build\proof.tap
 #
-# Exit code is 0 if the run printed DONE, 1 otherwise.
+# This is an emulator diagnostic, not the binding proof: current FuseX cannot
+# both reach this TAP and keep the emulated cart attached (docs/driver.md).
+# Exit code is 0 if a run printed DONE, 1 otherwise.
 
 param(
     [Parameter(Mandatory = $true)][string]$Tap,

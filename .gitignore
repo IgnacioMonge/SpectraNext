@@ -2,7 +2,11 @@ serve/app.tap
 serve/tnfs-write-test.txt
 serve/desde-spectrum.zx
 serve/boot.zx
+serve/spxn-proof.txt
+serve/spxn-regdump.bin
 tools/tnfsd/
 driver/build/
 .ruff_cache/
 **/.ruff_cache/
+**/__pycache__/
+*.pyc

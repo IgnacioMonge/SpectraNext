@@ -1,86 +1,144 @@
 # Session status
 
-Last hardware session: 2026-08-17. +2/+3, Wi-Fi up, launcher OK.
+Last hardware session: 2026-08-18. +2/+3, Wi-Fi up, launcher OK.
 
-## TNFS loop: proven on hardware, 2026-08-18
+## Hardware evidence: 2026-08-18
 
-`tnfsd` v24.0522.1 (FujiNet win-x64) serving `serve\` on UDP 16384,
-mounted from the real cart over Wi-Fi. Both directions confirmed:
+The original TNFS proof used `tnfsd` v24.0522.1 win-x64 on a Windows host
+at `192.168.0.211`, serving the repository's `serve/` directory over UDP
+16384. These addresses identify that historical session; they are not setup
+instructions.
 
 | Step | Result |
 | --- | --- |
-| `%mount` + `%fs` to `tnfs://192.168.0.211/` | Mounted |
+| Mount and select `tnfs://192.168.0.211/` | Mounted |
 | `%tapein "app.tap"` + `LOAD ""` | Loaded and ran; printed `OK FROM PC` |
-| Save from the Spectrum into the mount | `serve\desde-spectrum.zx`, 43 bytes, 00:01:14 |
+| Save from Spectrum to the mount | `desde-spectrum.zx`, 43 bytes, reached the host |
 
-So the daily loop needs no cable, no cart removal, and carries files back
-from the Spectrum. This replaces HTTP as the hardware transport; HTTP
-stays as the read-only fallback (`toolchain.md`).
+This proved bidirectional Wi-Fi delivery with no cable and no cart removal.
+TNFS replaced HTTP as the normal hardware transport; HTTP remains the
+read-only fallback.
 
-Proven: Resource Index; official `https://spectranext.net/demo/hn`;
-manual `%mount 3,"http://192.168.0.211:8000/"` + `%cat` +
-`%tapein "ok.tap"` + `LOAD ""` (when the PC HTTP server was
-reachable). `%save "go.zx"` on XFS slot 0.
+Also proven on hardware:
 
-HTTP path, kept because its failure modes still apply if it is used:
-boot prints `Mount 3:http://192.168.0.211:8000` but slot 3 is then empty
-or half-dead (`FS already in use` / I/O), and a later `%mount` to this PC
-often gives I/O. Causes measured on the PC:
+- Resource Index and the official `https://spectranext.net/demo/hn`.
+- Manual HTTP mount, `%cat`, TAP load, and execution when the host firewall
+  admitted TCP 8000.
+- `%save` on XFS slot 0.
+- Power-on mounting through committed `boot.zx`, saved with `LINE 20` and
+  local-XFS autoboot enabled in the launcher's Filesystem Mounts.
 
-- `python -m http.server` must be `--bind 0.0.0.0`. Handled by
-  `tools\serve.ps1`.
-- Ethernet `DEVOLO__MONGE5 2` profile is **Public**, so inbound TCP 8000
-  is blocked until a rule exists:
+The original boot failure was not Wi-Fi timing or ROMFS shadowing. Wi-Fi was
+already connected; the BASIC file lacked an autostart `LINE`. Confirmed traps:
+
+- `%save` and `%chmod` write to the current slot. With slot 3 selected, the
+  file lands on TNFS and XFS commit flags are meaningless to that server.
+- Committing an existing flash path again returns `I/O Error`; overwrite it
+  in place without a second commit.
+- `%fsconfig` is absent. Filesystem Mounts belongs to the launcher, not Magic.
+- `%browser` needs slot 0; `%fs` selects but does not mount.
+- TAP uses `%tapein` + `LOAD ""`; `%aload` requires `CODE` and an address.
+- Text streams use `%open`, not `%fopen`.
+
+## Driver proof evidence: 2026-08-18
+
+The standalone TAP ran on the real cart, loaded over TNFS from a macOS arm64
+host at `192.168.0.166`. The address records that session only; current tools
+discover and compile the active host address automatically.
+
+Hardware-proven network paths:
+
+- detect returns Spectranext (`1`);
+- dotted-address resolution produces big-endian IPv4;
+- outbound `SOCKET` / `CONNECT` / `SEND` / `CLOSE` works;
+- rejected destination ports 22 and 443 never reach the ROM;
+- a refused outbound connect rolls back to `CLOSED` without leaking its fd;
+- `SOCKET` / `BIND` / `LISTEN` succeeds and a host completes a real inbound
+  TCP handshake;
+- listener `POLLFD` reports `POLLCON`.
+
+Inbound TCP is **not** proven usable. Three targeted runs ruled out timing and
+the earlier polling theory:
+
+1. `POLLFD` reported `POLLCON`, then ROM `ACCEPT` remained blocked.
+2. Treating the listener fd as the connection produced no `POLLIN` while the
+   peer stayed open for 60 seconds; data became visible only around peer close,
+   and the return path was not a usable session.
+3. Entering ROM `ACCEPT` immediately after `LISTEN`, before the peer connected,
+   still remained blocked after the host completed the handshake and held it
+   for 60 seconds.
+
+The original Spectranet source shows why this distinction matters: `F_pollfd`
+only reads `Sn_IR`, while `F_accept` spins until `Sn_SR` becomes `$17`
+(ESTABLISHED) or `$1C` (CLOSE_WAIT). Spectranext emulates those W5100 registers
+in RP2350 firmware. The working hypothesis is an incoherent inbound `Sn_SR`
+transition, but that remains an inference until the next register snapshot.
+
+The driver now refuses `spxn_accept` with `SPXN_ENOTSUP` without ROM I/O, so a
+deliverable build cannot enter the known hard lock.
+
+Hardware-proven VFS paths:
+
+- the working `OPEN` encoding is the 16-bit flag word in `DE`;
+- `WRITE` wrote 24 bytes, `VCLOSE` released the file handle, and `STAT`
+  reported size 24 plus a nonzero modification time.
+
+## Portable workspace check: 2026-08-18
+
+The repository workflow is now platform-neutral and owns platform discovery in
+`tools/dev.py`. It no longer embeds Windows paths or workstation addresses in
+operational instructions.
+
+Observed on the current macOS arm64 checkout:
+
+- `tools/dev doctor` finds Python 3.9.6, `make`, `gcc`, z88dk, the
+  LAN IPv4, and FuseX.
+- `bootstrap-tnfs` installed the official native v24.0522.1 daemon under the
+  ignored `tools/tnfsd/` directory.
+- The TNFS probe mounted, listed, wrote, verified, deleted, and unmounted
+  against that daemon.
+- Network and storage host suites pass.
+- `build` produces the proof TAP with the selected collector address encoded
+  as four build defines; changing hosts requires no source or documentation edit.
+- `spx` is absent. It is optional and only needed for the FuseX SDK channel,
+  not for TNFS delivery or the binding hardware proof.
+
+## Next binding step
+
+One diagnostic hardware run remains. The proof calls neither inbound `ACCEPT`
+nor `CLOSE`; it records MR/CR/IR/SR for all four emulated W5100 socket banks
+and the five-byte fd map before (`PRE`) and during (`LIVE`) one real inbound
+connection. The result distinguishes a missing state transition, stuck
+SYN_RECV, stale register read, and a separate invisible child socket.
+
+On whichever host will build, serve, and collect:
 
 ```
-New-NetFirewallRule -DisplayName 'Spectranext HTTP 8000' -Direction Inbound `
-  -Action Allow -Protocol TCP -LocalPort 8000 -RemoteAddress 192.168.0.0/24 -Profile Any
+tools/dev doctor
+tools/dev build
+tools/dev deploy driver/build/proof.tap
+tools/dev tnfs
 ```
 
-Serving from the PC to itself never exercises that rule, so a local 200,
-or a passing `tools\tnfs_probe.py`, proves the server and not the path.
+In a second terminal:
 
-**Boot mount, working 2026-08-18: power on and the cart mounts the PC by
-itself.** `boot.zx` on XFS slot 0, saved with `LINE 20`, committed once,
-and autoboot on for the local XFS in the launcher's Filesystem Mounts.
+```
+tools/dev proof
+```
 
-Two earlier notes here were wrong and are corrected in `toolchain.md`:
-Wi-Fi timing was never the cause (it is already connected when the
-launcher appears), and ROMFS does not shadow the file (`%load "boot.zx"`
-resolves to ours, so the firmware has no `boot.zx`). The real cause of the
-original failure was the missing `LINE`: without an autostart line a `.zx`
-loads and sits there.
+Allow TCP 2000-2001 and UDP 16384 when the tool prints firewall guidance. On
+the Spectrum, mount the TNFS URL printed by the host, then:
 
-Traps confirmed: `%save` and `%chmod` write to the **current slot**, so a
-save after this loader lands on the TNFS server (`Operation timeout` on the
-commit); and a second commit of a path already in flash answers
-`I/O Error`, because `%save` writes flash paths in place.
+```
+%tapein "app.tap"
+LOAD ""
+```
 
-`%fsconfig` missing. Filesystem Mounts is in the **launcher**, not
-Magic. `%browser` only from `%fs 0`. `%fs` does not mount.
-`%aload` needs `CODE` addr. TAP = `%tapein` then `LOAD ""`.
-Open text = `%open` not `%fopen`.
-
-PC: `C:\dev\SpectraNext\serve\` is the one served folder, `192.168.0.211`.
-`tools\tnfs.ps1` (hardware), `tools\serve.ps1` (HTTP fallback),
-`tools\deploy.ps1` (copies to `serve\` and to the FuseX RAMFS),
-`tools\fusex.ps1`, `tools\tnfs_probe.py`. FuseX 0.7 at
-`C:\Program Files (x86)\FuseX\fuse.exe`. z88dk on PATH; the Spectranext
-SDK (`spx`) is **not** installed yet, and is only needed for FuseX.
-
-Next: run the proof TAP on hardware. `serve\proof.tap` is already
-deployed, so it is:
-
-1. `python tools\proof_collector.py` on the PC. It needs an inbound rule
-   for TCP **2000-2001**: 2000 is the collector, and 2001 must be allowed
-   through to a closed socket so it answers with a reset. A dropped SYN
-   would instead stall inside the ROM's blocking CONNECT.
-2. On the Spectrum, with the TNFS mount up: `%tapein "proof.tap"` then
-   `LOAD ""`.
-3. Read the collector output. It prints every PASS/FAIL line and exits
-   non-zero if anything failed or `DONE` never arrived.
-
-FuseX cannot run it: its cart boots into the resource index, which eats
-the keyboard, and a snapshot loads with no cart attached (`driver.md`,
-"Emulator notes"). The driver's rules are covered by host tests instead
-(`cd driver && make test`).
+The collector delays its inbound connection long enough for a clean `PRE` and
+holds it open while the TAP captures `LIVE` without printing. Before touching
+the known-blocking inbound close path, the TAP writes both snapshots as the
+42-byte `serve/spxn-regdump.bin` file through TNFS and stops. The collector
+decodes that file and exits non-zero if an early check failed or the dump never
+appeared. FuseX cannot replace this run: its cart boot consumes the keyboard,
+while snapshots have no cart attached. Host tests cover the driver rules; real
+hardware binds the emulated register behaviour.

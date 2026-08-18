@@ -12,11 +12,17 @@ SECTION code_user
 PUBLIC _spxn_rom_hlcall
 PUBLIC _spxn_rom_ixcall
 PUBLIC _spxn_rom_detect
+PUBLIC _spxn_rom_dump
 PUBLIC _spxn_regs
 
 defc HLCALL  = $3FFA
 defc IXCALL  = $3FFD
+defc PAGEIN  = $3FF9
+defc PAGEOUT = $007C
+defc PUSHPAGEA = $3E81
+defc POPPAGEA  = $3E84
 defc CTRLREG = $033B
+defc REGPAGE = $40
 
 ; uint8_t spxn_rom_hlcall(uint16_t addr) __z88dk_fastcall   ; HL = entry
 ;
@@ -135,6 +141,56 @@ absent:
     ld   hl, -1
     ret
 
+; void spxn_rom_dump(uint8_t *out) __z88dk_fastcall
+;
+; Proof-only diagnostic. Writes 21 bytes:
+;   0..15  MR, CR, IR, SR for hardware socket banks 0..3
+;   16..20 fd-to-hardware-socket map at $3F14..$3F18
+;
+; The cart must remain paged while its register window is visible. Preserve
+; the caller's interrupt state rather than unconditionally enabling IM1 on
+; return; an interrupt below $4000 while the cart is in would run cart ROM.
+_spxn_rom_dump:
+    push iy
+    push ix
+    ld   (dumpbuf), hl
+
+    ld   a, i               ; P/V is the caller's IFF2
+    di
+    push af
+
+    call PAGEIN
+    ld   a, REGPAGE
+    call PUSHPAGEA
+
+    ld   de, (dumpbuf)
+    ld   hl, $1400          ; socket bank 0: MR, CR, IR, SR
+    ld   b, 4
+dump_bank:
+    push hl
+    push bc
+    ld   bc, 4
+    ldir
+    pop  bc
+    pop  hl
+    inc  h                  ; $1500, $1600, $1700
+    djnz dump_bank
+
+    ld   hl, $3F14          ; five public fd map entries
+    ld   bc, 5
+    ldir
+
+    call POPPAGEA
+    call PAGEOUT
+
+    pop  af
+    jp   po, dump_di
+    ei
+dump_di:
+    pop  ix
+    pop  iy
+    ret
+
 ; uint16_t spxn_rom_probe(void)
 ;
 ; Diagnostics for detect: returns the two CTRLREG readbacks, first in L
@@ -163,4 +219,6 @@ SECTION bss_user
 _spxn_regs:
     defs 7                  ; a, bc, de, hl
 target:
+    defs 2
+dumpbuf:
     defs 2

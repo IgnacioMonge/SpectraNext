@@ -24,7 +24,7 @@ The Z80 talks to the cart through the **jump table** (`HLCALL` /
 
 ## Not a UART
 
-Other ZX titles in `C:\dev` reach the network through a UART byte pipe
+Other sibling ZX titles reach the network through a UART byte pipe
 and an ESP-AT modem. That stack does not exist here.
 
 There is no `AT+CIPSTART`, no `AT+CIPSEND`, no `+IPD,link,len:`.
@@ -58,6 +58,8 @@ Do not depend on DivMMC or an SD card.
 
 ## This workspace
 
-`C:\dev\SpectraNext` is standalone. It is not a compile target of
-Mirror Shift or any other tree. Do not edit those trees. Do not add a
-Spectranext flag inside them.
+This repository is standalone. It is not a compile target of
+Mirror Shift or any other tree. Consumer trees stay untouched until the
+standalone proof TAP passes on hardware and that tree is explicitly
+authorized. The permitted integration surface is then only the one in
+`driver.md`; backend source remains here.
