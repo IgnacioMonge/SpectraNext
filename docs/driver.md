@@ -315,15 +315,21 @@ This tree is the single source. Consuming trees reference it with
 
 ```
 driver/
-  spxn.h          public API and error codes
+  spxn.h          comms API and error codes
   spxn_rom.h      ROM entry points and the register block
   spxn_rom.asm    the only file that touches the jump table
   spxn.c          state machine, gating, rollback, port rules
+  spxf.h spxf.c   storage backend (docs/storage.md)
   console.asm     $043B console for the proof TAP
   tests/          host tests with a scripted ROM
   proof/main.c    the proof TAP
   Makefile        make test (host), make (TAP)
 ```
+
+Both backends share the two trampolines. Which one a ROM call uses is
+decided by whether it wants a pointer in HL: `HLCALL` needs HL for the
+entry point, so `OPEN`, `WRITE`, `STAT`, `CHMOD`, `UNLINK` and
+`GETHOSTBYNAME` go through `IXCALL`, and the rest through `HLCALL`.
 
 `con.asm` would be a better name for the console, but `CON` is a reserved
 device on Windows and git cannot open such a path.
