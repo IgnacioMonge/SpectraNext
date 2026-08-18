@@ -48,7 +48,7 @@ Same bits in asm `C` and C `revents`:
 
 | Symbol | Value | Meaning |
 | --- | --- | --- |
-| `POLLCON` | 1 | The emulated `Sn_IR.CON` bit is set for a listening socket. On original hardware this precedes `ACCEPT`; on the tested Spectranext firmware it does not make `ACCEPT` return. |
+| `POLLCON` | 1 | The emulated `Sn_IR.CON` bit is set for a listening socket. It reports the handshake but does not itself create a connected driver state. |
 | `POLLHUP` | 2 | Peer closed. |
 | `POLLIN` | 4 | Data ready. `RECV` will not block for that data. |
 | `POLLNVAL` | 128 | Poll error. |
@@ -60,23 +60,26 @@ keep running.
 The original `ACCEPT` does not inspect `POLLCON`: it spins on `Sn_SR` until
 ESTABLISHED or CLOSE_WAIT.
 
-## Spectranext inbound limitation (measured 2026-08-18)
+## Spectranext inbound proof (measured 2026-08-18)
 
-On the tested Spectranext hardware a host completed the TCP handshake and
-`POLLFD` reported `POLLCON`, but ROM `ACCEPT` never returned. The same happened
-when `ACCEPT` was entered before the host connected, proving that polling did
-not cause the block. Treating the listener fd as the data socket also failed:
-data did not become readable while the peer remained open.
+Earlier Mac-hosted runs completed the TCP handshake and reported `POLLCON`, but
+ROM `ACCEPT` did not return, both after polling and when entered before the
+peer connected. Treating the listener fd as the data socket also failed.
 
-A Windows-hosted register snapshot then measured the same listener bank at
-`Sn_SR=$14` before the handshake and `Sn_IR=$01`, `Sn_SR=$17` while the peer
-was held open. This refutes the missing-transition hypothesis: the emulated
-register is correct outside `F_accept`. The remaining defect is narrowed to
-the ROM accept path or its closed-loop observation of `Sn_SR`. Because the
-safe snapshot deliberately does not call ROM `ACCEPT`, it does not establish
-whether the peer host contributed to the earlier Mac-hosted hard lock. The v0
-driver therefore still refuses `spxn_accept` without calling the ROM. Inbound
-TCP is unsupported; outbound TCP is hardware-proven.
+A later Windows run removed the ambiguous harness paths. Production LISTEN
+returned public fd `$16`; a unique hardware bank `$15` was observed first at
+`IR=$00 SR=$14`, then at `IR=$01 SR=$17` with the peer held open. The proof
+entered real ROM `ACCEPT` immediately from that state and the border changed
+yellow to green, which is reachable only after HLCALL returned. Therefore the
+general hypothesis that Spectranext ROM `ACCEPT` cannot return is false; the
+earlier Mac result depended on a still-unisolated host or harness difference.
+
+The following VFS rewrite failed and changed the border to red, leaving the
+PRE trace intact. A second bounded proof used distinct return/data files. On a
+clean connection it recorded listener fd `$16`, returned fd `$17`, `POLLIN`,
+`RECV 'Q'`, and `SEND 'R'`; the host received `R`. Inbound and outbound TCP are
+therefore hardware-proven. Normal `spxn_accept` uses the returned fd as the
+connected stream.
 
 ## Sequences
 
@@ -93,8 +96,8 @@ CLOSE(conn_fd)
 CLOSE(listen_fd) on exit
 ```
 
-Do not run that sequence through v0 on Spectranext: the `ACCEPT` step is the
-known hard lock above.
+This sequence is hardware-proven. Keep the listener fd distinct from the fd
+returned by `ACCEPT`; data calls use only the returned fd.
 
 Connect:
 

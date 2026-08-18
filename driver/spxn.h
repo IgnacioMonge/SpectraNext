@@ -48,12 +48,12 @@ int16_t spxn_connect(const uint8_t *ip4be, uint16_t port) SPXN_CALLEE;
 
 int16_t spxn_listen(uint16_t port) SPXN_FASTCALL;
 
-/* Inbound TCP is not usable on the tested Spectranext firmware: the ROM
-   ACCEPT hard-locks after a real peer handshake. Refuse without ROM I/O. */
+/* Accept one peer and make the returned fd the connected stream. Hardware
+   proof requires a distinct listener fd and accepted fd. */
 int16_t spxn_accept(void);
 
 /* Listening or connected sockets: 0 when idle, else flag bits, else SPXN_*.
-   POLLCON is observable for diagnostics but does not make ACCEPT usable. */
+   POLLCON is observable but does not by itself create a connected state. */
 int16_t spxn_poll(void);
 
 /* Returns bytes sent, 0..len. A short send is success, not an error:

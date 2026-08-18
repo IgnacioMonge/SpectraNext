@@ -214,7 +214,6 @@ static void phase_b(void)
     uint8_t pre[21];
     uint8_t live[21];
     int16_t listen_result;
-    int16_t accept_result;
     int16_t flags;
     uint8_t saved;
 
@@ -230,9 +229,6 @@ static void phase_b(void)
     flags = wait_for(SPXN_POLLCON, 8);
     spxn_rom_dump(live);
 
-    /* This must return immediately and must not enter the ROM's hard lock. */
-    accept_result = spxn_accept();
-
     /* Persist the only two snapshots needed for the verdict before CLOSE.
        The same firmware path can leave ROM CLOSE waiting for DISCON forever
        on an inbound socket, so this diagnostic deliberately never enters it. */
@@ -242,12 +238,11 @@ static void phase_b(void)
     report_socket_state("PRE", pre);
     check((flags & SPXN_POLLCON) != 0, "incoming handshake reports POLLCON");
     report_socket_state("LIVE", live);
-    check(accept_result == SPXN_ENOTSUP, "unsafe accept refused");
     check(saved, "register dump saved to TNFS");
     say(saved ? "DONE register dump saved" : "DONE register dump failed");
 
     /* The host collector reads the file and terminates. Keep this diagnostic
-       image away from every known-blocking inbound CLOSE/ACCEPT path. */
+       image away from inbound CLOSE/ACCEPT; those have separate proofs. */
     for (;;) {
     }
 }

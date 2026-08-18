@@ -22,7 +22,7 @@ Nothing else is a target.
 | UART byte pipe + ESP-AT modem | Gone. No `AT+…`, no `+IPD`, no `CIPMODE` | Delete; the ROM does connect / send / recv |
 | RX ring fed by polling a UART port | `POLLFD` then `RECV` | Ring can stay as the parser's buffer, fed by `RECV` |
 | "one send writes the whole buffer" | `SEND` returns `0…len` | Caller loops on the tail |
-| Blocking-free reads | `RECV` blocks; ROM `ACCEPT` hard-locks on tested Spectranext firmware | Poll before `RECV`; inbound TCP is unavailable in v0 |
+| Blocking-free reads | `RECV` and `ACCEPT` block until their events occur | Poll before `RECV`; call `ACCEPT` only when ready to wait for a peer |
 | SNTP over the modem (`AT+CIPSNTP*`) | No time syscall. Read `Date:` from an HTTP response over the socket instead | ~40 bytes of parsing replaces the AT dialogue |
 | esxDOS / NextZXOS RTC via `RST 8` | Same. No RTC is exposed to the Z80 | Same |
 | Own NMI handler | Forbidden. Magic is their NMI | Treat NMI as a hard pause |
@@ -47,8 +47,8 @@ rest are properties the tree must already satisfy.
 1. `poll` before `recv`. No `POLLIN`, no `recv`.
 2. `POLLIN|POLLHUP` → drain first, then treat hangup. Do not `close`
    with data flagged.
-3. Do not expose inbound TCP. `POLLCON` is observable, but `accept` returns
-   `SPXN_ENOTSUP` without entering the ROM on the tested firmware.
+3. Preserve listener and accepted descriptors separately. After `accept`, all
+   data polling, receive, and send calls use the returned descriptor.
 4. Short `send` is success. Loop until the tail is gone or the caller
    gives up.
 5. Every buffer — hostname, IPv4, payloads, file buffers — in Spectrum
@@ -59,8 +59,8 @@ rest are properties the tree must already satisfy.
    `IY` contract (SDCC `-iy` builds and the ROM IM1 ISR both care).
 8. Sockets and files are not closed for you when the program returns
    to BASIC. Close them.
-9. One outbound connection at a time. `listen` exists only for the standalone
-   firmware diagnostic and is not mapped into a product adapter.
+9. One driver-owned connection at a time. A listener plus its accepted
+   connection are closed separately by the backend.
 10. Destination 22 is rejected; 443 is rejected until TLS is an
     explicit entry.
 
@@ -142,7 +142,7 @@ Assessed 2026-08-17. Two adapter families, because two symbol sets.
 
 | Tree | Verdict | Seam it already has | What the backend must supply |
 | --- | --- | --- | --- |
-| `NetChessZX` / `MirrorShift` (Classic) | **Blocked for current firmware** | `transport/link.h`, ~20 `spectrum_net_*` symbols; `UART_BACKEND` variable; storage already has `esxdos` and `next` loader variants | The family requires listen + accept. Outbound MQTT and storage fit, but no adapter is honest while inbound TCP hard-locks in the ROM. Reconsider only after a firmware fix or an already-compatible role inversion above the backend |
+| `NetChessZX` / `MirrorShift` (Classic) | **Backend prerequisites proven; adapter not yet integrated** | `transport/link.h`, ~20 `spectrum_net_*` symbols; `UART_BACKEND` variable; storage already has `esxdos` and `next` loader variants | Both TCP directions and VFS are hardware-proven. Integration still requires explicit authorization for each product tree and seam-only edits |
 | `SpecTalkZX` (IRC, Classic) | **Backend fits; build a seam first** | No `link.h`. Eight symbols in C: `uart_send_string`, `uart_send_line`, `uart_send_crlf`, `uart_drain_to_buffer`, `uart_drain_limit`, `esp_init`, `esp_at_cmd`, `esp_hard_cmd`. `asm/divmmc_uart.asm` is hardcoded in `ASM_SOURCES`, no backend variable | Second adapter over those eight. `_send_line` becomes `SEND` + CRLF in a loop; `_drain_to_buffer` becomes `POLLFD` + `RECV` into the existing 2 KB ring; `esp_init` becomes detect + status; `esp_at_cmd` / `esp_hard_cmd` become no-ops or `$3EF0`. Add `NET_BACKEND` to the Makefile as part of the work |
 | `MirrorShift` / `NetChessZX` **Next** artifacts | **No build** | — | `.nex`, banked RAM, sprites, Next UART. Different machine |
 | `Spectalk-Next` | **No build** | — | Next-native by design: internal ESP over Next UART, banked history, one `.nex` |
@@ -159,8 +159,9 @@ The 2026-08-18 Windows-hosted register proof answered the inbound register
 question. During one real handshake, the listener's bank changed from
 `MR=21 IR=00 SR=14` to `MR=21 IR=01 SR=17`; the fd map remained
 `14 20 15 80 80`. The transition is not missing and there is no invisible
-child socket in that run. ROM `ACCEPT` remains unsupported because the earlier
-hard lock is now narrowed to that path and has no safe production timeout.
+child socket in that run. The subsequent clean Q→R proof recorded listener fd
+`$16`, accepted fd `$17`, POLLIN, RECV `Q`, and SEND `R`; ROM `ACCEPT` and the
+accepted data path are supported.
 
 ## Open questions
 

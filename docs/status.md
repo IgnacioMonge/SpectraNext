@@ -55,10 +55,12 @@ Hardware-proven network paths:
 - a refused outbound connect rolls back to `CLOSED` without leaking its fd;
 - `SOCKET` / `BIND` / `LISTEN` succeeds and a host completes a real inbound
   TCP handshake;
-- listener `POLLFD` reports `POLLCON`.
+- listener `POLLFD` reports `POLLCON`;
+- `ACCEPT` returns a distinct fd, then `POLLIN` / `RECV` / `SEND` completes a
+  host-verified `Q`→`R` exchange.
 
-Inbound TCP is **not** proven usable. Three targeted runs ruled out timing and
-the earlier polling theory:
+Inbound TCP is **hardware-proven usable**. Three earlier Mac-hosted runs had
+produced a contradictory non-return result:
 
 1. `POLLFD` reported `POLLCON`, then ROM `ACCEPT` remained blocked.
 2. Treating the listener fd as the connection produced no `POLLIN` while the
@@ -74,8 +76,9 @@ only reads `Sn_IR`, while `F_accept` spins until `Sn_SR` becomes `$17`
 in RP2350 firmware. The register proof below refuted the original hypothesis
 that the external LISTEN-to-ESTABLISHED transition was missing.
 
-The driver now refuses `spxn_accept` with `SPXN_ENOTSUP` without ROM I/O, so a
-deliverable build cannot enter the known hard lock.
+The controlled Windows proofs below established both that ROM `ACCEPT` returns
+and that its returned fd supports POLL/RECV/SEND. `spxn_accept` therefore uses
+the ROM path in normal builds.
 
 Hardware-proven VFS paths:
 
@@ -117,12 +120,58 @@ bank 1, mapped by fd page `$15` in both snapshots:
 
 This rules out a missing state transition, a stuck SYN_RECV state, and an
 invisible child socket in this run. The emulated register is correct when read
-outside `F_accept`. Combined with the earlier ROM hard locks, the remaining
-fault is narrowed to the `F_accept` path or its closed-loop observation of that
-register. It does not yet prove whether the earlier Mac peer affected that
-specific call, because the safe proof deliberately does not invoke ROM
-`ACCEPT`. The v0 contract remains unchanged: inbound TCP is unsupported and
-`spxn_accept` returns `SPXN_ENOTSUP` without ROM I/O.
+outside `F_accept`. This safe proof deliberately did not invoke ROM `ACCEPT`;
+the controlled proofs below supplied the ACCEPT and data-path observations.
+
+## Completed single `ACCEPT` decision
+
+Do not repeat the register proof or `accept-proof.tap`. The controlled Windows
+run completed the planned return/non-return decision.
+
+Three earlier Windows attempts were invalid and do not count as `ACCEPT`
+evidence. The first scanned for a bank already in LISTEN before the peer could
+connect. The next two duplicated SOCKET/BIND/LISTEN and gated entry on the
+unvalidated byte at `$3F14+fd`; both stopped red before proving an `ACCEPT`
+call. Collector connection proved only the outbound announcement.
+
+The replacement diagnostic reused production `spxn_listen()`, captured exact
+public fd `$16`, selected the unique hardware bank `$15`, and persisted PRE
+`IR=$00 SR=$14`. Connect-back succeeded on the first attempt. The observed
+border sequence was blue, briefly green, then red. Static artifact gates prove
+green is reachable only after LIVE `IR.CON/SR=$17` and return from the sole
+HLCALL `ACCEPT`; therefore `ACCEPT` returned. The collector kept the peer alive
+for the full 60 seconds.
+
+Red came afterward: the second VFS save failed to replace the PRE trace, which
+remained `ACPT 04 16 15 FF 00 14 ... 04`. Carry and returned A are therefore
+unknown. The old assumption that public fd must be `0..4` is also refuted;
+`$3F14+fd` was never a valid identity operation for fd `$16`.
+
+Outcome of that discriminator: the general “ROM ACCEPT never returns”
+hypothesis was false. It justified exactly one bounded backend validation,
+reported next; no further timing variants were needed.
+
+The bounded validation passed on clean hardware. One invalid attempt was
+discarded because two old diagnostic collectors still held earlier connections
+to the cart. After those exact processes were stopped and the Spectrum/cart
+was power-cycled, the run produced blue→yellow→green. The collector recorded:
+
+- announcement from `192.168.0.101`, connect-back first attempt;
+- host sent `Q` and received `R` one second later;
+- return trace: listener fd `$16` → accepted fd `$17`, result zero;
+- data trace: `POLLIN=$04`, `RECV` count 1 byte `Q`, `SEND` count 1;
+- raw traces `41435044011617000000000000000001` and
+  `41435044041617000004015101010004`.
+
+This closes the inbound blocker. Normal `spxn_accept()` now invokes ROM
+`ACCEPT`, stores the returned fd, and enters connected state; POLL/RECV/SEND
+then use that fd. The proof-only accessors remain absent from normal builds.
+No product tree has changed.
+
+Host preflight passed on Windows 2026-08-18: 40 Python tests, driver, storage,
+both ACCEPT host gates, normal TAP, and both static artifact checkers are
+green. Normal TAP is 12,142 bytes; `accept-data-proof.tap` is 6,397 bytes.
+`doctor` finds Python 3.11, GCC, z88dk, TNFS, FuseX, and LAN `192.168.0.211`.
 
 ## Reproducing the binding proof
 

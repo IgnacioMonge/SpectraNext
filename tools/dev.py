@@ -42,6 +42,11 @@ def host_system() -> str:
 
 def host_arch() -> str:
     value = platform.machine().lower()
+    # Some stripped Windows environments omit PROCESSOR_ARCHITECTURE and make
+    # platform.machine() return an empty string. The official Windows TNFS
+    # release is x64; pointer width is a safe fallback for that host only.
+    if not value and host_system() == "win" and sys.maxsize > 2**32:
+        value = "amd64"
     return {
         "aarch64": "arm64",
         "amd64": "x64",
@@ -296,6 +301,32 @@ def run_build(test_only: bool = False, collector: Optional[str] = None) -> None:
     subprocess.run(["make", "-C", str(DRIVER), *variables, *target], check=True)
 
 
+def run_accept_build(collector: Optional[str] = None) -> None:
+    subprocess.run(
+        [
+            "make",
+            "-C",
+            str(DRIVER),
+            f"COLLECTOR={lan_ip(collector)}",
+            "accept-proof",
+        ],
+        check=True,
+    )
+
+
+def run_accept_data_build(collector: Optional[str] = None) -> None:
+    subprocess.run(
+        [
+            "make",
+            "-C",
+            str(DRIVER),
+            f"COLLECTOR={lan_ip(collector)}",
+            "accept-data-proof",
+        ],
+        check=True,
+    )
+
+
 def launch_fusex(
     tap_value: Optional[str], machine: str, gdb_port: int, exe_value: Optional[str]
 ) -> None:
@@ -341,6 +372,38 @@ def run_proof_collector(timeout: int) -> None:
     )
 
 
+def run_accept_collector(timeout: int) -> None:
+    ip = lan_ip()
+    print(firewall_hint(ip, 2000, "tcp"), flush=True)
+    subprocess.run(
+        [
+            sys.executable,
+            str(TOOLS / "accept_collector.py"),
+            "--port",
+            "2000",
+            "--announce-timeout",
+            str(timeout),
+        ],
+        check=True,
+    )
+
+
+def run_accept_data_collector(timeout: int) -> None:
+    ip = lan_ip()
+    print(firewall_hint(ip, 2000, "tcp"), flush=True)
+    subprocess.run(
+        [
+            sys.executable,
+            str(TOOLS / "accept_data_collector.py"),
+            "--port",
+            "2000",
+            "--announce-timeout",
+            str(timeout),
+        ],
+        check=True,
+    )
+
+
 def run_tnfs_probe(host: str) -> None:
     subprocess.run(
         [sys.executable, str(TOOLS / "tnfs_probe.py"), host], check=True
@@ -378,6 +441,19 @@ def parser() -> argparse.ArgumentParser:
     build.add_argument("--test-only", action="store_true")
     build.add_argument("--collector", help="collector IPv4; defaults to this host")
 
+    accept_build = commands.add_parser(
+        "build-accept", help="build the unsafe one-shot ROM ACCEPT diagnostic"
+    )
+    accept_build.add_argument(
+        "--collector", help="collector IPv4; defaults to this host"
+    )
+    accept_data_build = commands.add_parser(
+        "build-accept-data", help="build the bounded accepted-fd Q/R proof"
+    )
+    accept_data_build.add_argument(
+        "--collector", help="collector IPv4; defaults to this host"
+    )
+
     copy = commands.add_parser("deploy", help="copy a build to the served folder")
     copy.add_argument("path")
     copy.add_argument("--name", default="app.tap")
@@ -407,6 +483,14 @@ def parser() -> argparse.ArgumentParser:
 
     proof = commands.add_parser("proof", help="run the hardware proof collector")
     proof.add_argument("--timeout", type=int, default=300)
+    accept = commands.add_parser(
+        "accept-proof", help="run the one-shot ROM ACCEPT diagnostic peer"
+    )
+    accept.add_argument("--timeout", type=int, default=86400)
+    accept_data = commands.add_parser(
+        "accept-data-proof", help="run the bounded accepted-fd Q/R collector"
+    )
+    accept_data.add_argument("--timeout", type=int, default=86400)
     return ap
 
 
@@ -422,6 +506,10 @@ def main(argv: Optional[list[str]] = None) -> int:
             install_tnfsd()
         elif args.command == "build":
             run_build(args.test_only, args.collector)
+        elif args.command == "build-accept":
+            run_accept_build(args.collector)
+        elif args.command == "build-accept-data":
+            run_accept_data_build(args.collector)
         elif args.command == "deploy":
             deploy(args.path, args.name, args.ramfs)
         elif args.command == "http":
@@ -434,6 +522,10 @@ def main(argv: Optional[list[str]] = None) -> int:
             launch_fusex(args.tap, args.machine, args.gdb_port, args.exe)
         elif args.command == "proof":
             run_proof_collector(args.timeout)
+        elif args.command == "accept-proof":
+            run_accept_collector(args.timeout)
+        elif args.command == "accept-data-proof":
+            run_accept_data_collector(args.timeout)
         return 0
     except KeyboardInterrupt:
         print("\nstopped", file=sys.stderr)

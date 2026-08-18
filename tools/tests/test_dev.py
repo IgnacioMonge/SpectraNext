@@ -16,6 +16,11 @@ SPEC.loader.exec_module(dev)
 
 
 class PlatformTests(unittest.TestCase):
+    def test_windows_arch_falls_back_when_machine_is_empty(self) -> None:
+        with mock.patch.object(dev.platform, "machine", return_value=""):
+            with mock.patch.object(dev, "host_system", return_value="win"):
+                self.assertEqual(dev.host_arch(), "x64")
+
     def test_release_assets(self) -> None:
         self.assertEqual(
             dev.tnfs_asset("macos", "arm64"),
@@ -65,6 +70,30 @@ class PlatformTests(unittest.TestCase):
                 dev.run_build(False)
         argv = run.call_args.args[0]
         self.assertIn("COLLECTOR=10.2.3.4", argv)
+
+    def test_accept_build_selects_explicit_unsafe_target(self) -> None:
+        with mock.patch.object(dev, "lan_ip", return_value="10.2.3.4"):
+            with mock.patch.object(dev.subprocess, "run") as run:
+                dev.run_accept_build()
+        argv = run.call_args.args[0]
+        self.assertIn("COLLECTOR=10.2.3.4", argv)
+        self.assertEqual(argv[-1], "accept-proof")
+
+    def test_accept_collector_does_not_expire_during_operator_setup(self) -> None:
+        args = dev.parser().parse_args(["accept-proof"])
+        self.assertEqual(args.timeout, 86400)
+
+    def test_accept_data_build_selects_bounded_target(self) -> None:
+        with mock.patch.object(dev, "lan_ip", return_value="10.2.3.4"):
+            with mock.patch.object(dev.subprocess, "run") as run:
+                dev.run_accept_data_build()
+        argv = run.call_args.args[0]
+        self.assertIn("COLLECTOR=10.2.3.4", argv)
+        self.assertEqual(argv[-1], "accept-data-proof")
+
+    def test_accept_data_collector_waits_for_operator(self) -> None:
+        args = dev.parser().parse_args(["accept-data-proof"])
+        self.assertEqual(args.timeout, 86400)
 
     def test_tnfs_discovery_does_not_reuse_another_platform_binary(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

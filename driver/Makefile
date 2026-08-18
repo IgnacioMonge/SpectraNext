@@ -10,6 +10,8 @@
 
 BUILD    := build
 TAP      := $(BUILD)/proof.tap
+ACCEPT_TAP := $(BUILD)/accept-proof.tap
+ACCEPT_DATA_TAP := $(BUILD)/accept-data-proof.tap
 
 ifeq ($(OS),Windows_NT)
 PYTHON   ?= python
@@ -34,22 +36,49 @@ CFLAGS    = -vn $(TARGET) -clib=$(CLIB) -compiler=sdcc -SO3 --opt-code-size \
             -DSPXN_COLLECTOR_B=$(COLLECTOR_B) \
             -DSPXN_COLLECTOR_C=$(COLLECTOR_C) \
             -DSPXN_COLLECTOR_D=$(COLLECTOR_D) -m -I.
+ACCEPT_CFLAGS = $(CFLAGS) -DSPXN_ACCEPT_PROOF
+ACCEPT_DATA_CFLAGS = $(CFLAGS) -DSPXN_ACCEPT_DATA_PROOF
 
 SRCS     := spxn.c spxf.c proof/main.c
 ASMS     := spxn_rom.asm console.asm
+ACCEPT_SRCS := spxn.c spxf.c accept_proof/accept_logic.c accept_proof/main.c
+ACCEPT_ASMS := spxn_rom.asm accept_proof/accept_probe.asm
+ACCEPT_DATA_SRCS := spxn.c spxf.c accept_data_proof/main.c
+ACCEPT_DATA_ASMS := spxn_rom.asm accept_data_proof/border.asm
 
 HOSTCC   := gcc
 HOSTFLAGS := -std=c99 -Wall -Wextra -Wno-unused-parameter -DSPXN_HOST -g
 TEST     := $(BUILD)/test_spxn.exe
 TEST_FS  := $(BUILD)/test_spxf.exe
+TEST_ACCEPT := $(BUILD)/test_accept_proof.exe
+TEST_ACCEPT_DATA := $(BUILD)/test_accept_data_proof.exe
 
-.PHONY: all run test clean
+.PHONY: all accept-proof accept-check accept-data-proof accept-data-check run test clean
 
 all: test $(TAP)
 
-test: $(TEST) $(TEST_FS)
+accept-proof: test $(TAP) $(ACCEPT_TAP) accept-check
+
+accept-check: $(TAP) $(ACCEPT_TAP)
+	@$(PYTHON) ../tools/check_accept_artifact.py \
+		--accept-map $(BUILD)/accept-proof.map \
+		--accept-code $(BUILD)/accept-proof_CODE.bin \
+		--normal-map $(BUILD)/proof.map
+
+accept-data-proof: test $(TAP) $(ACCEPT_DATA_TAP) accept-data-check
+
+accept-data-check: $(TAP) $(ACCEPT_DATA_TAP)
+	@$(PYTHON) ../tools/check_accept_data_artifact.py \
+		--data-map $(BUILD)/accept-data-proof.map \
+		--data-code $(BUILD)/accept-data-proof_CODE.bin \
+		--normal-map $(BUILD)/proof.map \
+		--normal-code $(BUILD)/proof_CODE.bin
+
+test: $(TEST) $(TEST_FS) $(TEST_ACCEPT) $(TEST_ACCEPT_DATA)
 	@./$(TEST)
 	@./$(TEST_FS)
+	@./$(TEST_ACCEPT)
+	@./$(TEST_ACCEPT_DATA)
 
 $(TEST): spxn.c tests/test_spxn.c tests/fake_rom.c spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxn.c tests/test_spxn.c tests/fake_rom.c -o $@
@@ -58,8 +87,22 @@ $(TAP): $(SRCS) $(ASMS) spxn.h spxf.h | $(BUILD)
 	$(CC) $(CFLAGS) $(SRCS) $(ASMS) -o $(BUILD)/proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(TAP)'); print(p, p.stat().st_size, 'bytes')"
 
+$(ACCEPT_TAP): $(ACCEPT_SRCS) $(ACCEPT_ASMS) spxn.h spxf.h spxn_rom.h accept_proof/accept_logic.h accept_proof/accept_probe.h | $(BUILD)
+	$(CC) $(ACCEPT_CFLAGS) $(ACCEPT_SRCS) $(ACCEPT_ASMS) -o $(BUILD)/accept-proof -create-app
+	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ACCEPT_TAP)'); print(p, p.stat().st_size, 'bytes')"
+
+$(ACCEPT_DATA_TAP): $(ACCEPT_DATA_SRCS) $(ACCEPT_DATA_ASMS) spxn.h spxf.h spxn_rom.h accept_data_proof/accept_data_proof.h | $(BUILD)
+	$(CC) $(ACCEPT_DATA_CFLAGS) $(ACCEPT_DATA_SRCS) $(ACCEPT_DATA_ASMS) -o $(BUILD)/accept-data-proof -create-app
+	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ACCEPT_DATA_TAP)'); print(p, p.stat().st_size, 'bytes')"
+
 $(TEST_FS): spxf.c tests/test_spxf.c tests/fake_rom.c spxf.h spxn_rom.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxf.c tests/test_spxf.c tests/fake_rom.c -o $@
+
+$(TEST_ACCEPT): spxn.c accept_proof/accept_logic.c tests/test_accept_proof.c tests/fake_rom.c spxn.h spxn_rom.h accept_proof/accept_logic.h accept_proof/accept_probe.h tests/fake_rom.h | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) -I. -DSPXN_ACCEPT_PROOF spxn.c accept_proof/accept_logic.c tests/test_accept_proof.c tests/fake_rom.c -o $@
+
+$(TEST_ACCEPT_DATA): spxn.c tests/test_accept_data_proof.c tests/fake_rom.c spxn.h spxn_rom.h accept_data_proof/accept_data_proof.h tests/fake_rom.h | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) -I. -DSPXN_ACCEPT_DATA_PROOF spxn.c tests/test_accept_data_proof.c tests/fake_rom.c -o $@
 
 $(BUILD):
 	$(PYTHON) -c "from pathlib import Path; Path('$(BUILD)').mkdir(parents=True, exist_ok=True)"

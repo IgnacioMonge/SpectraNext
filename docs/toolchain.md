@@ -23,19 +23,25 @@ tools/dev <command>
 ```
 
 On Linux/macOS that executable selects `python3` and falls back to `python`.
-On Windows use the same logical launcher with native separators,
-`tools\dev <command>`; `dev.cmd` selects `py -3` and falls back to `python`.
+On Windows `cmd.exe` accepts `tools\dev <command>`. In PowerShell, where the
+extensionless POSIX launcher takes precedence, invoke
+`tools\dev.cmd <command>` explicitly. `dev.cmd` selects a working `python`
+first and falls back to `py -3`.
 
 | Command | Role |
 | --- | --- |
 | `doctor` | Detect OS, CPU, LAN IPv4, compiler, TNFS, SDK, FuseX and RAMFS. |
 | `bootstrap-tnfs` | Download the official native `tnfsd` into ignored `tools/tnfsd/`. |
 | `build` | Run host tests and build the proof TAP for this host's collector IP. |
+| `build-accept` | Run host tests, both TAP builds, and static gates for the separate unsafe `ACCEPT` diagnostic. |
+| `build-accept-data` | Build and gate the bounded accepted-fd Q→R validation TAP. |
 | `deploy PATH` | Copy a build to `serve/app.tap` and to FuseX RAMFS when found. |
 | `tnfs` | Serve `serve/` read-write over UDP 16384. |
 | `probe` | Mount, list, write and delete against a running TNFS daemon. |
 | `http` | Serve `serve/` read-only over TCP 8000. |
 | `proof` | Run the TCP 2000 hardware proof collector. |
+| `accept-proof` | Hold the peer for the one-shot ROM `ACCEPT` diagnostic. |
+| `accept-data-proof` | Run the collector that connects back, sends `Q`, and requires `R` plus both traces. |
 | `fusex` | Launch FuseX with the cart and GDB server enabled. |
 
 Run this first on every checkout:
@@ -245,10 +251,52 @@ The collector exits non-zero on an early `FAIL`, a missing register dump, or a
 snapshot that does not show the listener changing from `SR=$14` to `$17` with
 `IR.CON` set. During phase B it holds one inbound connection while the TAP
 records `PRE` and `LIVE` without slow screen output. The TAP writes those two
-snapshots to the TNFS-served `spxn-regdump.bin` before entering either
-known-blocking inbound path, then stops without calling ROM `CLOSE` or
-`ACCEPT`. This hardware run is the binding proof; host tests and FuseX are not
-substitutes.
+snapshots to the TNFS-served `spxn-regdump.bin`, then stops without calling ROM
+`CLOSE` or `ACCEPT`. This binds the register observation; the separate
+accepted-fd proof below binds the data path.
+
+### Completed one-shot ROM `ACCEPT` discriminator
+
+This separate unsafe TAP completed the Windows-hosted return/non-return
+decision recorded in `status.md`. Do not run it again or vary its timing.
+The later bounded proof completed the accepted-fd measurement, so normal
+`spxn_accept()` now uses the ROM implementation.
+
+The artifact may still be rebuilt for host audit only:
+
+```
+tools/dev doctor
+tools/dev build-accept
+```
+
+`build-accept` must end with `accept artifact gates hold`. That check requires
+the production listen path and proof-only fd accessor, rejects an `$3F14` gate,
+keeps the trace above `$3FFF`, and verifies the built LIVE-to-`ACCEPT` paging,
+IFF2, yellow marker, fd load, and call sequence. Do not deploy the resulting
+unsafe TAP again.
+
+Measured outcome: public listener fd `$16`, bank `$15`, PRE `IR=$00 SR=$14`,
+connect-back on the first attempt, then blue→green→red. Green proves HLCALL
+`ACCEPT` returned after LIVE `IR.CON/SR=$17`. Red occurred afterward because
+the second VFS save failed to replace the PRE trace; carry/A were unknown until
+the bounded data-path proof below.
+
+### Completed bounded accepted-fd run
+
+The completed audit sequence was:
+
+```
+tools\dev.cmd doctor
+tools\dev.cmd build-accept-data
+tools\dev.cmd deploy driver\build\accept-data-proof.tap
+tools\dev.cmd accept-data-proof
+```
+
+After stale diagnostic peers were removed and the cart power-cycled, the host
+connected on its first attempt, sent `Q`, received `R`, and validated both
+result files. They record listener fd `$16`, accepted fd `$17`, `POLLIN=$04`,
+RECV count 1/`Q`, and SEND count 1. Border: blue→yellow→green. This proof is
+closed; rebuild it for host audit if needed, but do not repeat it on hardware.
 
 ## FuseX
 
