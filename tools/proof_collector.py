@@ -24,6 +24,8 @@ import threading
 import time
 from pathlib import Path
 
+from proof_dump import classify_dump
+
 ap = argparse.ArgumentParser()
 ap.add_argument("--port", type=int, default=2000)
 ap.add_argument("--timeout", type=int, default=300, help="give up after N seconds")
@@ -33,6 +35,7 @@ lines: list[str] = []
 peer_ip: str | None = None
 done = threading.Event()
 dump_received = threading.Event()
+dump_valid = threading.Event()
 dump_path = Path(__file__).resolve().parents[1] / "serve" / "spxn-regdump.bin"
 
 
@@ -88,7 +91,11 @@ def watch_register_dump() -> None:
                 )
             fds = " ".join(f"{value:02X}" for value in raw[base + 16 : base + 21])
             note(f"DUMP {label} FDS {fds}")
+        valid, diagnosis = classify_dump(raw)
+        note(f"register proof: {'PASS' if valid else 'FAIL'} ({diagnosis})")
         dump_received.set()
+        if valid:
+            dump_valid.set()
         done.set()
         return
 
@@ -156,4 +163,4 @@ for f in fails:
 if not lines and not dump_received.is_set():
     note("nothing received")
     sys.exit(2)
-sys.exit(1 if fails or not dump_received.is_set() else 0)
+sys.exit(1 if fails or not dump_valid.is_set() else 0)

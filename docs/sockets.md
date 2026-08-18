@@ -68,10 +68,15 @@ when `ACCEPT` was entered before the host connected, proving that polling did
 not cause the block. Treating the listener fd as the data socket also failed:
 data did not become readable while the peer remained open.
 
-The working hypothesis is an incoherent software emulation of `Sn_IR` and
-`Sn_SR`; it remains an inference until the register snapshot described in
-`driver.md` is run. The v0 driver therefore refuses `spxn_accept` without
-calling the ROM. Inbound TCP is unsupported; outbound TCP is hardware-proven.
+A Windows-hosted register snapshot then measured the same listener bank at
+`Sn_SR=$14` before the handshake and `Sn_IR=$01`, `Sn_SR=$17` while the peer
+was held open. This refutes the missing-transition hypothesis: the emulated
+register is correct outside `F_accept`. The remaining defect is narrowed to
+the ROM accept path or its closed-loop observation of `Sn_SR`. Because the
+safe snapshot deliberately does not call ROM `ACCEPT`, it does not establish
+whether the peer host contributed to the earlier Mac-hosted hard lock. The v0
+driver therefore still refuses `spxn_accept` without calling the ROM. Inbound
+TCP is unsupported; outbound TCP is hardware-proven.
 
 ## Sequences
 

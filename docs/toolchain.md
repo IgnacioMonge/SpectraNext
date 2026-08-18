@@ -241,12 +241,14 @@ TCP 2000-2001 must reach the collector host. Port 2000 is the collector and
 2001 must reach a closed socket so the OS returns a reset. A firewall that
 drops 2001 leaves the ROM's blocking `CONNECT` waiting indefinitely.
 
-The collector exits non-zero on an early `FAIL` or a missing register dump.
-During phase B it holds one inbound connection while the TAP records `PRE` and
-`LIVE` without slow screen output. The TAP writes those two snapshots to the
-TNFS-served `spxn-regdump.bin` before entering either known-blocking inbound
-path, then stops without calling ROM `CLOSE` or `ACCEPT`. This hardware run is
-the binding proof; host tests and FuseX are not substitutes.
+The collector exits non-zero on an early `FAIL`, a missing register dump, or a
+snapshot that does not show the listener changing from `SR=$14` to `$17` with
+`IR.CON` set. During phase B it holds one inbound connection while the TAP
+records `PRE` and `LIVE` without slow screen output. The TAP writes those two
+snapshots to the TNFS-served `spxn-regdump.bin` before entering either
+known-blocking inbound path, then stops without calling ROM `CLOSE` or
+`ACCEPT`. This hardware run is the binding proof; host tests and FuseX are not
+substitutes.
 
 ## FuseX
 
