@@ -3,7 +3,8 @@
 Not vendor documentation. Device facts stay in the other `docs/` files.
 This is the contract for the Spectranext comms layer.
 
-Status: **specified**. No code yet.
+Status: **written and host-tested** (`driver/`). The ROM path itself
+still needs one hardware run: see "Running the proof".
 
 ## What this is
 
@@ -309,6 +310,86 @@ C:\src\SpectraNext\
 This tree is the single source. Consuming trees reference it with
 `SPXN_DIR`. No copy, no vendoring, no submodule, no second definition of
 `spxn_*` anywhere.
+
+## Implementation (v0, 2026-08-18)
+
+```
+driver/
+  spxn.h          public API and error codes
+  spxn_rom.h      ROM entry points and the register block
+  spxn_rom.asm    the only file that touches the jump table
+  spxn.c          state machine, gating, rollback, port rules
+  console.asm     $043B console for the proof TAP
+  tests/          host tests with a scripted ROM
+  proof/main.c    the proof TAP
+  Makefile        make test (host), make (TAP)
+```
+
+`con.asm` would be a better name for the console, but `CON` is a reserved
+device on Windows and git cannot open such a path.
+
+Registers reach the ROM through one struct rather than the C calling
+convention, because the ROM wants A, BC, DE and HL in combinations no C
+prototype expresses. `spxn_rom_hlcall` and `spxn_rom_ixcall` load that
+block, call the trampoline, and write back what came out, reporting carry
+and zero as bits. IX and IY are pushed around every call: IY is the SDCC
+frame pointer and the ROM does not promise to keep it.
+
+That split leaves everything else as ordinary C, which runs on a PC
+against a scripted ROM: `make test` checks state gating, rollback after a
+failed BIND or CONNECT, the poll-before-recv rule, one-poll-one-recv,
+short sends, closing twice, listen after close, and the refusal of ports
+22 and 443.
+
+Extra beyond the contract: `uint8_t spxn_rom_error(void)` returns the
+byte the ROM left in A on the last carry (`include/errno.inc`, e.g.
+`ECONNREFUSED` `$FA`). Diagnostics only.
+
+Footprint from the map: about 890 bytes of C and 170 of assembly.
+
+### Running the proof
+
+The TAP has no console on hardware, so it reports over the network, which
+makes the report channel a test of the driver too. One connection at a
+time, because the driver serves one:
+
+| Phase | What happens |
+| --- | --- |
+| A | The Spectrum connects to the PC, sends its local results and the port it will listen on, closes |
+| B | The Spectrum listens; the collector connects back, sends `PING`, expects `PONG`, then hangs up so the drain-then-hangup rule is exercised |
+| C | The Spectrum connects again with the verdict and `DONE` |
+
+```
+python tools\proof_collector.py          # on the PC, first
+```
+
+Then load `proof.tap` on the Spectrum the usual way (`toolchain.md`). The
+collector prints every line and exits non-zero if any `FAIL` arrived or
+`DONE` never did. Inbound TCP 2000 needs a firewall rule, like the other
+ports.
+
+### Emulator notes
+
+FuseX runs the TAP only if it can reach BASIC, and its cart boots into
+the resource index, which swallows the keyboard. Two ways round it, both
+found by driving the emulator with screenshots and injected keys
+(`tools/fusex_shot.ps1`, `tools/fusex_key.ps1`, `tools/fusex_click.ps1`):
+
+- `--spectranet-disable` boots straight to BASIC and the tape autoloads,
+  but the ROM is not paged, so anything past `detect` hangs. Useful only
+  to prove the program itself runs.
+- A `.sna` built with `-subtype=sna` and passed as `--snapshot` runs
+  immediately, but Fuse attaches no cart to a snapshot: `$033B` reads back
+  `FF00` instead of the inverted pattern, so `detect` correctly reports
+  no cartridge and every gated call refuses.
+
+Keyboard input only reaches the emulator after a mouse click in its
+window; raising the window is not enough. The cart's own NMI menu
+(Machine, then NMI) has the Spectranext settings, including the launcher
+and Spectranext boot toggles, and a snapshot manager that needs a mounted
+filesystem.
+
+So the ROM path is verified on hardware, not in the emulator.
 
 ## First proof
 
