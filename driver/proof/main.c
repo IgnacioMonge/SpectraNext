@@ -23,7 +23,10 @@
 #define COLLECTOR "192.0.2.211"
 #define COLLECTOR_PORT 2000
 #define LISTEN_PORT 2000
-#define DEAD_PORT 2001          /* nothing listens: a fast refusal */
+/* Nothing listens here, but the firewall must still let it through:
+   an allowed-but-closed port answers with a reset, while a dropped SYN
+   stalls inside the ROM's blocking CONNECT. Open 2000-2001. */
+#define DEAD_PORT 2001
 
 extern void con_putc(uint8_t c) __z88dk_fastcall;
 extern uint16_t spxn_rom_probe(void);
@@ -77,14 +80,19 @@ static uint8_t send_all(const char *buf, uint16_t len)
     return 1;
 }
 
-/* Polls until one of `wanted` shows up, or gives up. */
-static int16_t wait_for(uint8_t wanted, uint16_t patience)
+/* Polls until one of `wanted` shows up, or gives up. Rounds of a 16-bit
+   counter, because the peer can take seconds to knock: the collector
+   waits a second and then retries. */
+static int16_t wait_for(uint8_t wanted, uint8_t rounds)
 {
-    while (patience--) {
-        int16_t f = spxn_poll();
-        if (f < 0) return f;
-        if (f & wanted) return f;
-        if (f & SPXN_POLLNVAL) return f;
+    while (rounds--) {
+        uint16_t patience = 60000u;
+        while (patience--) {
+            int16_t f = spxn_poll();
+            if (f < 0) return f;
+            if (f & wanted) return f;
+            if (f & SPXN_POLLNVAL) return f;
+        }
     }
     return 0;
 }
@@ -163,7 +171,7 @@ static void phase_b(void)
     check(spxn_listen(LISTEN_PORT) == SPXN_OK, "listen");
     check(spxn_accept() == SPXN_EBADSTATE, "accept before POLLCON refused");
 
-    flags = wait_for(SPXN_POLLCON, 60000u);
+    flags = wait_for(SPXN_POLLCON, 12);
     check((flags & SPXN_POLLCON) != 0, "peer connected (POLLCON)");
     if (!(flags & SPXN_POLLCON)) {
         spxn_close();
@@ -172,7 +180,7 @@ static void phase_b(void)
 
     check(spxn_accept() == SPXN_OK, "accept");
 
-    flags = wait_for(SPXN_POLLIN, 60000u);
+    flags = wait_for(SPXN_POLLIN, 8);
     check((flags & SPXN_POLLIN) != 0, "data from peer (POLLIN)");
 
     n = spxn_recv(buf, sizeof buf);
@@ -181,7 +189,7 @@ static void phase_b(void)
     check(send_all("PONG\n", 5) == 1, "send to peer");
 
     /* The collector closes; draining before the hangup is the rule. */
-    flags = wait_for(SPXN_POLLHUP, 60000u);
+    flags = wait_for(SPXN_POLLHUP, 8);
     check((flags & SPXN_POLLHUP) != 0, "peer hangup seen");
 
     spxn_close();

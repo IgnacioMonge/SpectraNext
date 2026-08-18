@@ -365,8 +365,12 @@ python tools\proof_collector.py          # on the PC, first
 
 Then load `proof.tap` on the Spectrum the usual way (`toolchain.md`). The
 collector prints every line and exits non-zero if any `FAIL` arrived or
-`DONE` never did. Inbound TCP 2000 needs a firewall rule, like the other
-ports.
+`DONE` never did.
+
+Open inbound TCP **2000-2001**. 2000 is the collector; 2001 is the port
+the refusal check aims at, and it has to reach a closed socket so the PC
+answers with a reset — a firewall that drops the SYN instead would stall
+the Spectrum inside the ROM's blocking CONNECT.
 
 ### Emulator notes
 
