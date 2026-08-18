@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "spxn.h"
+#include "spxf.h"
 
 /* The PC running tools/proof_collector.py. */
 #define COLLECTOR "192.0.2.211"
@@ -204,6 +205,53 @@ static void phase_relisten(void)
     spxn_close();
 }
 
+/* Files are a separate surface, and two of its questions are still open:
+   whether O_CREAT survives an 8-bit D, and whether the cart stamps a real
+   time into STAT (docs/porting.md, questions 2 and 8). The file lands on
+   whatever slot is current, which after boot.zx is the PC's folder — so
+   the answer is visible from both ends. */
+static void phase_files(void)
+{
+    static const char name[] = "spxn-proof.txt";
+    static const char body[] = "written by the spectrum\n";
+    struct spxf_stat st;
+    char line[64];
+    int16_t fd;
+    int16_t n;
+
+    /* Encoding A: flags in D, mode in E, as vfsinterface.txt says. */
+    fd = spxf_open_raw(name, (uint16_t)((SPXF_WRONLY << 8) | 0xB6));
+    if (fd < 0) {
+        say("INFO open A (D=flags,E=mode) refused");
+        /* Encoding B: the whole 16-bit flag word in DE, which is the
+           only way O_CREAT could reach the ROM at all. */
+        fd = spxf_open_raw(name, SPXF_WRONLY | SPXF_CREAT | SPXF_TRUNC);
+        if (fd < 0) {
+            check(0, "open a file for writing");
+            return;
+        }
+        say("INFO open B (DE=16-bit flags) worked");
+    } else {
+        say("INFO open A (D=flags,E=mode) worked");
+    }
+
+    n = spxf_write((uint8_t)fd, body, (uint16_t)(sizeof body - 1));
+    check(n == (int16_t)(sizeof body - 1), "write a file");
+    check(spxf_close((uint8_t)fd) == SPXN_OK, "close a file");
+    check(spxf_open_count() == 0, "no file handle left open");
+
+    if (spxf_stat(name, &st) == SPXN_OK) {
+        sprintf(line, "INFO stat size %u mtime %04X%04X",
+                (unsigned)st.size,
+                (unsigned)(st.mtime >> 16), (unsigned)(st.mtime & 0xFFFFu));
+        say(line);
+        check(st.size == (uint32_t)(sizeof body - 1), "stat reports the size");
+        check(st.mtime != 0, "stat reports a time at all");
+    } else {
+        check(0, "stat the file");
+    }
+}
+
 static void phase_c(void)
 {
     char line[40];
@@ -228,6 +276,7 @@ int main(void)
     phase_refusal();
     phase_b();
     phase_relisten();
+    phase_files();
     phase_c();
 
     for (;;) {

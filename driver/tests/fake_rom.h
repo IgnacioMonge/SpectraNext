@@ -19,6 +19,13 @@ struct rom_step {
     uint16_t want_bc;
     uint8_t  check_de;
     uint16_t want_de;
+    uint8_t  check_hl;
+    uint16_t want_hl;
+
+    /* Lets a test write into the buffer the driver handed over, the way
+       a real STAT or READ would. */
+    void (*fill)(void *arg);
+    void *fill_arg;
 };
 
 void fake_rom_reset(int16_t detect);

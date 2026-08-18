@@ -26,6 +26,16 @@
 #define ROM_POLLFD         0x3E24
 #define ROM_GETHOSTBYNAME  0x3E27  /* IXCALL */
 
+/* VFS (docs/storage.md). The ones taking a pointer in HL must go
+   through IXCALL, because HLCALL needs HL for the entry point. */
+#define ROM_STAT           0x3EC3  /* IXCALL: HL path, DE result */
+#define ROM_CHMOD          0x3EC6  /* IXCALL: HL path, DE mode */
+#define ROM_READ           0x3EC9  /* HLCALL: A fd, DE buf, BC max */
+#define ROM_WRITE          0x3ECC  /* IXCALL: A fd, HL buf, BC len */
+#define ROM_VCLOSE         0x3ED2  /* HLCALL: A fd */
+#define ROM_OPEN           0x3EB1  /* IXCALL: HL path, D flags, E mode */
+#define ROM_UNLINK         0x3EB4  /* IXCALL: HL path */
+
 #define SOCK_STREAM        0x01    /* include/sockdefs.inc */
 
 /* Flags returned by the primitives. */

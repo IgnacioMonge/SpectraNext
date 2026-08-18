@@ -1,0 +1,75 @@
+/* Spectranext storage backend — public API.
+ *
+ * The file half of the jump table (docs/storage.md). Separate from the
+ * comms driver on purpose: different handles, different namespace, and a
+ * tree can want one without the other.
+ *
+ * Handles are 8-bit and live in A, exactly like socket fds, so they must
+ * never be crossed: files close with VCLOSE, sockets with CLOSE.
+ *
+ * Every call returns with the cart paged out. Buffers must live in
+ * Spectrum RAM ($4000+), never in the cart window $0000-$3FFF.
+ */
+
+#ifndef SPXF_H
+#define SPXF_H
+
+#include <stdint.h>
+
+#include "spxn.h"   /* SPXN_OK, SPXN_EROM, SPXN_ENOTSUP, calling macros */
+
+#define SPXF_EMAXOPEN -6   /* the cart allows four handles at once */
+#define SPXF_EBADF    -7   /* not a handle this backend handed out */
+
+/* include/fcntl.inc */
+#define SPXF_RDONLY  0x0001
+#define SPXF_WRONLY  0x0002
+#define SPXF_RDWR    0x0003
+#define SPXF_APPEND  0x0008
+#define SPXF_CREAT   0x0100
+#define SPXF_TRUNC   0x0200
+#define SPXF_EXCL    0x0400
+
+/* include/stat.inc: the bit that makes an XFS file survive power-off. */
+#define SPXF_COMMIT  0x8000
+
+struct spxf_stat {
+    uint16_t mode;
+    uint32_t size;
+    uint32_t mtime;
+};
+
+/* Returns a file descriptor (0..255) or a negative error. Flags reach
+   the ROM in D and mode in E, so only their low bytes survive: O_CREAT
+   (0x0100) does not fit. Until that is settled on hardware, use
+   spxf_open_raw to try an encoding (docs/porting.md, question 8). */
+int16_t spxf_open(const char *path, uint16_t flags, uint16_t mode) SPXN_CALLEE;
+
+/* DE reaches the ROM exactly as given. */
+int16_t spxf_open_raw(const char *path, uint16_t de) SPXN_CALLEE;
+
+/* Both return the byte count, which may be short, or a negative error. */
+int16_t spxf_read(uint8_t fd, void *buf, uint16_t max) SPXN_CALLEE;
+int16_t spxf_write(uint8_t fd, const void *buf, uint16_t len) SPXN_CALLEE;
+
+int16_t spxf_close(uint8_t fd) SPXN_FASTCALL;
+int16_t spxf_unlink(const char *path) SPXN_FASTCALL;
+
+/* Moves a file from the RAM layer into flash. Only needed once: after
+   that the path is flash-backed and a write goes there in place. */
+int16_t spxf_commit(const char *path) SPXN_FASTCALL;
+
+int16_t spxf_stat(const char *path, struct spxf_stat *out) SPXN_CALLEE;
+
+/* The raw 24-byte stat buffer handed to the ROM. Public so host tests
+   can fill it the way the ROM would. */
+extern uint8_t spxf_stat_buf[24];
+
+/* How many handles this backend currently holds open. */
+uint8_t spxf_open_count(void);
+
+/* Closes every handle it handed out. For a clean exit, since the cart
+   does not close them when a program returns to BASIC. */
+void spxf_close_all(void);
+
+#endif

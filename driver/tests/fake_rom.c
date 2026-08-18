@@ -79,9 +79,15 @@ static uint8_t run(uint16_t addr, const char *how)
                 script_pos - 1, s->want_de, spxn_regs.de);
         exit(1);
     }
+    if (s->check_hl && spxn_regs.hl != s->want_hl) {
+        fprintf(stderr, "fake rom: step %d expected HL=%u, got %u\n",
+                script_pos - 1, s->want_hl, spxn_regs.hl);
+        exit(1);
+    }
 
     spxn_regs.a = s->out_a;
     spxn_regs.bc = s->out_bc;
+    if (s->fill) s->fill(s->fill_arg);
     if (s->carry) flags |= ROM_CARRY;
     if (s->zero) flags |= ROM_ZERO;
     return flags;
