@@ -68,5 +68,17 @@ PC: `C:\dev\SpectraNext\serve\` is the one served folder, `192.168.0.211`.
 `C:\Program Files (x86)\FuseX\fuse.exe`. z88dk on PATH; the Spectranext
 SDK (`spx`) is **not** installed yet, and is only needed for FuseX.
 
-Next: the driver proof TAP (`driver.md`), on FuseX first, then over the
-TNFS loop on hardware.
+Next: run the proof TAP on hardware. `serve\proof.tap` is already
+deployed, so it is:
+
+1. `python tools\proof_collector.py` on the PC (needs an inbound rule for
+   TCP 2000, like the other ports).
+2. On the Spectrum, with the TNFS mount up: `%tapein "proof.tap"` then
+   `LOAD ""`.
+3. Read the collector output. It prints every PASS/FAIL line and exits
+   non-zero if anything failed or `DONE` never arrived.
+
+FuseX cannot run it: its cart boots into the resource index, which eats
+the keyboard, and a snapshot loads with no cart attached (`driver.md`,
+"Emulator notes"). The driver's rules are covered by host tests instead
+(`cd driver && make test`).

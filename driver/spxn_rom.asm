@@ -135,6 +135,29 @@ absent:
     ld   hl, -1
     ret
 
+; uint16_t spxn_rom_probe(void)
+;
+; Diagnostics for detect: returns the two CTRLREG readbacks, first in L
+; and second in H, masked to bit 7. Nothing depends on it.
+PUBLIC _spxn_rom_probe
+_spxn_rom_probe:
+    ld   bc, CTRLREG
+    in   a, (c)
+    ld   d, a
+    and  $7F
+    out  (c), a
+    in   a, (c)
+    ld   e, a
+    ld   a, d
+    or   $80
+    out  (c), a
+    in   a, (c)
+    ld   h, a
+    ld   a, d
+    out  (c), a
+    ld   l, e
+    ret
+
 SECTION bss_user
 
 _spxn_regs:

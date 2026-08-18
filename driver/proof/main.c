@@ -26,6 +26,7 @@
 #define DEAD_PORT 2001          /* nothing listens: a fast refusal */
 
 extern void con_putc(uint8_t c) __z88dk_fastcall;
+extern uint16_t spxn_rom_probe(void);
 
 static uint8_t ip4[4];
 static char report[900];
@@ -94,6 +95,12 @@ static void local_checks(void)
 {
     char buf[8];
 
+    {
+        uint16_t probe = spxn_rom_probe();
+        char line[48];
+        sprintf(line, "INFO ctrlreg probe %04X detect %d", probe, spxn_detect());
+        say(line);
+    }
     check(spxn_detect() == 1, "detect is Spectranext");
 
     /* Nothing is open, so every stream call must refuse without
