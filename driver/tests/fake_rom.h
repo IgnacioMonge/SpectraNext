@@ -1,0 +1,29 @@
+#ifndef FAKE_ROM_H
+#define FAKE_ROM_H
+
+#include <stdint.h>
+
+#include "../spxn.h"
+#include "../spxn_rom.h"
+
+struct rom_step {
+    uint16_t addr;      /* ROM entry the driver must call next */
+    uint8_t  carry;     /* answer with carry set: an error */
+    uint8_t  zero;      /* answer with Z set: POLLFD idle */
+    uint8_t  out_a;     /* A on return, e.g. a new fd */
+    uint16_t out_bc;    /* BC on return, e.g. bytes sent or poll flags */
+
+    uint8_t  check_a;   /* also assert on what the driver passed in */
+    uint8_t  want_a;
+    uint8_t  check_bc;
+    uint16_t want_bc;
+    uint8_t  check_de;
+    uint16_t want_de;
+};
+
+void fake_rom_reset(int16_t detect);
+void fake_rom_expect(struct rom_step step);
+int  fake_rom_drained(void);
+int  fake_rom_position(void);
+
+#endif

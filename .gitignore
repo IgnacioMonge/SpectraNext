@@ -3,3 +3,6 @@ serve/tnfs-write-test.txt
 serve/desde-spectrum.zx
 serve/boot.zx
 tools/tnfsd/
+driver/build/
+.ruff_cache/
+**/.ruff_cache/
