@@ -149,7 +149,7 @@ static void test_failed_bind_closes_socket(void)
     assert(fake_rom_drained());
 }
 
-static void test_listen_signal_accept_unsupported(void)
+static void test_listen_accept_and_stream(void)
 {
     driver_reset(1);
 
@@ -166,9 +166,72 @@ static void test_listen_signal_accept_unsupported(void)
     fake_rom_expect(poll_listener);
     assert(spxn_poll() == SPXN_POLLCON);
 
-    /* Never enter the ROM's non-returning ACCEPT on Spectranext. */
-    assert(spxn_accept() == SPXN_ENOTSUP);
-    assert(fake_rom_position() == 4);
+    struct rom_step accept_peer = { 0 };
+    accept_peer.addr = ROM_ACCEPT;
+    accept_peer.check_a = 1;
+    accept_peer.want_a = 2;
+    accept_peer.out_a = 3;
+    fake_rom_expect(accept_peer);
+    assert(spxn_accept() == SPXN_OK);
+
+    struct rom_step poll_peer = { 0 };
+    poll_peer.addr = ROM_POLLFD;
+    poll_peer.check_a = 1;
+    poll_peer.want_a = 3;
+    poll_peer.out_bc = SPXN_POLLIN;
+    fake_rom_expect(poll_peer);
+    assert(spxn_poll() == SPXN_POLLIN);
+
+    char byte;
+    struct rom_step recv_peer = { 0 };
+    recv_peer.addr = ROM_RECV;
+    recv_peer.check_a = 1;
+    recv_peer.want_a = 3;
+    recv_peer.out_bc = 1;
+    fake_rom_expect(recv_peer);
+    assert(spxn_recv(&byte, 1) == 1);
+
+    struct rom_step send_peer = { 0 };
+    send_peer.addr = ROM_SEND;
+    send_peer.check_a = 1;
+    send_peer.want_a = 3;
+    send_peer.out_bc = 1;
+    fake_rom_expect(send_peer);
+    assert(spxn_send("R", 1) == 1);
+
+    struct rom_step close_peer = { 0 };
+    close_peer.addr = ROM_CLOSE;
+    close_peer.check_a = 1;
+    close_peer.want_a = 3;
+    fake_rom_expect(close_peer);
+
+    struct rom_step close_listener = { 0 };
+    close_listener.addr = ROM_CLOSE;
+    close_listener.check_a = 1;
+    close_listener.want_a = 2;
+    fake_rom_expect(close_listener);
+    spxn_close();
+    assert(fake_rom_drained());
+}
+
+static void test_failed_accept_keeps_listener(void)
+{
+    driver_reset(1);
+
+    expect(ROM_SOCKET, 0, 2, 0);
+    expect(ROM_BIND, 0, 0, 0);
+    expect(ROM_LISTEN, 0, 0, 0);
+    assert(spxn_listen(2000) == SPXN_OK);
+
+    struct rom_step accept_peer = { 0 };
+    accept_peer.addr = ROM_ACCEPT;
+    accept_peer.check_a = 1;
+    accept_peer.want_a = 2;
+    accept_peer.carry = 1;
+    accept_peer.out_a = 0xFA;
+    fake_rom_expect(accept_peer);
+    assert(spxn_accept() == SPXN_EROM);
+    assert(spxn_rom_error() == 0xFA);
 
     struct rom_step close_listener = { 0 };
     close_listener.addr = ROM_CLOSE;
@@ -263,7 +326,8 @@ int main(void)
     test_poll_idle_and_flags();
     test_failed_connect_leaks_nothing();
     test_failed_bind_closes_socket();
-    test_listen_signal_accept_unsupported();
+    test_listen_accept_and_stream();
+    test_failed_accept_keeps_listener();
     test_state_gating();
     test_offloaded_ports_refused();
     test_listen_close_listen();

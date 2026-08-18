@@ -3,11 +3,9 @@
 Not vendor documentation. Device facts stay in the other `docs/` files.
 This is the contract for the Spectranext comms layer.
 
-Status: outbound TCP and VFS are **hardware-proven**. Inbound TCP is blocked by
-the tested Spectranext firmware: `POLLCON` is reported but ROM `ACCEPT` never
-returns. A Windows-hosted register proof measured the listener changing from
-`Sn_SR=$14` to `$17` with `Sn_IR.CON` set, so the external state transition is
-not missing; see "Running the proof".
+Status: inbound TCP, outbound TCP, and VFS are **hardware-proven**. A clean
+Windows proof recorded listener fd `$16`, accepted fd `$17`, then completed
+`POLLIN` → `RECV 'Q'` → `SEND 'R'`. See "Running the proof".
 
 ## What this is
 
@@ -46,9 +44,9 @@ NET_BACKEND=esp_at               NET_BACKEND=spectranext
 UART byte pipe                   ROM jump table
 ```
 
-The backend owns detect, DNS, connect, poll, send, recv, close, and the
-defensive refusal of unsupported inbound TCP. It does not own MQTT, game wire,
-chat, reconnection policy, `+IPD`, UART, NextRegs, or an RX ring.
+The backend owns detect, DNS, connect, listen, accept, poll, send, recv, and
+close. It does not own MQTT, game wire, chat, reconnection policy, `+IPD`,
+UART, NextRegs, or an RX ring.
 
 It does not own **files** either. VFS is a separate surface with its own
 handles (`storage.md`).
@@ -114,8 +112,8 @@ share one adapter because they share the symbol set.
 | `spectrum_net_preflight_run` | `$3EF0` op 0: controller + Wi-Fi state + IPv4. Returns the existing `PREFLIGHT_*` codes |
 | `spectrum_net_last_ip` | IPv4 from op 0, **host** order, rendered into the same low-RAM text buffer |
 | `spectrum_net_connect_host` | `GETHOSTBYNAME` → `CONNECT` |
-| `spectrum_net_listen` | **unsupported in deliverable adapters** on the tested firmware; return the tree's existing failure code |
-| `spectrum_net_wait_pc_connect` | **unsupported**; ROM `ACCEPT` hard-locks after a real inbound handshake |
+| `spectrum_net_listen` | `SOCKET` → `BIND` → `LISTEN`; retain the listener fd |
+| `spectrum_net_wait_pc_connect` | `ACCEPT(listener_fd)`; retain the distinct returned connection fd |
 | `spectrum_net_read_payload` | `POLLFD` → `RECV` into the tree's existing ring, then the tree's own line/payload parser |
 | `spectrum_net_send_text` | `SEND` in a loop until the tail is gone |
 | `spectrum_net_send_ping` | same loop, protocol unchanged |
@@ -135,12 +133,10 @@ hidden inside the adapter so no session code changes:
    without `POLLIN`.
 3. **Drain before hangup.** `POLLIN|POLLHUP` drains first, then reports
    the close.
-4. **Unsafe accept refusal.** Current Spectranext hardware reports `POLLCON`,
-   but ROM `ACCEPT` remains blocked whether or not `POLLFD` ran first. v0
-   returns `SPXN_ENOTSUP` without entering the ROM.
-5. **Diagnostic listener only.** `spxn_listen` and listener polling remain so
-   the standalone TAP can inspect firmware state. Product adapters expose no
-   inbound TCP until the register proof and a firmware correction exist.
+4. **Two inbound fds.** LISTEN retains `listen_fd`; successful ACCEPT stores
+   its returned `conn_fd`. POLL/RECV/SEND use `conn_fd`; close releases both.
+5. **Blocking accept.** `ACCEPT` waits for a peer. Enter it only at the
+   product's existing wait-for-client seam.
 6. **Paging.** `HLCALL` / `IXCALL` page in and out per call. No public
    function leaves the cart in.
 7. **No AT dialogue.** Preflight, prompts, guard waits, and baud
@@ -159,7 +155,7 @@ tree must answer them before its first Spectranext build:
 | Storage is XFS; HTTP mounts read-only | Config and saves need the RAM layer plus commit |
 | NMI belongs to the cart | No own NMI handler; Magic is a hard pause |
 | Foreground only | No jump-table call from an ISR |
-| Inbound TCP unavailable on tested firmware | A product that must accept a peer is blocked; invert the role above the backend only if its existing protocol already permits it |
+| `ACCEPT` blocks until a peer arrives | The existing wait-for-client UI must surround the call; do not invoke it from a frame loop or ISR |
 
 Refuse at compile time (`#error`) or return the existing failure code.
 Do not emulate.
@@ -183,8 +179,8 @@ One connection. Fds are private. The application never sees them.
 
 ```
 CLOSED ──connect────────────────────────► CONNECTED
-CLOSED ──listen (diagnostic only)───────► LISTENING
-LISTENING ──accept──────────────────────► SPXN_ENOTSUP, state unchanged
+CLOSED ──listen─────────────────────────► LISTENING
+LISTENING ──accept──────────────────────► CONNECTED
 any ──close─────────────────────────────► CLOSED
 ```
 
@@ -193,7 +189,7 @@ Illegal calls return `SPXN_EBADSTATE` and change nothing:
 | Call | Legal in |
 | --- | --- |
 | `listen`, `connect` | `CLOSED` |
-| `accept` | `LISTENING`; returns `SPXN_ENOTSUP` without ROM I/O |
+| `accept` | `LISTENING` |
 | `send`, `recv` | `CONNECTED` |
 | `poll` | `LISTENING` (diagnostic flags) or `CONNECTED` |
 | `close`, `detect`, `resolve` | any |
@@ -231,14 +227,11 @@ returns `SPXN_EPOLLIN` and does **not** call `RECV` (which blocks).
 If `poll` returns `POLLIN|POLLHUP`, drain with `recv` first, then treat
 hangup. Do not `close` while unread data is flagged.
 
-`spxn_accept` never invokes ROM `ACCEPT` on v0. Hardware runs on 2026-08-18
-showed a completed host TCP handshake and `POLLCON`, while `ACCEPT` did not
-return either after `POLLFD` or when entered before the peer connected. The
-original `F_pollfd` only reads `Sn_IR`/`Sn_SR`; it cannot consume `POLLCON`.
-
-Listener polling remains available only to observe the diagnostic state.
-`POLLCON` is not permission to call `ACCEPT` and does not create a connected
-driver state.
+`spxn_accept` passes the private listener fd in A to ROM `ACCEPT`, stores the
+returned fd as `conn_fd`, and enters `CONNECTED`. A clean hardware proof used
+listener `$16` and returned `$17`; `POLLFD`, `RECV`, and `SEND` all succeeded
+on `$17`. `POLLCON` reports the handshake but does not itself change driver
+state; successful `ACCEPT` does.
 
 ## Ports
 
@@ -386,7 +379,7 @@ time, because the driver serves one:
 | Phase | What happens |
 | --- | --- |
 | A | The Spectrum connects to the collector host, sends its local results and the port it will listen on, closes |
-| B | The Spectrum records `PRE`, waits for one real inbound connection, records `LIVE` immediately without screen output, and writes both snapshots to `spxn-regdump.bin` through TNFS. It then stops without calling the inbound `CLOSE` or `ACCEPT` paths, both of which have blocked on this firmware |
+| B | The Spectrum records `PRE`, waits for one real inbound connection, records `LIVE` immediately without screen output, and writes both snapshots to `spxn-regdump.bin` through TNFS. It then stops without calling inbound `CLOSE` or `ACCEPT`; this safe proof observes registers only |
 
 Interpret the `LIVE` snapshot by following the active fd-map byte (`$14` to
 `$17`) to its socket bank:
@@ -405,6 +398,58 @@ refutes the missing-transition hypothesis and narrows the remaining defect to
 the ROM accept path or its closed-loop register observation. The proof does
 not call ROM `ACCEPT`, so it does not by itself establish whether peer-host
 behaviour contributed to the earlier Mac-hosted hard lock.
+
+### Completed one-shot `ACCEPT` discriminator
+
+The separate unsafe `build/accept-proof.tap` answered whether real ROM
+`ACCEPT` returns when entered immediately after the exact listener bank is
+observed at `SR=$17` with `IR.CON` while a Windows peer remains connected. It
+is not linked into a product; its completed artifact still isolates its sole
+assembly ACCEPT call under `SPXN_ACCEPT_PROOF`.
+
+The TAP calls production `spxn_listen()` and obtains its exact private fd
+through a symbol compiled only under `SPXN_ACCEPT_PROOF`; the symbol is absent
+from the public header and normal TAP. A PRE snapshot must contain exactly one
+hardware bank at `SR=$14`. That bank is retained as the listener identity. The
+five bytes at `$3F14` are recorded passively but never select or reject a bank.
+
+Before the host connects, the TAP writes a 16-byte PRE trace containing the fd,
+bank, raw PRE state, and passive map value. The proof-only assembly helper then
+reads the chosen bank in short paged bursts. Once `SR=$17` plus `IR.CON` is
+present it records LIVE in RAM, restores paging and caller IFF2, paints the
+border yellow, and invokes `ACCEPT` through `HLCALL`. There is no screen text,
+TNFS write, `POLLFD`, other ROM call, or delay between that observation and the
+call. If `ACCEPT` returns, the helper records carry/A, paints green, and the C
+harness replaces the PRE trace with the returned trace.
+
+The completed run recorded public listener fd `$16`, hardware bank `$15`, and
+PRE `IR=$00 SR=$14`. After connect-back the border changed blue to green, so
+the only HLCALL `ACCEPT` returned from LIVE `IR.CON/SR=$17`. It then changed
+red because the harness could not replace the existing PRE file; consequently
+carry and returned A were not persisted. The peer remained alive for the full
+60-second window.
+
+Do not repeat this discriminator: it resolved the return/non-return question.
+The bounded data validation below resolved the remaining fd question.
+
+### Bounded accepted-fd validation
+
+`build/accept-data-proof.tap` was the single bounded hardware check. It saves
+the ACCEPT result to `spxn-accept-return.bin`, then requires `POLLIN`, receives
+one byte `Q`, sends one byte `R`, and saves `spxn-accept-data.bin`. Distinct
+filenames remove the overwrite failure from the completed discriminator.
+
+The static gate requires the proof-only listener/connection accessors to be
+absent from the normal TAP and verifies that both normal and validation builds
+load `ROM_ACCEPT=$3E09` and call `spxn_rom_hlcall`. The host fake ROM independently
+requires listener fd `$16` to produce accepted fd `$23`, then requires all
+POLL/RECV/SEND calls to use `$23`.
+
+Hardware acceptance passed: after removing two stale diagnostic peers and
+power-cycling the cart, the collector connected on its first attempt, sent
+`Q`, received `R`, and validated both traces. They record listener `$16` →
+accepted `$17`, result zero, `POLLIN=$04`, RECV count 1/`Q`, and SEND count 1.
+The border sequence was blue→yellow→green. Do not repeat this closed proof.
 
 ```
 tools/dev proof                          # on the collector host, first

@@ -4,6 +4,9 @@ serve/desde-spectrum.zx
 serve/boot.zx
 serve/spxn-proof.txt
 serve/spxn-regdump.bin
+serve/spxn-accept.bin
+serve/spxn-accept-return.bin
+serve/spxn-accept-data.bin
 tools/tnfsd/
 driver/build/
 .ruff_cache/

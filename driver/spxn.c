@@ -26,6 +26,22 @@ static uint8_t poll_in;
 
 static uint8_t last_error;
 
+#if defined(SPXN_ACCEPT_PROOF) || defined(SPXN_ACCEPT_DATA_PROOF)
+/* Internal diagnostic seam. It is absent from normal builds and deliberately
+   not declared in spxn.h: products must not depend on driver state. */
+uint8_t spxn_proof_listen_fd(void)
+{
+    return listen_fd;
+}
+#endif
+
+#ifdef SPXN_ACCEPT_DATA_PROOF
+uint8_t spxn_proof_conn_fd(void)
+{
+    return conn_fd;
+}
+#endif
+
 uint8_t spxn_rom_error(void)
 {
     return last_error;
@@ -135,12 +151,19 @@ int16_t spxn_accept(void)
 {
     if (state != ST_LISTENING) return SPXN_EBADSTATE;
 
-    /* The ROM's ACCEPT spins until the emulated W5100 Sn_SR becomes
-       ESTABLISHED. Real Spectranext runs on 2026-08-18 showed POLLCON and a
-       completed host TCP handshake while ACCEPT never returned, both with
-       and without a preceding POLLFD. Never enter that hard lock in a
-       deliverable backend. The proof TAP diagnoses the emulated registers. */
+#ifdef SPXN_ACCEPT_PROOF
+    /* Keep the completed low-level discriminator isolated: its assembly owns
+       the sole ACCEPT call and its static gate depends on that property. */
     return SPXN_ENOTSUP;
+#else
+    spxn_regs.a = listen_fd;
+    if (rom_failed(spxn_rom_hlcall(ROM_ACCEPT))) return SPXN_EROM;
+
+    conn_fd = spxn_regs.a;
+    have_conn = 1;
+    state = ST_CONNECTED;
+    return SPXN_OK;
+#endif
 }
 
 int16_t spxn_poll(void)
