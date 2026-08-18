@@ -153,6 +153,15 @@ Integration order, and the limits on what may be edited inside a
 consumer tree, are in `driver.md`. The backend source stays in this
 tree; no tree gets its own copy of `spxn_*`.
 
+## Closed binding measurements
+
+The 2026-08-18 Windows-hosted register proof answered the inbound register
+question. During one real handshake, the listener's bank changed from
+`MR=21 IR=00 SR=14` to `MR=21 IR=01 SR=17`; the fd map remained
+`14 20 15 80 80`. The transition is not missing and there is no invisible
+child socket in that run. ROM `ACCEPT` remains unsupported because the earlier
+hard lock is now narrowed to that path and has no safe production timeout.
+
 ## Open questions
 
 Close these before a port depends on them. Each one is a hardware
@@ -160,7 +169,6 @@ measurement or an SDK read, not a guess.
 
 | # | Question | Blocks |
 | --- | --- | --- |
-| 0 | During a real inbound handshake, what do MR/CR/IR/SR and the fd map report for all four emulated W5100 banks? | Whether the fault is a missing `Sn_SR` transition, a stuck SYN_RECV, a stale read, or an invisible child socket; all inbound TCP |
 | 1 | `LSEEK`, `READDIR` entry layout, `SETMOUNTPOINT`, `RENAME`, `VPOLL` registers | File pickers, random access, save slots |
 | 2 | Does `STAT` report a real `STAT_MTIME` on a file the cart just created? (probe: create on XFS RAM, `stat`, compare) | Whether wall-clock time is readable without a socket. **Answered so far:** no syscall, no `%` command, no port, no jump-table entry reports time; the fallback is `Date:` from an HTTP response. TLS CA checking implies the controller itself has a clock |
 | 3 | `SEND` / `RECV` throughput, latency, and max bytes per call | Game loop budget, scroll rate, chunk sizes |

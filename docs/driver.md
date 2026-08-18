@@ -5,8 +5,9 @@ This is the contract for the Spectranext comms layer.
 
 Status: outbound TCP and VFS are **hardware-proven**. Inbound TCP is blocked by
 the tested Spectranext firmware: `POLLCON` is reported but ROM `ACCEPT` never
-returns. The proof TAP now snapshots the emulated W5100 registers to identify
-the exact `Sn_SR` failure; see "Running the proof".
+returns. A Windows-hosted register proof measured the listener changing from
+`Sn_SR=$14` to `$17` with `Sn_IR.CON` set, so the external state transition is
+not missing; see "Running the proof".
 
 ## What this is
 
@@ -397,14 +398,23 @@ Interpret the `LIVE` snapshot by following the active fd-map byte (`$14` to
 | Listener bank `SR=17` | Register is correct outside `F_accept`; investigate a stale closed-loop read |
 | Listener bank `SR=14`, another bank `SR=17` | Firmware created a child socket the original ROM fd map cannot see |
 
+The 2026-08-18 Windows hardware run produced the third result: socket bank 1
+changed from `MR=21 IR=00 SR=14` to `MR=21 IR=01 SR=17`, while the fd map stayed
+`14 20 15 80 80`. The register state is correct outside `F_accept`. This
+refutes the missing-transition hypothesis and narrows the remaining defect to
+the ROM accept path or its closed-loop register observation. The proof does
+not call ROM `ACCEPT`, so it does not by itself establish whether peer-host
+behaviour contributed to the earlier Mac-hosted hard lock.
+
 ```
 tools/dev proof                          # on the collector host, first
 ```
 
 Build and deploy it as `app.tap`, then load it on the Spectrum as described in
 `toolchain.md`. The collector watches the served directory, decodes the two
-21-byte snapshots, and exits non-zero if an early `FAIL` arrived or the
-42-byte dump never appeared.
+21-byte snapshots, and exits non-zero if an early `FAIL` arrived, the dump is
+missing, or the listener does not change from `SR=$14` to `$17` with `IR.CON`
+set.
 
 Open inbound TCP **2000-2001**. 2000 is the collector; 2001 is the port
 the refusal check aims at, and it has to reach a closed socket so the host OS

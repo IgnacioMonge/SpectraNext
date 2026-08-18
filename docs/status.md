@@ -71,8 +71,8 @@ the earlier polling theory:
 The original Spectranet source shows why this distinction matters: `F_pollfd`
 only reads `Sn_IR`, while `F_accept` spins until `Sn_SR` becomes `$17`
 (ESTABLISHED) or `$1C` (CLOSE_WAIT). Spectranext emulates those W5100 registers
-in RP2350 firmware. The working hypothesis is an incoherent inbound `Sn_SR`
-transition, but that remains an inference until the next register snapshot.
+in RP2350 firmware. The register proof below refuted the original hypothesis
+that the external LISTEN-to-ESTABLISHED transition was missing.
 
 The driver now refuses `spxn_accept` with `SPXN_ENOTSUP` without ROM I/O, so a
 deliverable build cannot enter the known hard lock.
@@ -103,13 +103,28 @@ Observed on the current macOS arm64 checkout:
 - `spx` is absent. It is optional and only needed for the FuseX SDK channel,
   not for TNFS delivery or the binding hardware proof.
 
-## Next binding step
+## Inbound register proof: 2026-08-18
 
-One diagnostic hardware run remains. The proof calls neither inbound `ACCEPT`
-nor `CLOSE`; it records MR/CR/IR/SR for all four emulated W5100 socket banks
-and the five-byte fd map before (`PRE`) and during (`LIVE`) one real inbound
-connection. The result distinguishes a missing state transition, stuck
-SYN_RECV, stale register read, and a separate invisible child socket.
+The diagnostic was repeated from the Windows host at `192.168.0.211`. Phase A
+reported 11 PASS and no FAIL, phase B completed the inbound handshake, and the
+Spectrum wrote the 42-byte PRE/LIVE dump through TNFS. The listener was socket
+bank 1, mapped by fd page `$15` in both snapshots:
+
+| Snapshot | S1 `MR` | S1 `IR` | S1 `SR` | fd map |
+| --- | --- | --- | --- | --- |
+| PRE | `$21` | `$00` | `$14` (LISTEN) | `14 20 15 80 80` |
+| LIVE | `$21` | `$01` (CON) | `$17` (ESTABLISHED) | `14 20 15 80 80` |
+
+This rules out a missing state transition, a stuck SYN_RECV state, and an
+invisible child socket in this run. The emulated register is correct when read
+outside `F_accept`. Combined with the earlier ROM hard locks, the remaining
+fault is narrowed to the `F_accept` path or its closed-loop observation of that
+register. It does not yet prove whether the earlier Mac peer affected that
+specific call, because the safe proof deliberately does not invoke ROM
+`ACCEPT`. The v0 contract remains unchanged: inbound TCP is unsupported and
+`spxn_accept` returns `SPXN_ENOTSUP` without ROM I/O.
+
+## Reproducing the binding proof
 
 On whichever host will build, serve, and collect:
 
@@ -138,7 +153,7 @@ The collector delays its inbound connection long enough for a clean `PRE` and
 holds it open while the TAP captures `LIVE` without printing. Before touching
 the known-blocking inbound close path, the TAP writes both snapshots as the
 42-byte `serve/spxn-regdump.bin` file through TNFS and stops. The collector
-decodes that file and exits non-zero if an early check failed or the dump never
-appeared. FuseX cannot replace this run: its cart boot consumes the keyboard,
-while snapshots have no cart attached. Host tests cover the driver rules; real
-hardware binds the emulated register behaviour.
+decodes that file and exits non-zero unless the same listener bank changes from
+`SR=$14` to `SR=$17` with `IR.CON` set. FuseX cannot replace this run: its cart
+boot consumes the keyboard, while snapshots have no cart attached. Host tests
+cover the driver rules; real hardware binds the emulated register behaviour.
