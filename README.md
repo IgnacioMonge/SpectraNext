@@ -7,9 +7,9 @@ Device canon: [docs/README.md](docs/README.md).
 Driver (ours): [docs/driver.md](docs/driver.md).  
 Porting an existing ZX program: [docs/porting.md](docs/porting.md).
 
-The comms layer is a third network backend for the existing ZX trees,
-selected by build variable beside `divmmc` and `next` — not a rewrite
-per application.
+The platform layer supplies a third network backend plus its XFS VFS surface
+for existing ZX trees. A product target selects both — not a rewrite per
+application and not a copy of the driver into each consumer.
 
 ```
 SpectraNext/
@@ -18,8 +18,12 @@ SpectraNext/
   docs/           cartridge contract
   driver/         backend source, host tests, and standalone proof TAP
     spxn.c         network state machine
+    spxn_stream.c  bounded TCP send completion
+    spxudp.c       caller-owned UDP transport
+    spxtime.c      SNTP-to-UTC service
     spxn_rom.asm   ROM jump-table bridge
     spxf.c         VFS backend
+    adapters/      driver-owned compatibility seams
     proof/         hardware proof program
   tools/dev.py     Windows/Linux/macOS development entry point
 ```

@@ -28,6 +28,12 @@
 #define SPXN_EPORT      -3  /* forbidden destination port */
 #define SPXN_ENOTSUP    -4  /* not a Spectranext, or not in v0 */
 #define SPXN_EPOLLIN    -5  /* recv without POLLIN */
+#define SPXN_EINVAL     -6  /* invalid pointer, size, or argument */
+#define SPXN_EPROTO     -7  /* ROM returned a result outside its contract */
+#define SPXN_ESENDSTALL -8  /* SEND made no progress within caller budget */
+
+/* Public byte-count APIs return int16_t; len/max <= 32767 is a precondition. */
+#define SPXN_MAX_IO_SIZE 32767u
 
 /* poll() flag bits, as the ROM reports them */
 #define SPXN_POLLCON     1  /* peer reached a listening socket */
@@ -38,6 +44,19 @@
 /* 1 = Spectranext, 0 = classic Spectranet, -1 = no cartridge.
    Not the SPXN_* table. Only 1 is supported in v0. */
 int16_t spxn_detect(void);
+
+struct spxn_status {
+    uint8_t controller;
+    uint8_t wifi;
+    uint8_t ip4host[4];
+};
+
+/* Pointer arguments are caller preconditions: required objects and byte
+   buffers are non-NULL; send/recv counts do not exceed SPXN_MAX_IO_SIZE. */
+
+/* Read controller, Wi-Fi and IPv4 state through SPECTRANEXT op 0.
+   The address is in host order, exactly as returned by the cartridge. */
+int16_t spxn_status(struct spxn_status *out) SPXN_FASTCALL;
 
 /* Writes four big-endian IPv4 bytes, ready for spxn_connect(). */
 int16_t spxn_resolve(const char *name, uint8_t *ip4be) SPXN_CALLEE;
@@ -68,7 +87,9 @@ int16_t spxn_recv(void *buf, uint16_t max) SPXN_CALLEE;
 void spxn_close(void);
 
 /* Diagnostics, not part of the contract: the error byte the ROM left in
-   A on the last carry (include/errno.inc, e.g. ECONNREFUSED $FA). */
+   A on the last carry (include/errno.inc, e.g. ECONNREFUSED $FA). Snapshot
+   it immediately: a later failing call through any shared ROM trampoline
+   replaces it. */
 uint8_t spxn_rom_error(void);
 
 #endif

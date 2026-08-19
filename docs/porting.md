@@ -4,10 +4,11 @@ What an existing ZX program must satisfy to gain a Spectranext build,
 and what it must give up. Device facts stay in the other `docs/` files;
 this file is the checklist that sits between them and a product tree.
 
-A Spectranext build is a **backend selection**, not a rewrite: the tree
-keeps its rules, UI, session, and protocol code and swaps its network
-and storage backends by build variable (`driver.md`). This file lists
-what that swap cannot hide.
+A Spectranext build is a **platform selection**, not a rewrite: the tree keeps
+its rules, UI, session, and protocol code while one product target composes the
+Spectranext network and XFS backends (`driver.md`). Network and storage retain
+separate APIs; their low-level build variables are internal axes. This file
+lists what that composition cannot hide.
 
 The target is **Classic 48K on the cart**: `ORG $4000+`, z88dk newlib
 `zx`, jump-table comms (`sockets.md`), VFS storage (`storage.md`).
@@ -21,9 +22,9 @@ Nothing else is a target.
 | SD card as the data disk | XFS: RAM, flash, HTTP mount (`cart.md`) | Read-only data can be mounted; writes need XFS + commit |
 | UART byte pipe + ESP-AT modem | Gone. No `AT+…`, no `+IPD`, no `CIPMODE` | Delete; the ROM does connect / send / recv |
 | RX ring fed by polling a UART port | `POLLFD` then `RECV` | Ring can stay as the parser's buffer, fed by `RECV` |
-| "one send writes the whole buffer" | `SEND` returns `0…len` | Caller loops on the tail |
+| "one send writes the whole buffer" | `SEND` returns `0…len`; zero is backpressure | Link `spxn_stream.c`, provide `spxn_send_idle()`, and call bounded `spxn_send_all()` |
 | Blocking-free reads | `RECV` and `ACCEPT` block until their events occur | Poll before `RECV`; call `ACCEPT` only when ready to wait for a peer |
-| SNTP over the modem (`AT+CIPSNTP*`) | No time syscall. Read `Date:` from an HTTP response over the socket instead | ~40 bytes of parsing replaces the AT dialogue |
+| SNTP over the modem (`AT+CIPSNTP*`) | No time syscall. Link `spxtime.c` + `spxudp.c` and call `spxtime_sntp()` before the session socket opens | Driver returns UTC; product supplies server, scratch, timeout, idle hook, result application, and any civil-time policy |
 | esxDOS / NextZXOS RTC via `RST 8` | Same. No RTC is exposed to the Z80 | Same |
 | Own NMI handler | Forbidden. Magic is their NMI | Treat NMI as a hard pause |
 | 128K RAM banks | Assume unavailable (`memory.md`) | 48K budget only |
@@ -44,13 +45,13 @@ The driver (`driver.md`) owns one TCP connection and nothing else. The
 family adapter absorbs items 1–4 and 9 so no session code changes; the
 rest are properties the tree must already satisfy.
 
-1. `poll` before `recv`. No `POLLIN`, no `recv`.
-2. `POLLIN|POLLHUP` → drain first, then treat hangup. Do not `close`
+1. Complete TCP writes with `spxn_send_all()` or an equivalent bounded loop.
+   Positive short sends advance; zero idles and retries, never means disconnect.
+2. `poll` before `recv`. No `POLLIN`, no `recv`.
+3. `POLLIN|POLLHUP` → drain first, then treat hangup. Do not `close`
    with data flagged.
-3. Preserve listener and accepted descriptors separately. After `accept`, all
+4. Preserve listener and accepted descriptors separately. After `accept`, all
    data polling, receive, and send calls use the returned descriptor.
-4. Short `send` is success. Loop until the tail is gone or the caller
-   gives up.
 5. Every buffer — hostname, IPv4, payloads, file buffers — in Spectrum
    RAM `$4000+`, valid for the whole call, never in `$0000–$3FFF`.
 6. Foreground only. No jump-table call from an ISR or from NMI. Not
@@ -71,7 +72,9 @@ rest are properties the tree must already satisfy.
    on XFS slot 0, or mount them over HTTP during development
    (`toolchain.md`). No code change beyond the ROM calls.
 3. Writable state (config, saved games): XFS RAM layer, then commit.
-   Never on an HTTP mount.
+   Never on an HTTP mount. If the first write or close fails, unlink the new
+   RAM-layer path before returning the error; otherwise a retry can mistake an
+   uncommitted partial file for an existing durable file and skip its commit.
 4. Replace `RST 8` wrappers one for one with `OPEN` / `READ` /
    `WRITE` / `VCLOSE`. Keep the parameter-passing-through-globals
    style if the port already uses it; it survives paging fine.
@@ -81,9 +84,11 @@ rest are properties the tree must already satisfy.
 6. Budget four open handles, total, files and directories together.
 7. **Pin the slot.** Every open resolves against whatever slot is
    current, which the user or a boot program can change. Select the
-   application's slot explicitly (`SETMOUNTPOINT`, `$3EE7`) instead of
-   trusting the current one. This is the same trap that sends a `%save`
-   to a TNFS server instead of the cart, seen from inside a program.
+   application's slot explicitly (`spxf_select_slot()` over
+   `SETMOUNTPOINT`, `$3EE7`) instead of trusting the current one. A compact
+   compatibility adapter may pin before every path lookup. This is the same
+   trap that sends a `%save` to a TNFS server instead of the cart, seen from
+   inside a program.
 
 ### Multi-file applications (TAP + OVL + DAT)
 
@@ -99,7 +104,26 @@ at run time:
 | Standalone | Committed to XFS flash, slot 0 | Local opens, no host, no network. What the SD card does today |
 
 Installing to flash without USB: paths carry no slot prefix and `%cp` is
-not documented across slots, so stage through memory, one file at a time:
+not documented across slots. Do not alternate a network-backed source handle
+and an XFS destination handle: hardware stalled inside the cart before the
+next TNFS request after several successful `READ`/`WRITE` pairs. Closing the
+TNFS handle before writing one XFS file was not sufficient either: the next
+TNFS `OPEN` timed out before any request reached the server.
+
+An automatic installer therefore uses two strict phases and never returns to
+the network after its first XFS operation:
+
+1. read and close one complete, integrity-checked package from the network;
+2. write that package to an uncommitted product temporary on XFS;
+3. seek, read, expand and verify each entry locally, then close and commit each
+   newly created final file;
+4. unlink the temporary on success or failure.
+
+The raw TAP/OVL/DAT set may exceed available 48K staging RAM. Independently
+compressed ZX0 entries solve that without host banking: the packed package is
+the network-stage payload, and one entry at a time expands into the reusable
+output buffer after the package has moved to XFS. A manual one-file transfer
+can still stage bytes directly through RAM:
 
 ```
 %fs 3
@@ -109,9 +133,9 @@ not documented across slots, so stage through memory, one file at a time:
 %chmod "APP_CHAT.OVL", 32768
 ```
 
-Or let the ported application copy its own files on first run, once the
-storage backend exists — a slot-to-slot copy is a short loop over `READ`
-and `WRITE`, and it removes the manual step entirely.
+The installer must show progress around every potentially slow phase and must
+not launch the product unless all final entries pass their size/integrity
+checks and the temporary has been removed.
 
 ## Delivery
 
@@ -120,6 +144,117 @@ Same as `toolchain.md`: on hardware, pull from the development host over TNFS
 `%tapein` then `LOAD ""`. `spx` is the FuseX path in this workspace;
 hardware USB is out of policy. XFS files survive power-off only after an
 XFS commit. No BridgeZX, no SD copy.
+
+### Delivery to an end user
+
+The development loop above is not what a player does. The vendor documents
+two routes, both checked 2026-08-19 against `docs.spectranext.net`.
+The repository rule against hardware USB applies to our development and
+delivery sessions; it does not remove the vendor's standard USB installation
+route from an end-user package.
+
+#### Namespaces and installed layout
+
+A published resource, an installed program and its mutable state are three
+different namespaces. `APP` below is a product-owned, filesystem-compatible
+stem such as `DEMOAPP1`.
+
+| Namespace | Location | Contents |
+| --- | --- | --- |
+| Published resource | HTTPS mount, slot 2, read-only | Reserved remote `boot.zx`, package assets, optional `index.txt` |
+| Installed program | XFS flash, slot 0 | Product-named loader such as `APP.zx`, plus its OVL/DAT or equivalent assets |
+| Mutable state | XFS flash, slot 0 | `/CFG/APP.CFG`; saves use product-owned names or a product-owned directory |
+
+Slot 0 is shared by every installed product and by the owner. A package owns
+only its product-named paths, never the volume root. `/CFG` is a shared
+uppercase directory; the product stem prevents configuration collisions.
+Updates replace only the installed program and its read-only assets. They do
+not overwrite or delete `/CFG/APP.CFG` unless the player explicitly requests
+a configuration reset.
+
+The remote `boot.zx` is the Resource Index entry point and stays on the HTTPS
+server. It is never copied, committed, uploaded by USB or installed under that
+name. On slot 0, `boot.zx` is the cart owner's global power-on file and an
+installer must not touch it. The local loader is product-named (`APP.zx`) and
+contains its own autostart `LINE`. Autoboot is deliberately outside the
+package contract: neither the installer nor its user instructions rename or
+copy the local loader to `boot.zx`.
+
+#### Published-resource installation
+
+`publishing/publish-a-resource` describes an HTTPS folder holding the remote
+`boot.zx`, data files and optional `index.txt`, registered at
+`spectranext.net/submit-resource.html`. HTTPS is required; plain HTTP is for
+local testing only.
+
+The Index mounts that resource on slot 2 and leaves it selected (`$B420` in
+the Index module, `$D1E7` in the Launcher: `ld a,2 / MOUNT`, `ld a,2 /
+SETMOUNTPOINT`). The remote `boot.zx` therefore acts as an installer/launcher:
+
+1. Detect whether the same or a newer local package is already installed.
+2. For installation or update, select slot 2 for each source lookup and slot
+   0 for each destination lookup. The current mount point is global; never
+   inherit the Index's selection accidentally.
+3. Copy the product-named loader and read-only assets from slot 2 to slot 0.
+   Commit every newly created local path before reporting success.
+4. Preserve `/CFG/APP.CFG` and other mutable state during an update.
+5. Select slot 0 and launch the product-named local loader. Runtime overlay,
+   asset, save and configuration lookups pin slot 0 independently.
+
+This first-run copy is required for overlay-heavy products: HTTP(S) is
+read-only, cannot hold saves or configuration, and network-backed overlay
+loads would remain slow on every run.
+
+#### Standard USB installation
+
+USB remains a supported alternative and produces the same slot-0 layout. Use
+either the WebUSB console at `device.spectranext.net` — *Connect*, drag the
+product-named files in, then *Commit To Flash* — or `spx put` followed by
+`spx commit` for every newly created file. An update overwrites an existing
+flash-backed path in place and does not commit it a second time. Connect the
+cable only with the Spectrum **off**, then power on. Never upload a local file
+named `boot.zx` as part of the package. Without commit, new files remain in
+the RAM layer and die on power-off.
+
+The application still checks `/CFG` on first run, so USB installation does
+not require the player to prepare the state directory manually.
+
+#### Creating persistent state
+
+Before opening mutable state, select slot 0 explicitly. Check `/CFG` with
+`OPENDIR`; close it if present, otherwise create it with `MKDIR`. A missing or
+invalid versioned `APP.CFG` falls back to application defaults. Commit a new
+configuration file once; later writes update the flash-backed path in place,
+because a second commit of an existing flash path is an error.
+
+The ROM binding for `MKDIR` is known, but the canon has not yet established
+whether `CHMOD` with the XFS commit flag accepts a directory, or whether
+committing a child also persists a newly created parent. That one power-cycle
+check is a release gate before `/CFG` may be claimed durable on hardware; see
+open question 9. FuseX's host directory surviving a restart is not that proof.
+
+#### Portable product configuration
+
+Configuration is a product service above the storage seam, not an XFS-only
+feature. Keep one versioned wire format, defaults, validation and product API;
+compile only the pathname and storage adapter differently:
+
+| Target storage | Product path | Durability rule |
+| --- | --- | --- |
+| Spectranext XFS | `/CFG/APP.CFG` on slot 0 | Create `/CFG` if absent; commit each new directory/file once; overwrite existing flash paths in place |
+| NextZXOS / esxDOS / divMMC | `/SYS/CONFIG/APP.CFG` | Ensure `/SYS` and `/SYS/CONFIG`; normal writes are already persistent; commit adapter is a no-op |
+
+The file begins with product magic, schema version and encoded length, and has
+an integrity check. Missing, truncated, unknown-version or invalid content
+selects defaults; it never leaves half-decoded live state. Reserve bytes or
+fields for later options so adding one setting does not create a second config
+system. A failed first write removes only the newly created product file and
+does not delete shared directories or unrelated configuration.
+
+Clock policy stays outside this storage adapter. A platform RTC is authoritative
+and already supplies civil time; a network-only target may persist a display
+offset. Protocol timestamps, ordering keys and save metadata should remain UTC
+unless the product format explicitly requires civil time.
 
 ## Readiness checklist
 
@@ -132,17 +267,22 @@ A tree is ready for a Spectranext build when all of these are true:
 - [ ] The protocol tolerates short sends and byte-at-a-time arrival
 - [ ] File I/O is behind one seam and the read-only / writable split
       is known
+- [ ] Published `boot.zx` remains remote; the slot-0 loader is product-named
+- [ ] Resource and USB installs produce the same slot-0 layout and preserve
+      `/CFG/APP.CFG` during updates
 - [ ] No absolute-time requirement, or a fallback exists
 - [ ] No own NMI handler, no ISR-time network or file calls
 - [ ] Plaintext port on the peer side (or 443 TLS, once supported)
 
 ## Sibling consumer trees
 
-Assessed 2026-08-17. Two adapter families, because two symbol sets.
+Assessed 2026-08-19. Consumer seams remain product-family specific; reusable
+network, UDP, time and native VFS mechanisms stay in this repository.
 
 | Tree | Verdict | Seam it already has | What the backend must supply |
 | --- | --- | --- | --- |
-| `Sampleport` / `sampleboard` (Classic) | **Backend prerequisites proven; adapter not yet integrated** | `transport/link.h`, ~20 `spectrum_net_*` symbols; `UART_BACKEND` variable; storage already has `esxdos` and `next` loader variants | Both TCP directions and VFS are hardware-proven. Integration still requires explicit authorization for each product tree and seam-only edits |
+| `Sampleport` (Classic) | **Prototype integrated on `codex/spectranext-prototype`** | `transport/link.h`, cold network overlays, and the existing `esx_*` storage seam | Links all reusable sources and `adapters/sampleport_xfs.asm` through `SPXN_DIR`; FuseX has validated UTC SNTP, `/tz`, config persistence, MQTT, SAVE and LOAD. Product hardware validation and `/CFG` power-cycle durability remain open |
+| `sampleboard` (Classic) | **Not integrated** | Same broad family, but its exact current seam must be re-read before reuse | Reuse the driver mechanisms; do not assume the NetChess compatibility adapter or memory addresses without its own ABI/size proof |
 | `Samplechat` (IRC, Classic) | **Backend fits; build a seam first** | No `link.h`. Eight symbols in C: `uart_send_string`, `uart_send_line`, `uart_send_crlf`, `uart_drain_to_buffer`, `uart_drain_limit`, `esp_init`, `esp_at_cmd`, `esp_hard_cmd`. `asm/divmmc_uart.asm` is hardcoded in `ASM_SOURCES`, no backend variable | Second adapter over those eight. `_send_line` becomes `SEND` + CRLF in a loop; `_drain_to_buffer` becomes `POLLFD` + `RECV` into the existing 2 KB ring; `esp_init` becomes detect + status; `esp_at_cmd` / `esp_hard_cmd` become no-ops or `$3EF0`. Add `NET_BACKEND` to the Makefile as part of the work |
 | `sampleboard` / `Sampleport` **Next** artifacts | **No build** | — | `.nex`, banked RAM, sprites, Next UART. Different machine |
 | `App_chat-Next` | **No build** | — | Next-native by design: internal ESP over Next UART, banked history, one `.nex` |
@@ -170,11 +310,12 @@ measurement or an SDK read, not a guess.
 
 | # | Question | Blocks |
 | --- | --- | --- |
-| 1 | `LSEEK`, `READDIR` entry layout, `SETMOUNTPOINT`, `RENAME`, `VPOLL` registers | File pickers, random access, save slots |
-| 2 | Does `STAT` report a real `STAT_MTIME` on a file the cart just created? (probe: create on XFS RAM, `stat`, compare) | Whether wall-clock time is readable without a socket. **Answered so far:** no syscall, no `%` command, no port, no jump-table entry reports time; the fallback is `Date:` from an HTTP response. TLS CA checking implies the controller itself has a clock |
+| 1 | `READDIR` entry layout, `RENAME`, `VPOLL` registers (`SETMOUNTPOINT` and `LSEEK` closed 2026-08-19) | File pickers, random access, save slots |
+| 2 | Does `STAT` report a real `STAT_MTIME` on a file the cart just created? (probe: create on XFS RAM, `stat`, compare) | Whether wall-clock time is readable without a socket. **Answered so far:** no syscall, no `%` command, no port, no jump-table entry reports time; the portable fallback is `spxtime_sntp()` over UDP/123. TLS CA checking implies the controller itself has a clock |
 | 3 | `SEND` / `RECV` throughput, latency, and max bytes per call | Game loop budget, scroll rate, chunk sizes |
 | 4 | Does host `$7FFD` banking work after cart init? (`memory.md`) | Whether a port may exceed 48K |
 | 5 | What Magic / NMI restores on return (registers, screen, paging) | Whether a paused app resumes correctly |
 | 6 | Exact concurrent socket count | Listener + connection, or MQTT + direct |
-| 7 | `spectranext_enginecall()` op code and registers (`cart.md`) | Whether JSON work can move off the Z80 |
-| 8 | Does `O_CREAT` (`0x0100`) reach an 8-bit `D`? (`storage.md`) | Creating files from assembly |
+| 7 | Closed 2026-08-19: `spectranext_enginecall()` is `$3EF0` op 6, `HL`/`DE` = input/output **paths**, `BC` = argv string (`cart.md`) | JSON work can move off the Z80, at the cost of a VFS round trip |
+| 8 | Closed: `OPEN` receives full flags in `DE` and mode in `BC` (`storage.md`) | Creating files is bound |
+| 9 | Does `CHMOD` with the XFS commit flag persist a directory created by `MKDIR`; if not, does committing a child persist its new parent? | Durable `/CFG` for packaged applications |

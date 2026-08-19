@@ -5,13 +5,16 @@
 #                   The binding ROM proof still runs on hardware
 #                   (docs/driver.md).
 #
-# Classic 48K, z88dk newlib, SDCC with the IY frame pointer, same as the
-# trees this backend is meant to plug into (docs/driver.md).
+# Classic 48K, z88dk newlib, sdcc_iy ABI (IX frame pointer, IY reserved),
+# same as the trees this backend plugs into (docs/driver.md).
 
 BUILD    := build
 TAP      := $(BUILD)/proof.tap
 ACCEPT_TAP := $(BUILD)/accept-proof.tap
 ACCEPT_DATA_TAP := $(BUILD)/accept-data-proof.tap
+ADAPTER_CHECK := $(BUILD)/adapter_check
+Z80_CHECK_BASE := $(BUILD)/z80-surface-check
+Z80_CHECK := $(Z80_CHECK_BASE)_CODE.bin
 
 ifeq ($(OS),Windows_NT)
 PYTHON   ?= python
@@ -20,6 +23,7 @@ PYTHON   ?= python3
 endif
 
 CC       := zcc
+Z80ASM   ?= z88dk-z80asm
 TARGET   := +zx
 CLIB     := sdcc_iy
 ORG      := 32768
@@ -36,10 +40,11 @@ CFLAGS    = -vn $(TARGET) -clib=$(CLIB) -compiler=sdcc -SO3 --opt-code-size \
             -DSPXN_COLLECTOR_B=$(COLLECTOR_B) \
             -DSPXN_COLLECTOR_C=$(COLLECTOR_C) \
             -DSPXN_COLLECTOR_D=$(COLLECTOR_D) -m -I.
-ACCEPT_CFLAGS = $(CFLAGS) -DSPXN_ACCEPT_PROOF
+PROOF_CFLAGS = $(CFLAGS) -DSPXN_ROM_PROOF -Ca-DSPXN_ROM_PROOF
+ACCEPT_CFLAGS = $(PROOF_CFLAGS) -DSPXN_ACCEPT_PROOF
 ACCEPT_DATA_CFLAGS = $(CFLAGS) -DSPXN_ACCEPT_DATA_PROOF
 
-SRCS     := spxn.c spxf.c proof/main.c
+SRCS     := spxn.c spxn_stream.c spxf.c proof/main.c
 ASMS     := spxn_rom.asm console.asm
 ACCEPT_SRCS := spxn.c spxf.c accept_proof/accept_logic.c accept_proof/main.c
 ACCEPT_ASMS := spxn_rom.asm accept_proof/accept_probe.asm
@@ -50,12 +55,19 @@ HOSTCC   := gcc
 HOSTFLAGS := -std=c99 -Wall -Wextra -Wno-unused-parameter -DSPXN_HOST -g
 TEST     := $(BUILD)/test_spxn.exe
 TEST_FS  := $(BUILD)/test_spxf.exe
+TEST_UDP := $(BUILD)/test_spxudp.exe
+TEST_TIME := $(BUILD)/test_spxtime.exe
+TEST_STREAM := $(BUILD)/test_spxn_stream.exe
 TEST_ACCEPT := $(BUILD)/test_accept_proof.exe
 TEST_ACCEPT_DATA := $(BUILD)/test_accept_data_proof.exe
 
-.PHONY: all accept-proof accept-check accept-data-proof accept-data-check run test clean
+.PHONY: all adapter-check z80-check accept-proof accept-check accept-data-proof accept-data-check run test clean
 
-all: test $(TAP)
+all: test adapter-check z80-check accept-check accept-data-check
+
+adapter-check: $(ADAPTER_CHECK)
+
+z80-check: $(Z80_CHECK)
 
 accept-proof: test $(TAP) $(ACCEPT_TAP) accept-check
 
@@ -74,17 +86,21 @@ accept-data-check: $(TAP) $(ACCEPT_DATA_TAP)
 		--normal-map $(BUILD)/proof.map \
 		--normal-code $(BUILD)/proof_CODE.bin
 
-test: $(TEST) $(TEST_FS) $(TEST_ACCEPT) $(TEST_ACCEPT_DATA)
+test: $(TEST) $(TEST_FS) $(TEST_UDP) $(TEST_TIME) $(TEST_STREAM) $(TEST_ACCEPT) $(TEST_ACCEPT_DATA)
 	@./$(TEST)
 	@./$(TEST_FS)
+	@./$(TEST_UDP)
+	@./$(TEST_TIME)
+	@./$(TEST_STREAM)
 	@./$(TEST_ACCEPT)
 	@./$(TEST_ACCEPT_DATA)
 
 $(TEST): spxn.c tests/test_spxn.c tests/fake_rom.c spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxn.c tests/test_spxn.c tests/fake_rom.c -o $@
 
-$(TAP): $(SRCS) $(ASMS) spxn.h spxf.h | $(BUILD)
-	$(CC) $(CFLAGS) $(SRCS) $(ASMS) -o $(BUILD)/proof -create-app
+$(TAP): $(SRCS) $(ASMS) spxn.h spxn_stream.h spxf.h | $(BUILD)
+	$(CC) $(PROOF_CFLAGS) $(SRCS) $(ASMS) -o $(BUILD)/proof -create-app
+	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxn_rom_dump' in t and '_spxn_rom_probe' in t, 'proof ROM diagnostics missing'; assert '_spxf_stat' not in t, 'unbounded ROM STAT leaked into default target surface'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(TAP)'); print(p, p.stat().st_size, 'bytes')"
 
 $(ACCEPT_TAP): $(ACCEPT_SRCS) $(ACCEPT_ASMS) spxn.h spxf.h spxn_rom.h accept_proof/accept_logic.h accept_proof/accept_probe.h | $(BUILD)
@@ -95,8 +111,27 @@ $(ACCEPT_DATA_TAP): $(ACCEPT_DATA_SRCS) $(ACCEPT_DATA_ASMS) spxn.h spxf.h spxn_r
 	$(CC) $(ACCEPT_DATA_CFLAGS) $(ACCEPT_DATA_SRCS) $(ACCEPT_DATA_ASMS) -o $(BUILD)/accept-data-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ACCEPT_DATA_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
+$(ADAPTER_CHECK): spxn_rom.asm adapters/sampleport_xfs.asm tests/check_adapter_artifact.py | $(BUILD)
+	$(Z80ASM) -b -m -s -O$(BUILD) -oadapter_check spxn_rom.asm adapters/sampleport_xfs.asm
+	@$(PYTHON) tests/check_adapter_artifact.py --map $(BUILD)/adapter_check.map --bin $(ADAPTER_CHECK)
+	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ADAPTER_CHECK)'); print(p, p.stat().st_size, 'bytes')"
+
+$(Z80_CHECK): Makefile spxn.c spxn_stream.c spxudp.c spxtime.c spxn_rom.asm tests/z80_surface_check.c spxn.h spxn_stream.h spxudp.h spxtime.h spxn_rom.h | $(BUILD)
+	$(CC) $(CFLAGS) spxn.c spxn_stream.c spxudp.c spxtime.c tests/z80_surface_check.c spxn_rom.asm -o $(Z80_CHECK_BASE)
+	@$(PYTHON) -c "from pathlib import Path; t=Path('$(Z80_CHECK_BASE).map').read_text(encoding='utf-8', errors='replace'); assert '_spxn_rom_dump' not in t and '_spxn_rom_probe' not in t, 'proof ROM diagnostics leaked into product surface'"
+	@$(PYTHON) -c "from pathlib import Path; p=Path('$(Z80_CHECK)'); print(p, p.stat().st_size, 'bytes')"
+
 $(TEST_FS): spxf.c tests/test_spxf.c tests/fake_rom.c spxf.h spxn_rom.h tests/fake_rom.h | $(BUILD)
-	$(HOSTCC) $(HOSTFLAGS) spxf.c tests/test_spxf.c tests/fake_rom.c -o $@
+	$(HOSTCC) $(HOSTFLAGS) -DSPXF_ENABLE_STAT spxf.c tests/test_spxf.c tests/fake_rom.c -o $@
+
+$(TEST_UDP): spxudp.c tests/test_spxudp.c tests/fake_rom.c spxudp.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) spxudp.c tests/test_spxudp.c tests/fake_rom.c -o $@
+
+$(TEST_TIME): spxtime.c tests/test_spxtime.c spxtime.h spxudp.h spxn.h | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) spxtime.c tests/test_spxtime.c -o $@
+
+$(TEST_STREAM): spxn_stream.c tests/test_spxn_stream.c spxn_stream.h spxn.h | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) spxn_stream.c tests/test_spxn_stream.c -o $@
 
 $(TEST_ACCEPT): spxn.c accept_proof/accept_logic.c tests/test_accept_proof.c tests/fake_rom.c spxn.h spxn_rom.h accept_proof/accept_logic.h accept_proof/accept_probe.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) -I. -DSPXN_ACCEPT_PROOF spxn.c accept_proof/accept_logic.c tests/test_accept_proof.c tests/fake_rom.c -o $@

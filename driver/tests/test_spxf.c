@@ -1,8 +1,8 @@
 /* Host tests for the storage backend (docs/storage.md).
  *
  * The interesting part is that the register conventions are not uniform:
- * READ takes its buffer in DE, WRITE in HL, and OPEN packs flags and
- * mode into D and E. A shim that gets one of those wrong still compiles
+ * READ takes its buffer in DE, WRITE in HL, and OPEN takes full words in
+ * DE (flags) and BC (mode). A shim that gets one of those wrong still compiles
  * and still looks right, so these tests assert on the registers.
  */
 
@@ -31,21 +31,23 @@ static void reset(void)
     fake_rom_reset(1);
 }
 
-static void test_open_packs_flags_and_mode(void)
+static void test_open_passes_full_flags_and_mode(void)
 {
     reset();
     /* Handles come back in A; the path goes in HL because OPEN is an
-       IXCALL. Flags land in D and mode in E. */
+       IXCALL. The hardware-proven words land in DE and BC. */
     struct rom_step s = { 0 };
     s.addr = ROM_OPEN;
     s.check_hl = 1;
     s.want_hl = (uint16_t)(uintptr_t)path;
     s.check_de = 1;
-    s.want_de = (SPXF_RDONLY << 8) | 0x00;
+    s.want_de = SPXF_WRONLY | SPXF_CREAT | SPXF_TRUNC;
+    s.check_bc = 1;
+    s.want_bc = 0x01B6;
     s.out_a = 3;
     fake_rom_expect(s);
 
-    assert(spxf_open(path, SPXF_RDONLY, 0) == 3);
+    assert(spxf_open(path, SPXF_WRONLY | SPXF_CREAT | SPXF_TRUNC, 0x01B6) == 3);
     assert(spxf_open_count() == 1);
     assert(fake_rom_drained());
 }
@@ -144,14 +146,9 @@ static void test_close_all_and_unknown_handle(void)
         (void)spxf_open(path, SPXF_RDONLY, 0);
     }
 
-    /* A handle this backend never handed out is reported, but still
-       closed: the ROM may have it even if we lost track. */
-    struct rom_step c = { 0 };
-    c.addr = ROM_VCLOSE;
-    c.check_a = 1;
-    c.want_a = 99;
-    fake_rom_expect(c);
+    /* Never pass an arbitrary handle from another owner to the ROM. */
     assert(spxf_close(99) == SPXF_EBADF);
+    assert(spxf_closedir(99) == SPXF_EBADF);
     assert(spxf_open_count() == 3);
 
     for (int i = 0; i < 3; i++) {
@@ -176,17 +173,20 @@ static void fill_stat(void *arg)
 static void test_stat_decodes_size_and_mtime(void)
 {
     struct spxf_stat st;
+    static uint8_t raw[SPXF_STAT_RAW_SIZE];
 
     reset();
     struct rom_step s = { 0 };
     s.addr = ROM_STAT;
     s.check_hl = 1;
     s.want_hl = (uint16_t)(uintptr_t)path;
+    s.check_de = 1;
+    s.want_de = (uint16_t)(uintptr_t)raw;
     s.fill = fill_stat;
-    s.fill_arg = spxf_stat_buf;
+    s.fill_arg = raw;
     fake_rom_expect(s);
 
-    assert(spxf_stat(path, &st) == SPXN_OK);
+    assert(spxf_stat(path, &st, raw) == SPXN_OK);
     assert(st.mode == 0x8000);
     assert(st.size == 15624u);
     assert(st.mtime == 0x87654321u);
@@ -223,20 +223,198 @@ static void test_failed_open_takes_no_slot(void)
     fake_rom_expect(s);
 
     assert(spxf_open(path, SPXF_RDONLY, 0) == SPXN_EROM);
+    assert(spxn_rom_error() == 0xFEu);
     assert(spxf_open_count() == 0);
+    assert(fake_rom_drained());
+}
+
+static void test_seek_uses_signed_dehl_and_returns_position(void)
+{
+    uint32_t position = 0;
+
+    reset();
+    {
+        struct rom_step o = { 0 };
+        o.addr = ROM_OPEN;
+        o.out_a = 5;
+        fake_rom_expect(o);
+        assert(spxf_open(path, SPXF_RDWR, 0) == 5);
+    }
+    {
+        struct rom_step s = { 0 };
+        s.addr = ROM_LSEEK;
+        s.check_a = 1;
+        s.want_a = 5;
+        s.check_bc = 1;
+        s.want_bc = SPXF_SEEK_END;
+        s.check_de = 1;
+        s.want_de = 0xFFFFu;
+        s.check_hl = 1;
+        s.want_hl = 0xFFE0u;              /* signed offset -32 */
+        s.out_de = 0x0001u;
+        s.out_hl = 0x2345u;
+        fake_rom_expect(s);
+        assert(spxf_seek(5, -32, SPXF_SEEK_END, &position) == SPXN_OK);
+        assert(position == 0x00012345u);
+    }
+    assert(fake_rom_drained());
+}
+
+static void test_mkdir_uses_path_in_hl(void)
+{
+    reset();
+    struct rom_step s = { 0 };
+    s.addr = ROM_MKDIR;
+    s.check_hl = 1;
+    s.want_hl = (uint16_t)(uintptr_t)path;
+    fake_rom_expect(s);
+    assert(spxf_mkdir(path) == SPXN_OK);
+
+    struct rom_step bad = { 0 };
+    bad.addr = ROM_MKDIR;
+    bad.carry = 1;
+    fake_rom_expect(bad);
+    assert(spxf_mkdir(path) == SPXN_EROM);
+    assert(fake_rom_drained());
+}
+
+static void test_directory_calls_use_directory_close(void)
+{
+    char name[256];
+
+    reset();
+    struct rom_step o = { 0 };
+    o.addr = ROM_OPENDIR;
+    o.check_hl = 1;
+    o.want_hl = (uint16_t)(uintptr_t)path;
+    o.out_a = 7;
+    fake_rom_expect(o);
+    assert(spxf_opendir(path) == 7);
+    assert(spxf_open_count() == 1);
+
+    struct rom_step r = { 0 };
+    r.addr = ROM_READDIR;
+    r.check_a = 1;
+    r.want_a = 7;
+    r.check_de = 1;
+    r.want_de = (uint16_t)(uintptr_t)name;
+    fake_rom_expect(r);
+    assert(spxf_readdir(7, name) == SPXN_OK);
+
+    struct rom_step c = { 0 };
+    c.addr = ROM_CLOSEDIR;
+    c.check_a = 1;
+    c.want_a = 7;
+    fake_rom_expect(c);
+    assert(spxf_closedir(7) == SPXN_OK);
+    assert(spxf_open_count() == 0);
+    assert(fake_rom_drained());
+}
+
+static void test_file_and_directory_ids_may_match(void)
+{
+    char byte = 0;
+    char name[256];
+
+    reset();
+    {
+        struct rom_step o = { 0 };
+        o.addr = ROM_OPEN;
+        o.out_a = 7;
+        fake_rom_expect(o);
+        assert(spxf_open(path, SPXF_RDONLY, 0) == 7);
+    }
+    {
+        struct rom_step o = { 0 };
+        o.addr = ROM_OPENDIR;
+        o.out_a = 7;
+        fake_rom_expect(o);
+        assert(spxf_opendir(path) == 7);
+    }
+    assert(spxf_open_count() == 2);
+    {
+        struct rom_step r = { 0 };
+        r.addr = ROM_READ;
+        r.out_bc = 1;
+        fake_rom_expect(r);
+        assert(spxf_read(7, &byte, 1) == 1);
+    }
+    {
+        struct rom_step r = { 0 };
+        r.addr = ROM_READDIR;
+        fake_rom_expect(r);
+        assert(spxf_readdir(7, name) == SPXN_OK);
+    }
+    {
+        struct rom_step c = { 0 };
+        c.addr = ROM_VCLOSE;
+        fake_rom_expect(c);
+        assert(spxf_close(7) == SPXN_OK);
+        c.addr = ROM_CLOSEDIR;
+        fake_rom_expect(c);
+        assert(spxf_closedir(7) == SPXN_OK);
+    }
+    assert(spxf_open_count() == 0);
+    assert(fake_rom_drained());
+}
+
+static void test_argument_and_namespace_guards(void)
+{
+    char buf[8];
+
+    reset();
+    assert(spxf_select_slot(4) == SPXN_EINVAL);
+    assert(spxf_open(0, SPXF_RDONLY, 0) == SPXN_EINVAL);
+    assert(spxf_read(99, buf, 1) == SPXF_EBADF);
+    assert(spxf_write(99, buf, 1) == SPXF_EBADF);
+    assert(spxf_read(99, buf, 32768u) == SPXN_EINVAL);
+    assert(spxf_write(99, buf, 32768u) == SPXN_EINVAL);
+    assert(spxf_read(99, 0, 1) == SPXN_EINVAL);
+    assert(spxf_seek(99, 0, SPXF_SEEK_SET, 0) == SPXN_EINVAL);
+    assert(spxf_seek(99, 0, 3, (uint32_t *)buf) == SPXN_EINVAL);
+    assert(spxf_seek(99, 0, SPXF_SEEK_SET, (uint32_t *)buf) == SPXF_EBADF);
+    assert(spxf_readdir(99, buf) == SPXF_EBADF);
+    assert(spxf_stat(path, 0, (uint8_t *)buf) == SPXN_EINVAL);
+    assert(spxf_stat(path, (struct spxf_stat *)buf, 0) == SPXN_EINVAL);
+
+    {
+        struct rom_step d = { 0 };
+        d.addr = ROM_OPENDIR;
+        d.out_a = 12;
+        fake_rom_expect(d);
+        assert(spxf_opendir(path) == 12);
+        assert(spxf_close(12) == SPXF_EBADF);
+        assert(spxf_open_count() == 1);
+        d.addr = ROM_CLOSEDIR;
+        fake_rom_expect(d);
+        assert(spxf_closedir(12) == SPXN_OK);
+    }
+    {
+        struct rom_step s = { 0 };
+        s.addr = ROM_SETMOUNTPOINT;
+        s.check_a = 1;
+        s.want_a = 3;
+        fake_rom_expect(s);
+        assert(spxf_select_slot(3) == SPXN_OK);
+    }
     assert(fake_rom_drained());
 }
 
 int main(void)
 {
-    test_open_packs_flags_and_mode();
+    test_open_passes_full_flags_and_mode();
     test_read_uses_de_and_write_uses_hl();
     test_short_write_is_reported();
+    test_seek_uses_signed_dehl_and_returns_position();
     test_handle_budget();
     test_close_all_and_unknown_handle();
     test_stat_decodes_size_and_mtime();
+    test_mkdir_uses_path_in_hl();
     test_commit_uses_the_flag();
     test_failed_open_takes_no_slot();
+    test_directory_calls_use_directory_close();
+    test_file_and_directory_ids_may_match();
+    test_argument_and_namespace_guards();
 
     printf("all storage rules hold\n");
     return 0;

@@ -19,6 +19,7 @@
 
 #include "spxn.h"
 #include "spxn_rom.h"
+#include "spxn_stream.h"
 #include "spxf.h"
 
 /* The machine running tools/proof_collector.py. tools/dev.py, or the Makefile
@@ -73,20 +74,10 @@ static void check(uint8_t ok, const char *what)
     say(line);
 }
 
-/* Sends the whole buffer, honouring short sends — the rule the driver
-   deliberately does not hide (docs/driver.md). */
-static uint8_t send_all(const char *buf, uint16_t len)
+void spxn_send_idle(void)
 {
-    uint16_t sent = 0;
-    uint16_t guard = 0;
-
-    while (sent < len) {
-        int16_t n = spxn_send(buf + sent, (uint16_t)(len - sent));
-        if (n < 0) return 0;
-        sent = (uint16_t)(sent + n);
-        if (n == 0 && ++guard > 2000u) return 0;   /* peer never drains */
-    }
-    return 1;
+    /* The proof has no product frame loop. Keep the retry bounded by the
+       helper's zero-send budget without pulling another runtime into TAP. */
 }
 
 /* Polls until one of `wanted` shows up, or gives up. Rounds of a 16-bit
@@ -176,7 +167,7 @@ static void phase_a(void)
     strcpy(tail, "LISTEN 2000");
     say(tail);
 
-    if (!send_all(report, report_len)) {
+    if (spxn_send_all(report, report_len, 2000u) != SPXN_OK) {
         failures++;
     }
     spxn_close();
@@ -245,79 +236,6 @@ static void phase_b(void)
        image away from inbound CLOSE/ACCEPT; those have separate proofs. */
     for (;;) {
     }
-}
-
-static void phase_relisten(void)
-{
-    check(spxn_listen(LISTEN_PORT) == SPXN_OK, "listen again after close");
-    spxn_close();
-    check(spxn_listen(LISTEN_PORT) == SPXN_OK, "and once more");
-    spxn_close();
-}
-
-/* Files are a separate surface, and two of its questions are still open:
-   whether O_CREAT survives an 8-bit D, and whether the cart stamps a real
-   time into STAT (docs/porting.md, questions 2 and 8). The file lands on
-   whatever slot is current, which after boot.zx is the PC's folder — so
-   the answer is visible from both ends. */
-static void phase_files(void)
-{
-    static const char name[] = "spxn-proof.txt";
-    static const char body[] = "written by the spectrum\n";
-    struct spxf_stat st;
-    char line[64];
-    int16_t fd;
-    int16_t n;
-
-    /* Make repeated proof runs deterministic. A missing path is harmless. */
-    (void)spxf_unlink(name);
-
-    /* Encoding A: flags in D, mode in E, as vfsinterface.txt says. */
-    fd = spxf_open_raw(name, (uint16_t)((SPXF_WRONLY << 8) | 0xB6));
-    if (fd < 0) {
-        say("INFO open A (D=flags,E=mode) refused");
-        /* Encoding B: the whole 16-bit flag word in DE, which is the
-           only way O_CREAT could reach the ROM at all. */
-        fd = spxf_open_raw(name, SPXF_WRONLY | SPXF_CREAT | SPXF_TRUNC);
-        if (fd < 0) {
-            check(0, "open a file for writing");
-            return;
-        }
-        say("INFO open B (DE=16-bit flags) worked");
-    } else {
-        say("INFO open A (D=flags,E=mode) worked");
-    }
-
-    n = spxf_write((uint8_t)fd, body, (uint16_t)(sizeof body - 1));
-    check(n == (int16_t)(sizeof body - 1), "write a file");
-    check(spxf_close((uint8_t)fd) == SPXN_OK, "close a file");
-    check(spxf_open_count() == 0, "no file handle left open");
-
-    if (spxf_stat(name, &st) == SPXN_OK) {
-        sprintf(line, "INFO stat size %u mtime %04X%04X",
-                (unsigned)st.size,
-                (unsigned)(st.mtime >> 16), (unsigned)(st.mtime & 0xFFFFu));
-        say(line);
-        check(st.size == (uint32_t)(sizeof body - 1), "stat reports the size");
-        check(st.mtime != 0, "stat reports a time at all");
-    } else {
-        check(0, "stat the file");
-    }
-}
-
-static void phase_c(void)
-{
-    char line[40];
-
-    if (spxn_connect(ip4, COLLECTOR_PORT) != SPXN_OK) {
-        say("FAIL final connect");
-        return;
-    }
-
-    strcpy(line, failures ? "DONE with failures" : "DONE all checks passed");
-    say(line);
-    send_all(report, report_len);
-    spxn_close();
 }
 
 int main(void)

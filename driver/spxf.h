@@ -18,8 +18,11 @@
 
 #include "spxn.h"   /* SPXN_OK, SPXN_EROM, SPXN_ENOTSUP, calling macros */
 
-#define SPXF_EMAXOPEN -6   /* the cart allows four handles at once */
-#define SPXF_EBADF    -7   /* not a handle this backend handed out */
+#define SPXF_EMAXOPEN -10  /* the cart allows four handles at once */
+#define SPXF_EBADF    -11  /* not a handle this backend handed out */
+#define SPXF_STAT_FIXED_SIZE 22u
+/* Fixed numeric prefix plus one maximum 255-byte ROM string and its NUL. */
+#define SPXF_STAT_RAW_SIZE (SPXF_STAT_FIXED_SIZE + 256u)
 
 /* include/fcntl.inc */
 #define SPXF_RDONLY  0x0001
@@ -30,6 +33,10 @@
 #define SPXF_TRUNC   0x0200
 #define SPXF_EXCL    0x0400
 
+#define SPXF_SEEK_SET 0u
+#define SPXF_SEEK_CUR 1u
+#define SPXF_SEEK_END 2u
+
 /* include/stat.inc: the bit that makes an XFS file survive power-off. */
 #define SPXF_COMMIT  0x8000
 
@@ -39,31 +46,49 @@ struct spxf_stat {
     uint32_t mtime;
 };
 
-/* Returns a file descriptor (0..255) or a negative error. Flags reach
-   the ROM in D and mode in E, so only their low bytes survive: O_CREAT
-   (0x0100) does not fit. Until that is settled on hardware, use
-   spxf_open_raw to try an encoding (docs/porting.md, question 8). */
+/* Returns a file descriptor (0..255) or a negative error. Hardware binds
+   the complete POSIX flags word to DE and the mode word to BC. */
 int16_t spxf_open(const char *path, uint16_t flags, uint16_t mode) SPXN_CALLEE;
 
-/* DE reaches the ROM exactly as given. */
+/* DE reaches the ROM exactly as given; BC is zero. Kept for proof code. */
 int16_t spxf_open_raw(const char *path, uint16_t de) SPXN_CALLEE;
 
 /* Both return the byte count, which may be short, or a negative error. */
 int16_t spxf_read(uint8_t fd, void *buf, uint16_t max) SPXN_CALLEE;
 int16_t spxf_write(uint8_t fd, const void *buf, uint16_t len) SPXN_CALLEE;
 
+/* LSEEK uses the ROM's signed 32-bit DEHL offset. On success, position
+   receives the resulting unsigned file position returned in DEHL. */
+int16_t spxf_seek(uint8_t fd, int32_t offset, uint8_t whence,
+                  uint32_t *position) SPXN_CALLEE;
+
 int16_t spxf_close(uint8_t fd) SPXN_FASTCALL;
 int16_t spxf_unlink(const char *path) SPXN_FASTCALL;
+int16_t spxf_mkdir(const char *path) SPXN_FASTCALL;
 
 /* Moves a file from the RAM layer into flash. Only needed once: after
-   that the path is flash-backed and a write goes there in place. */
+   that the path is flash-backed and a write goes there in place. The same
+   operation is used for a newly created directory. */
 int16_t spxf_commit(const char *path) SPXN_FASTCALL;
 
-int16_t spxf_stat(const char *path, struct spxf_stat *out) SPXN_CALLEE;
+/* Disabled by default: ROM STAT takes no destination capacity and its exact
+   variable-output bound is not proven by the available primary sources.
+   SPXF_ENABLE_STAT is reserved for the bounded target canary described in
+   docs/storage.md; do not enable it in a production consumer before that. */
+#ifdef SPXF_ENABLE_STAT
+int16_t spxf_stat(const char *path, struct spxf_stat *out,
+                  uint8_t *raw) SPXN_CALLEE;
+#endif
 
-/* The raw 24-byte stat buffer handed to the ROM. Public so host tests
-   can fill it the way the ROM would. */
-extern uint8_t spxf_stat_buf[24];
+/* READDIR returns one NUL-terminated filename, not an esxDOS dirent.
+   The ROM may copy up to 255 characters, so name256 must address at least
+   256 bytes. EOF is reported as SPXN_EROM by the ROM ABI. */
+int16_t spxf_opendir(const char *path) SPXN_FASTCALL;
+int16_t spxf_readdir(uint8_t dir, char *name256) SPXN_CALLEE;
+int16_t spxf_closedir(uint8_t dir) SPXN_FASTCALL;
+
+/* Select the mount used by subsequent path lookups; no implicit slot. */
+int16_t spxf_select_slot(uint8_t slot) SPXN_FASTCALL;
 
 /* How many handles this backend currently holds open. */
 uint8_t spxf_open_count(void);

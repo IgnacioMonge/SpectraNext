@@ -18,6 +18,7 @@ static struct rom_step script[32];
 static int script_len;
 static int script_pos;
 static int16_t detect_value = 1;
+static uint8_t last_error;
 
 void fake_rom_reset(int16_t detect)
 {
@@ -26,6 +27,7 @@ void fake_rom_reset(int16_t detect)
     script_len = 0;
     script_pos = 0;
     detect_value = detect;
+    last_error = 0u;
 }
 
 void fake_rom_expect(struct rom_step step)
@@ -87,8 +89,13 @@ static uint8_t run(uint16_t addr, const char *how)
 
     spxn_regs.a = s->out_a;
     spxn_regs.bc = s->out_bc;
+    spxn_regs.de = s->out_de;
+    spxn_regs.hl = s->out_hl;
     if (s->fill) s->fill(s->fill_arg);
-    if (s->carry) flags |= ROM_CARRY;
+    if (s->carry) {
+        flags |= ROM_CARRY;
+        last_error = spxn_regs.a;
+    }
     if (s->zero) flags |= ROM_ZERO;
     return flags;
 }
@@ -106,4 +113,9 @@ uint8_t spxn_rom_ixcall(uint16_t addr)
 int16_t spxn_rom_detect(void)
 {
     return detect_value;
+}
+
+uint8_t spxn_rom_error(void)
+{
+    return last_error;
 }

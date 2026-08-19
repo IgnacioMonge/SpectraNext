@@ -40,14 +40,45 @@ One jump-table slot. Operation in `A`. Carry set is error.
 | 3 | Connect AP | `HL` = SSID, `DE` = password | — |
 | 4 | Disconnect | — | — |
 | 5 | DNS | `HL` = hostname, `DE` → 4 bytes | IPv4 **host** order at `(DE)` |
+| 6 | Engine call (JSONPath) | `HL` = input path with mount prefix (`N:path`), `DE` = output path on RAM XFS, `BC` = argv operation string, space-separated; all NUL-terminated | — |
+| 7 | Controller info | `HL` = buffer ≥ 128 | 128-byte NUL string at `(HL)`, status byte in `A` |
+
+Operation `8` and above return carry immediately: the dispatcher is a
+`cp 0` … `cp 7` chain. There is **no** operation that reports time
+(`porting.md`, question 2).
 
 C wrappers are in `spectranext.h`, linked from `libspectranet` /
 `libspectranet_np`. They are `__z88dk_callee` except detect.
 
-`spectranext.h` also declares `spectranext_enginecall()` (JSONPath
-processing on the controller). Its operation code and registers are not
-in these sources. Do not use it until they are (`porting.md`,
-question 7).
+### Op 6, `spectranext_enginecall()`
+
+Bound 2026-08-19 from two independent sources that agree: the stock ROM
+dispatcher at `$0ED9`, and `docs.spectranext.net/api/libraries/spectranext`.
+
+`int8_t spectranext_enginecall(const char *input, const char *output,
+const char *operation)` runs a named engine call on the controller with
+argv-style arguments. Input and output are **file paths, not memory
+buffers**: the Z80 writes the JSON to XFS, names an output path on the
+RAM layer, and reads the result back through the VFS (`storage.md`).
+
+Errors come back as carry set with a negative `int8_t` in `A`: `-1`
+unknown engine, `-2` I/O, `-3` JSON parse, `-4` JSONPath, `-5`
+non-scalar match, `-6` bad argv.
+
+The ROM copies the three arguments into the controller mailbox before
+issuing the command, which caps them: 128 bytes from `HL`, 128 from
+`DE`, 256 from `BC`.
+
+Op 7 is not vendor-documented; its shape is disassembly only. The
+Launcher uses it for the banner it prints as `FuseX: OK`.
+
+### The controller mailbox
+
+Both undocumented ops use the same transport, which is worth knowing
+when reading a disassembly: page `$48` is mapped into window `$2000`,
+`$2000` is the command byte, `$2001` the status (the ROM writes `$FF`
+and spins until the controller replaces it), and `$2002` onward the
+payload. Do not drive it directly; use `$3EF0`.
 
 Op 5 IPv4 is host order. `CONNECT` wants big-endian. Prefer
 `GETHOSTBYNAME` (`$3E27`) when the next call is `CONNECT`.

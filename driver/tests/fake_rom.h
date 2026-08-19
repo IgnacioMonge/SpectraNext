@@ -12,6 +12,8 @@ struct rom_step {
     uint8_t  zero;      /* answer with Z set: POLLFD idle */
     uint8_t  out_a;     /* A on return, e.g. a new fd */
     uint16_t out_bc;    /* BC on return, e.g. bytes sent or poll flags */
+    uint16_t out_de;    /* DE on return, e.g. high word from LSEEK */
+    uint16_t out_hl;    /* HL on return, e.g. low word from LSEEK */
 
     uint8_t  check_a;   /* also assert on what the driver passed in */
     uint8_t  want_a;

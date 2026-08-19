@@ -16,7 +16,9 @@ esxDOS and no SD card (`identity.md`). XFS layers and mount slots are
 Same register, same width, different namespace. `CLOSE` on a file fd or
 `VCLOSE` on a socket fd is a bug the ROM cannot catch. A port that
 mixes UART code and esxDOS code into one driver must keep the two
-handle stores separate.
+handle stores separate. Namespace is part of identity: a file fd and a
+directory handle may carry the same byte and must still be tracked as distinct
+`(handle, kind)` pairs.
 
 ## Calls
 
@@ -29,38 +31,47 @@ Carry set = error, code in `A`. Invoke through `HLCALL` (`$3FFA`), or
 | `MOUNT` | `$3EA8` | `IX` → 10-byte mount struct, `A` = slot 0–3 | Z and C reset. Z set, C reset = protocol unknown |
 | `UMOUNT` | `$3EAB` | `A` = slot | — |
 | `OPENDIR` | `$3EAE` | `HL` = path | `A` = dir handle |
-| `OPEN` | `$3EB1` | `HL` = path, `D` = flags, `E` = mode | `A` = file fd |
+| `OPEN` | `$3EB1` | `HL` = path, `DE` = flags, `BC` = mode | `A` = file fd |
 | `UNLINK` | `$3EB4` | `HL` = path | — |
 | `MKDIR` | `$3EB7` | `HL` = path | — |
 | `RMDIR` | `$3EBA` | `HL` = path | — |
 | `SIZE` | `$3EBD` | `A` = mount point | — |
 | `FREE` | `$3EC0` | `A` = mount point | — |
-| `STAT` | `$3EC3` | `HL` = path, `DE` = result buffer | struct at `(DE)` |
+| `STAT` | `$3EC3` | `HL` = path, `DE` = result buffer | struct at `(DE)`; fixed fields end at offset 22 and strings follow |
 | `CHMOD` | `$3EC6` | `HL` = path, `DE` = file mode | — |
 | `READ` | `$3EC9` | `A` = fd, **`DE`** = buffer, `BC` = max | `BC` = bytes read |
 | `WRITE` | `$3ECC` | `A` = fd, **`HL`** = buffer, `BC` = len | `BC` = bytes written |
-| `LSEEK` | `$3ECF` | `A` = fd, offset/whence **unverified** | — |
+| `LSEEK` | `$3ECF` | `A` = fd, `C` = `SEEK_SET`/`CUR`/`END`, signed offset in `DEHL` | resulting position in `DEHL` |
 | `VCLOSE` | `$3ED2` | `A` = fd | — |
 | `VPOLL` | `$3ED5` | **unverified** | — |
-| `READDIR` | `$3ED8` | `A` = dir handle, `DE` = entry buffer | entry at `(DE)`, layout **unverified** |
+| `READDIR` | `$3ED8` | `A` = dir handle, `DE` = 256-byte buffer | NUL filename at `(DE)` |
 | `CLOSEDIR` | `$3EDB` | `A` = dir handle | — |
 | `CHDIR` | `$3EDE` | `HL` = path | — |
 | `GETCWD` | `$3EE1` | `DE` = buffer | NUL path at `(DE)` |
 | `RENAME` | `$3EE4` | — (**unverified**) | — |
-| `SETMOUNTPOINT` | `$3EE7` | `A` = slot (**unverified**) | — |
+| `SETMOUNTPOINT` | `$3EE7` | `A` = slot 0-3 | current slot stored in `$3F6F` |
 | `FREEMOUNTPOINT` | `$3EEA` | — (**unverified**) | — |
 | `RESALLOC` | `$3EED` | — (**unverified**) | — |
 
 `READ` takes the buffer in `DE`; `WRITE` takes it in `HL`. Not a typo.
 A shim that passes one pointer to both is wrong on one of them.
 
+`LSEEK` uses `C=0/1/2` for `SEEK_SET`/`SEEK_CUR`/`SEEK_END`. Its
+32-bit signed input is `DEHL`, and the successful resulting position is
+returned in `DEHL`. This is bound by the canonical ROM source and by the
+stock ROM image used here: XFS module page `$0C` vectors `$2037` to `$24F1`,
+whose handler marshals those registers into `XFS_CMD_LSEEK` (`$10`). The local
+XFS task/emulator implementation dispatches that command and implements all
+three origins. Physical-controller execution remains a product gate.
+
 `$3EF0` (`SPECTRANEXT`, `cart.md`) is the slot after `RESALLOC`. Both
 tables come from the same jump table; nothing sits between them.
 
 ## `OPEN` flags and modes
 
-`D` = flags, `E` = mode, POSIX-shaped (`fcntl.inc`). Values are 16-bit
-in the include; only the low byte of each reaches `D` / `E`.
+`DE` = flags and `BC` = mode, both complete 16-bit POSIX-shaped words
+(`fcntl.inc`). The ROM source and the hardware write proof agree on this
+encoding.
 
 ```
 O_RDONLY  0x0001    O_EXEC    0x0004    O_CREAT  0x0100
@@ -68,9 +79,7 @@ O_WRONLY  0x0002    O_APPEND  0x0008    O_TRUNC  0x0200
 O_RDWR    0x0003    O_ACCMODE 0x0003    O_EXCL   0x0400
 ```
 
-`O_CREAT` / `O_TRUNC` / `O_EXCL` are above bit 7. Confirm on hardware
-how a 16-bit flag reaches an 8-bit `D` before relying on them from
-assembly; the C wrapper is the safe path for creating files.
+`O_CREAT` / `O_TRUNC` / `O_EXCL` therefore travel intact in `DE`.
 
 ## `STAT` buffer and file mode
 
@@ -91,6 +100,17 @@ and `spectranet.inc`). If `STAT_MTIME` is real it is the only clock a
 program can read without opening a socket. Probe it before relying on
 it (`porting.md`, question 2).
 
+`STAT_STRINGS` marks the first byte after the 22-byte numeric prefix. The
+portable wrapper therefore takes caller-owned raw scratch instead of hiding a
+small resident buffer: `SPXF_STAT_RAW_SIZE` leaves the prefix plus 255 bytes
+and NUL for one maximum string. The wrapper clears and decodes only the fixed
+prefix. The ROM call has no capacity argument and the exact maximum written by
+its variable string area is not bound by the available primary sources.
+`spxf_stat()` is therefore absent from the default target API/build and exists
+only when `SPXF_ENABLE_STAT` is defined for the bounded target canary. Do not
+enable it in a production consumer until that canary proves the 278-byte region
+is sufficient.
+
 `STAT_MODE` uses `S_IF*` bits: `S_IFREG`
 `0x8000`, `S_IFDIR` `0x4000`, `S_IFLNK` `0xA000`, `S_IFSOCK` `0xC000`,
 mask `S_IFMT` `0xF000`. Permission bits are the usual `S_IRUSR`
@@ -110,8 +130,15 @@ Read the flag from the SDK header rather than reusing `S_IFREG`.
 - New files land in the RAM layer and die on power-off until
   committed (`spx commit`, `fscommit()`, or `CHMOD` with the commit
   flag).
-- Paths carry no `0:` prefix. `%fs n` selects a slot, it does not
-  mount.
+- Paths carry no `0:` prefix, but the ROM path parser still accepts an
+  optional `n:` prefix and falls back to the current slot `$3F6F`.
+  `%fs n` selects a slot, it does not mount.
+- A lookup against an unmounted slot fails before it reaches the
+  filesystem driver: the path dispatcher reads `($3F97 + slot)` and
+  returns carry with `A = $23` (`Filesystem not mounted`) when it is
+  zero. Only mounted slots have a nonzero byte there.
+- `SETMOUNTPOINT` only range-checks `A < 4` and stores `$3F6F`. It
+  cannot fail for a valid slot, and it does not mount anything.
 - Writes go to the **current slot**. Selecting a network mount and then
   saving sends the file to that server, and an XFS commit
   (`%chmod name, 32768`) aimed at a TNFS server just times out. Select
@@ -119,19 +146,45 @@ Read the flag from the SDK header rather than reusing `S_IFREG`.
 - Buffers passed to `READ` / `WRITE` follow the same rule as socket
   buffers: Spectrum RAM, `$4000+`, never the cart window
   `$0000–$3FFF` (`driver.md`).
+- `spxf_read` / `spxf_write` accept at most 32767 bytes per call because their
+  public signed result must represent every successful byte count. Larger
+  requests, NULL pointers and ROM over-counts fail before unsafe arithmetic.
 - Foreground only. Not from an ISR, not from NMI.
 
 ## Ours
 
-`driver/spxf.c` implements this surface: open, read, write, close,
-unlink, commit and stat, plus a handle count so a fifth open is refused
-here rather than by the ROM, and `spxf_close_all()` for a clean exit.
+`driver/spxf.c` implements this surface: slot selection, open, read, write,
+32-bit seek, close, unlink, mkdir, commit, stat and directory iteration, plus a
+combined file/dir handle count so a fifth open is refused here rather than by
+the ROM, and `spxf_close_all()` for a clean exit.
 Host tests assert on the registers, because a shim that passes the buffer
 in DE to `WRITE` compiles and looks right.
 
-`spxf_open_raw()` exists while the flag encoding is unverified: it hands
-DE to the ROM untouched, so the proof TAP can try both readings and
-report which one the cart accepts.
+`spxf_select_slot(slot)` binds `$3EE7` for slots 0–3. Selection is global ROM
+state and is never implicit: call it before each product-controlled batch of
+path lookups. `spxn_rom_error()` retains the last ROM carry byte across this
+surface too.
+
+Native close calls reject unknown handles and wrong handle kinds locally; they
+never hand an arbitrary descriptor from another owner to `VCLOSE` or
+`CLOSEDIR`.
+
+`spxf_open_raw()` remains for proof code: it hands `DE` to the ROM untouched
+and clears `BC`. Normal code uses `spxf_open()`.
+
+`spxf_seek()` keeps the signed offset separate from the returned position. It
+passes the full `DEHL` value through `IXCALL` and reports the new unsigned
+position through caller-owned storage, so no valid position aliases a negative
+driver error.
+
+`READDIR` is not esxDOS-compatible. It copies one NUL-terminated filename
+and can copy up to 255 characters. Consumers must provide 256 bytes or use a
+bounded compatibility adapter that receives into its own scratch buffer.
+The ROM reports end-of-directory with carry, so `spxf_readdir()` returns
+`SPXN_EROM`; inspect `spxn_rom_error()` when EOF must be distinguished from
+another VFS failure. Snapshot that byte immediately after `spxf_readdir()`:
+the next failing TCP, UDP, clock or VFS trampoline call replaces the shared
+last-error value.
 
 ## Not files
 

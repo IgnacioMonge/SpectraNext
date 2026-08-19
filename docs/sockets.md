@@ -31,14 +31,29 @@ Carry set means error. After `HLCALL`/`IXCALL` the cart is paged out.
 | `CONNECT` | `$3E0F` | HLCALL | `A` = fd, `DE` → 4-byte **big-endian** IPv4, `BC` = port in host order | — |
 | `SEND` | `$3E12` | HLCALL | `A` = fd, `DE` = buf, `BC` = len | `BC` = bytes sent |
 | `RECV` | `$3E15` | HLCALL | `A` = fd, `DE` = buf, `BC` = max | `BC` = bytes received. **Blocks until data.** |
+| `SENDTO` | `$3E18` | IXCALL | `A` = fd, `DE` = buf, `BC` = len, `HL` → 8-byte UDP endpoint | `BC` = bytes sent |
+| `RECVFROM` | `$3E1B` | IXCALL | `A` = fd, `DE` = buf, `BC` = max, `HL` → 8-byte UDP endpoint | `BC` = bytes received; endpoint is replaced with the source. **Blocks until data.** |
 | `POLL` | `$3E1E` | HLCALL | `DE` → list of fds, `B` = count | `A` = fd, flags in `B`; Z = idle |
 | `POLLALL` | `$3E21` | HLCALL | — | `A` = first ready fd, flags in `C`; Z = none |
 | `POLLFD` | `$3E24` | HLCALL | `A` = fd | Z if idle; flags in **C** |
 | `GETHOSTBYNAME` | `$3E27` | IXCALL | `HL` = NUL hostname or dotted IP, `DE` → 4 bytes | 4-byte **big-endian** IPv4 at `(DE)` |
 
-`SENDTO` `$3E18` and `RECVFROM` `$3E1B` are UDP, via IXCALL. Use the
-wiki pages if UDP is required. TCP is `SOCKET` / `BIND` / `LISTEN` /
-`ACCEPT` / `CONNECT` / `SEND` / `RECV`.
+The UDP endpoint layout, bound from the stock ROM on 2026-08-19, is:
+
+| Offset | Width | Meaning |
+| --- | --- | --- |
+| 0 | 4 | IPv4, big-endian/network order |
+| 4 | 2 | remote/source port, host-order `uint16_t` in RAM |
+| 6 | 2 | local port, host-order `uint16_t` in RAM; zero on SENDTO selects an ephemeral port |
+
+The ROM rejects UDP payload lengths of 2048 bytes or more. `RECVFROM`, like
+`RECV`, is blocking; use `POLLFD` and require `POLLIN` first. TCP remains
+`SOCKET` / `BIND` / `LISTEN` / `ACCEPT` / `CONNECT` / `SEND` / `RECV`.
+
+The portable C TCP API is narrower than the 16-bit ROM word: its signed
+`int16_t` result makes `len/max <= 32767` a caller precondition. UDP is already
+bounded to 2047. The fixed ROM contract guarantees returned byte counts do not
+exceed the request; stream helpers rely on that bound.
 
 C names for the same ROM: `sockclose` (not `close`), `poll_fd`.
 
@@ -121,6 +136,7 @@ use for a comms layer.
 | `GETHOSTBYNAME` | 4 bytes big-endian at `(DE)` | — |
 | `CONNECT` | 4 bytes big-endian at `(DE)` | `BC` host order |
 | `BIND` | local IP implicit | 16-bit value in `DE`; ROM writes `D` then `E` |
+| `SENDTO` / `RECVFROM` endpoint | 4 bytes big-endian at `HL+0` | host-order words at `HL+4` and `HL+6` |
 | `$3EF0` op 0 and op 5 | 4 bytes **host** order at `(DE)` | — |
 
 Do not pass `$3EF0` IPv4 buffers to `CONNECT` without converting to
