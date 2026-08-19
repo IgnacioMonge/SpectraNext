@@ -201,6 +201,8 @@ semantics or wire protocols. The work is committed and synchronized on
   mkdir, commit and bounded directory iteration, pins slot 0, converts the
   ROM's NUL filename into the existing compact dirent seam, owns one live
   compatibility handle and rejects write-mode seek instead of changing mode.
+  Its mount-point helper preserves the path pointer in HL; the linked adapter
+  gate binds that invariant so OPENDIR cannot regress to an invalid path.
 - The product-neutral VFS now exposes `spxf_select_slot()`, separates handle
   kinds before close, accepts caller-owned 278-byte STAT scratch, shares the
   ROM error byte across TCP/UDP/VFS, and has non-overlapping error ranges.
@@ -210,17 +212,20 @@ semantics or wire protocols. The work is committed and synchronized on
 - Product configuration uses one versioned 16-byte format. Spectranext stores
   `/CFG/SHATRANJ.CFG`; esxDOS/Next builds use `/SYS/CONFIG/SHATRANJ.CFG`.
 - Spectranext driver gates and NetChessZX host/module/ABI/size gates pass. The
-  current audited artifacts are TAP 36,173 bytes, OVL 23,147 bytes and DAT
+  current audited artifacts are TAP 36,169 bytes, OVL 23,147 bytes and DAT
   2,670 bytes. TIME is 1,884/2,048, CONFIG 1,755/2,048, SAVELOAD is
-  1,207/2,048, and the resident SP gap is 603 bytes (hard floor 512). Relative
+  1,207/2,048, and the resident SP gap is 607 bytes (hard floor 512). Relative
   `SPXN_DIR` consumption is normalized before build-directory changes.
 
-Live FuseX validation closed the combined product smoke: CLOCK, `/tz`, SAVE,
-LOAD and configuration persistence work, and the temporary startup clock
-diagnostics are absent. Newly created game saves now receive the same one-time
-XFS commit policy as new configuration files. Still open: physical-cart
-validation and one real power-cycle proving that newly created `/CFG` and save
-paths remain durable. FuseX restart is not that flash proof.
+An earlier FuseX artifact closed the combined CLOCK, `/tz`, SAVE, LOAD and
+configuration-persistence smoke. The first post-hardening run then exposed an
+OPENDIR regression: save creation succeeded, but the browser remained FREE
+because slot selection clobbered the directory path in HL. The helper now
+preserves HL and the adapter artifact gate checks it; repeat FuseX validation
+of the rebuilt triple remains pending. Newly created game saves receive the
+same one-time XFS commit policy as new configuration files. Also still open:
+physical-cart validation and one real power-cycle proving that newly created
+`/CFG` and save paths remain durable. FuseX restart is not that flash proof.
 
 ## XFS mount-point binding: 2026-08-19
 

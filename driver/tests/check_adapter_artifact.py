@@ -87,6 +87,12 @@ def main():
     require(opendir.count(publish_jump) == 1,
             "opendir must publish its ROM fd through the checked encoder")
 
+    select_slot = code_slice("xfs_select_slot0", "xfs_clear_state")
+    require(select_slot.startswith(b"\xE5\xC5\xD5"),
+            "slot selection must preserve HL, BC and DE")
+    require(select_slot.endswith(b"\xD1\xC1\xE1\xC9"),
+            "slot selection must restore DE, BC and the path pointer in HL")
+
     publish = code_slice("xfs_publish_handle", "xfs_adapter_end")
     require(len(publish) >= 5 and publish[3:5] == b"\x3C\x20",
             "checked encoder must detect fd+1 wrapping from 0xff to zero")
