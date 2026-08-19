@@ -173,9 +173,7 @@ xfs_close_fail:
 
 ; void esx_funlink(const char *path) __z88dk_fastcall
 _esx_funlink:
-    push hl
     call xfs_select_slot0
-    pop hl
     ld (_spxn_regs + 5), hl
     ld hl, ROM_UNLINK
     call _spxn_rom_ixcall
@@ -188,9 +186,7 @@ _esx_funlink:
 ; void esx_mkdir(const char *path) __z88dk_fastcall
 ; Output: esx_result = 1 on success, 0 on error.
 _esx_mkdir:
-    push hl
     call xfs_select_slot0
-    pop hl
     ld (_spxn_regs + 5), hl
     ld hl, ROM_MKDIR
     call _spxn_rom_ixcall
@@ -199,9 +195,7 @@ _esx_mkdir:
 ; void esx_commit(const char *path) __z88dk_fastcall
 ; Output: esx_result = 1 on success, 0 on error.
 _esx_commit:
-    push hl
     call xfs_select_slot0
-    pop hl
     ld (_spxn_regs + 5), hl
     ld hl, $8000
     ld (_spxn_regs + 3), hl
@@ -387,6 +381,7 @@ xfs_readdir_fail:
 ; mounted") from the VFS dispatcher. SETMOUNTPOINT only range-checks A and
 ; stores $3F6F, so pinning slot 0 cannot fail and its carry is not tested.
 xfs_select_slot0:
+    push hl
     push bc
     push de
     xor a
@@ -395,6 +390,7 @@ xfs_select_slot0:
     call _spxn_rom_hlcall
     pop de
     pop bc
+    pop hl
     ret
 
 PUBLIC _esx_handle
