@@ -234,9 +234,10 @@ because slot selection clobbered the directory path in HL. The helper now
 preserves HL and the adapter artifact gate checks it. Repeat FuseX validation
 then showed the new save in the list and loaded it successfully. The later
 audit hardening above has host, target-link, ABI and size evidence; its final
-rebuilt triple still needs one FuseX smoke. Also still open: physical-cart
-validation and one real power-cycle proving that newly created `/CFG` and save
-paths remain durable. FuseX restart is not that flash proof.
+rebuilt triple passed the requested FuseX smoke on 2026-08-19. Also still
+open: physical-cart validation and one real power-cycle proving that newly
+created `/CFG` and save paths remain durable. FuseX restart is not that flash
+proof.
 
 ## XFS mount-point binding: 2026-08-19
 
