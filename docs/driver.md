@@ -1,7 +1,8 @@
-# Comms backend (ours)
+# Spectranext platform backend (ours)
 
 Not vendor documentation. Device facts stay in the other `docs/` files.
-This is the contract for the Spectranext comms layer.
+This is the contract for the reusable Spectranext platform layer: a network
+backend and a separate VFS backend, selected together by a product target.
 
 Status: inbound TCP, outbound TCP, and VFS are **hardware-proven**. A clean
 Windows proof recorded listener fd `$16`, accepted fd `$17`, then completed
@@ -9,9 +10,10 @@ Windows proof recorded listener fd `$16`, accepted fd `$17`, then completed
 
 ## What this is
 
-A third network backend beside the two UART ones, selected by build
-variables and compiled into an existing tree. Same dependency position
-as `asm/uart/divmmc_uart.asm` and `asm/uart/next_uart.asm`.
+A third network backend beside the two UART ones, plus the XFS storage backend
+required by this cartridge. They keep separate APIs and handle namespaces but
+ship from this repository as one platform package. Consumer build variables
+compose the package into an existing tree.
 
 Not a per-application rewrite. Not a fork. Not a vtable.
 
@@ -44,29 +46,31 @@ NET_BACKEND=esp_at               NET_BACKEND=spectranext
 UART byte pipe                   ROM jump table
 ```
 
-The backend owns detect, DNS, connect, listen, accept, poll, send, recv, and
-close. It does not own MQTT, game wire, chat, reconnection policy, `+IPD`,
-UART, NextRegs, or an RX ring.
+The network component owns detect, DNS, connect, listen, accept, poll, send,
+recv, and close. It does not own MQTT, game wire, chat, reconnection policy,
+`+IPD`, UART, NextRegs, or an RX ring. The platform package also owns the VFS
+mechanism, but VFS remains a separate surface with separate handles
+(`storage.md`).
 
-It does not own **files** either. VFS is a separate surface with its own
-handles (`storage.md`).
-
-## Two seams, not one
+## Separate seams, one target composition
 
 A comms backend alone does not boot an application on this cart. The
-existing trees load their overlay atlas, data file, config, and saved
-games through esxDOS `RST 8`, and esxDOS goes away with the edge
-connector (`identity.md`). Storage is a second, independent selection.
+existing trees load their overlay atlas, data file, config, and saved games
+through esxDOS `RST 8`, and esxDOS goes away with the edge connector
+(`identity.md`). Network and storage therefore remain separate contracts, but
+the Spectranext product target selects both together.
 
-| Seam | Variable | Values |
+| Internal axis | Variable | Values |
 | --- | --- | --- |
 | Network | `NET_BACKEND` | `esp_at` (default), `spectranext` |
 | UART flavour | `UART_BACKEND` | `divmmc` (default), `next` — only meaningful when `NET_BACKEND=esp_at` |
 | Storage | `FS_BACKEND` | `esxdos` (default), `xfs` |
 
-`NET_BACKEND=spectranext` with `FS_BACKEND=esxdos` builds, links, and
-then fails on the first overlay load. The tree's Makefile rejects that
-pair.
+The product Makefile rejects both invalid half-selections:
+`NET_BACKEND=spectranext` with `FS_BACKEND=esxdos`, and `FS_BACKEND=xfs`
+without `NET_BACKEND=spectranext`. NetChessZX exposes the valid composition as
+`make tap-spectranext SPXN_DIR=/path/to/SpectraNext/driver`; the three axes
+remain implementation details for its older build entry points.
 
 ## Build variables and defines
 
@@ -90,21 +94,31 @@ Sources, by selection:
 
 | Selection | Adds | Drops |
 | --- | --- | --- |
-| `NET_BACKEND=spectranext` | `$(SPXN_DIR)/spxn.c`, `$(SPXN_DIR)/spxn_rom.asm`, `$(SPXN_DIR)/adapters/<family>_link.c` | `transport/esp_at.c`, `platform/uart.h` users, `asm/uart/*_uart.asm`, AT preflight, baud recovery |
-| `FS_BACKEND=xfs` | `$(SPXN_DIR)/spxf.c` + the tree's own loader variant; also `spxn_rom.asm` if the network selection did not already add it | `asm/esxdos/*` |
+| `NET_BACKEND=spectranext` | `$(SPXN_DIR)/spxn.c`, `spxn_stream.c`, `spxn_rom.asm`; the TIME overlay also links `spxudp.c`, `spxtime.c`, `spxtime_sdcc.asm` | `transport/esp_at.c`, UART ASM, AT preflight and baud recovery |
+| `FS_BACKEND=xfs` | `$(SPXN_DIR)/adapters/netchesszx_xfs.asm` for the existing `esx_*` family seam | esxDOS file, file-UI and save/load ASM |
 
-The family adapters are planned integration files; none exists before the
-standalone hardware proof and authorization for the first consumer tree.
+`spxf.c` is the product-neutral native VFS API for new consumers. The compact
+NetChessZX/MirrorShift compatibility adapter calls the same ROM bridge directly
+to preserve their established globals, overlay ABI and size. Both
+implementations live here: `spxf.c` has scripted-ROM host tests, and the
+compatibility adapter has an isolated assembly/link gate.
+
+`make adapter-check` assembles and links `spxn_rom.asm` with
+`adapters/netchesszx_xfs.asm` as an isolated artifact. `make` runs that gate
+without adding the compatibility adapter to `proof.tap`; syntax and unresolved
+driver symbols therefore fail here before a consumer build sees them.
 
 The tree keeps `transport/link.h` verbatim. It is the contract, not a
 file to edit.
 
 ## Compatibility surface
 
-The driver exports product-neutral `spxn_*`. One adapter per tree
-family implements the existing `spectrum_net_*` names on top, so
-application and session code is untouched. Both chess-runtime trees
-share one adapter because they share the symbol set.
+The driver exports product-neutral `spxn_*`. A consumer adapts its existing
+link seam to that API; application and session code above the seam stay
+untouched. NetChessZX keeps its product-specific buffering and overlay
+placement in its transport sources while linking every `spxn_*`, `spxudp_*`
+and `spxtime_*` implementation from `SPXN_DIR`. Its storage compatibility
+adapter lives here under `driver/adapters/`.
 
 | Existing symbol | Spectranext backend |
 | --- | --- |
@@ -150,8 +164,8 @@ budget exhaustion returns `SPXN_ESENDSTALL`.
 
 ## What the backend absorbs
 
-These are the reasons the seam is at `link.h` and not lower. Each one is
-hidden inside the adapter so no session code changes:
+These are the reasons the seam is at `link.h` and not lower. The reusable
+driver plus the consumer's seam absorb them so no session code changes:
 
 1. **Short send.** `SEND` returns `0…len`. The adapter uses
    `spxn_send_all()` or an equivalent loop; zero is retryable backpressure.
@@ -368,20 +382,23 @@ SpectraNext/
     spxn_stream.c/.h    optional bounded TCP send-all helper
     spxudp.c spxudp.h   caller-owned UDP datagram API
     spxtime.c spxtime.h reusable SNTP clock service
+    spxtime_sdcc.asm    compact target arithmetic helper
     spxn_rom.asm        shared jump-table bridge
     spxn_rom.h          ROM entry points and register block
     spxf.c spxf.h       VFS backend (storage.md)
+    adapters/           driver-owned consumer compatibility seams
     console.asm         proof console on port $043B
     tests/              host tests with a scripted ROM
     proof/main.c        standalone hardware proof
 ```
 
-This tree is the single source. Consuming trees reference it with
-`SPXN_DIR`. The future `adapters/<family>_link.c` files also live here.
-No copy, no vendoring, no submodule, no second definition of `spxn_*`
-anywhere.
+This tree is the single source. Consuming trees reference it with `SPXN_DIR`.
+The existing `adapters/netchesszx_xfs.asm` lives and is linked independently
+here. No copy, no vendoring, no submodule, and no second exported definition
+of a driver-owned `spxn_*`, `spxudp_*` or `spxtime_*` symbol. Products provide
+only documented hooks such as `spxn_send_idle()` and `spxtime_idle()`.
 
-## Implementation (v0, 2026-08-18)
+## Implementation (v0, 2026-08-19)
 
 ```
 driver/
@@ -389,15 +406,20 @@ driver/
   spxn_rom.h      ROM entry points and the register block
   spxn_rom.asm    the only file that touches the jump table
   spxn.c          state machine, gating, rollback, port rules
+  spxn_stream.c   bounded TCP send completion
+  spxudp.c        caller-owned UDP transport
+  spxtime.c       reusable SNTP-to-UTC service
+  spxtime_sdcc.asm target arithmetic helper
   spxf.h spxf.c   storage backend (docs/storage.md)
+  adapters/       compact compatibility seams owned by this driver
   console.asm     $043B console for the proof TAP
   tests/          host tests with a scripted ROM
   proof/main.c    the proof TAP
-  Makefile        make test (host), make (TAP)
+  Makefile        make test (host), make adapter-check, make (all gates + TAP)
 ```
 
-Both backends share the two trampolines. Which one a ROM call uses is
-decided by whether it wants a pointer in HL: `HLCALL` needs HL for the
+The network and VFS surfaces share the two trampolines. Which one a ROM call
+uses is decided by whether it wants a pointer in HL: `HLCALL` needs HL for the
 entry point, so `OPEN`, `WRITE`, `STAT`, `CHMOD`, `UNLINK` and
 `GETHOSTBYNAME` go through `IXCALL`, and the rest through `HLCALL`.
 
@@ -598,17 +620,19 @@ not another standalone timing variant.
 Only after the proof TAP passes on hardware, and only with explicit
 authorization for that tree:
 
-1. Add the three variables and the two defines to its Makefile;
-   `#error` on `NEXT` + `SPECTRANEXT` together.
-2. Add the family adapter, `spxn.c`, and `spxn_rom.asm` to the source lists
-   under `NET_BACKEND=spectranext`; drop `esp_at.c` and `asm/uart/*`.
-3. Add `spxf.c` and the tree's `xfs` loader variant beside the existing
-   `esxdos` one; make
-   the Makefile reject `spectranext` + `esxdos`.
-4. Keep `transport/link.h` unchanged. If a symbol cannot be honoured,
+1. Add one public product target that selects the valid Spectranext network and
+   XFS composition. Internal backend variables may remain for compatibility.
+2. Link `spxn.c`, `spxn_stream.c`, and `spxn_rom.asm` from `SPXN_DIR`; drop
+   `esp_at.c` and UART ASM for that target.
+3. Link `spxudp.c`, `spxtime.c`, and `spxtime_sdcc.asm` only where the product
+   needs the portable SNTP service.
+4. Use `spxf.c` for a native VFS seam, or a driver-owned compatibility adapter
+   such as `adapters/netchesszx_xfs.asm` for an established compact ABI.
+5. Reject both invalid network/storage half-selections at parse time.
+6. Keep `transport/link.h` unchanged. If a symbol cannot be honoured,
    it returns the existing failure code — the header does not grow a
    Spectranext branch.
-5. Prove it with that tree's own two-instance session test, on
+7. Prove it with that tree's own two-instance session test, on
    hardware, before the second tree starts.
 
 Edits inside an application tree are limited to build variables, source

@@ -4,10 +4,11 @@ What an existing ZX program must satisfy to gain a Spectranext build,
 and what it must give up. Device facts stay in the other `docs/` files;
 this file is the checklist that sits between them and a product tree.
 
-A Spectranext build is a **backend selection**, not a rewrite: the tree
-keeps its rules, UI, session, and protocol code and swaps its network
-and storage backends by build variable (`driver.md`). This file lists
-what that swap cannot hide.
+A Spectranext build is a **platform selection**, not a rewrite: the tree keeps
+its rules, UI, session, and protocol code while one product target composes the
+Spectranext network and XFS backends (`driver.md`). Network and storage retain
+separate APIs; their low-level build variables are internal axes. This file
+lists what that composition cannot hide.
 
 The target is **Classic 48K on the cart**: `ORG $4000+`, z88dk newlib
 `zx`, jump-table comms (`sockets.md`), VFS storage (`storage.md`).
@@ -252,11 +253,13 @@ A tree is ready for a Spectranext build when all of these are true:
 
 ## Sibling consumer trees
 
-Assessed 2026-08-17. Two adapter families, because two symbol sets.
+Assessed 2026-08-19. Consumer seams remain product-family specific; reusable
+network, UDP, time and native VFS mechanisms stay in this repository.
 
 | Tree | Verdict | Seam it already has | What the backend must supply |
 | --- | --- | --- | --- |
-| `NetChessZX` / `MirrorShift` (Classic) | **Backend prerequisites proven; adapter not yet integrated** | `transport/link.h`, ~20 `spectrum_net_*` symbols; `UART_BACKEND` variable; storage already has `esxdos` and `next` loader variants | Both TCP directions and VFS are hardware-proven. Integration still requires explicit authorization for each product tree and seam-only edits |
+| `NetChessZX` (Classic) | **Prototype integrated on `codex/spectranext-prototype`** | `transport/link.h`, cold network overlays, and the existing `esx_*` storage seam | Links all reusable sources and `adapters/netchesszx_xfs.asm` through `SPXN_DIR`; FuseX has validated UTC SNTP, `/tz`, config persistence, MQTT, SAVE and LOAD. Product hardware validation and `/CFG` power-cycle durability remain open |
+| `MirrorShift` (Classic) | **Not integrated** | Same broad family, but its exact current seam must be re-read before reuse | Reuse the driver mechanisms; do not assume the NetChess compatibility adapter or memory addresses without its own ABI/size proof |
 | `SpecTalkZX` (IRC, Classic) | **Backend fits; build a seam first** | No `link.h`. Eight symbols in C: `uart_send_string`, `uart_send_line`, `uart_send_crlf`, `uart_drain_to_buffer`, `uart_drain_limit`, `esp_init`, `esp_at_cmd`, `esp_hard_cmd`. `asm/divmmc_uart.asm` is hardcoded in `ASM_SOURCES`, no backend variable | Second adapter over those eight. `_send_line` becomes `SEND` + CRLF in a loop; `_drain_to_buffer` becomes `POLLFD` + `RECV` into the existing 2 KB ring; `esp_init` becomes detect + status; `esp_at_cmd` / `esp_hard_cmd` become no-ops or `$3EF0`. Add `NET_BACKEND` to the Makefile as part of the work |
 | `MirrorShift` / `NetChessZX` **Next** artifacts | **No build** | — | `.nex`, banked RAM, sprites, Next UART. Different machine |
 | `Spectalk-Next` | **No build** | — | Next-native by design: internal ESP over Next UART, banked history, one `.nex` |

@@ -181,28 +181,37 @@ since the register proof was made terminal and were removed on 2026-08-18.
 The earlier VFS hardware result above remains valid historical evidence; VFS
 also retains its independent host suite.
 
-## NetChessZX prototype integration: 2026-08-18
+## NetChessZX prototype integration: 2026-08-19
 
 The isolated worktree `C:\dev\NetChessZX-worktrees\spectranext` now consumes
-the third backend without changing chess rules, UI/session semantics or wire
-protocols. This is still a prototype branch; `C:\dev\NetChessZX` is untouched.
+the Spectranext platform package without changing chess rules, session
+semantics or wire protocols. The work is committed and synchronized on
+`codex/spectranext-prototype`; `C:\dev\NetChessZX` and `main` are untouched.
 
 - MQTT against the Windows Qt client, DIRECT host/guest, and ABOUT overlay
   load/restore have passed in FuseX.
-- The generic `spxtime` service fetches HTTP `Date:` before the session owns a
-  socket and returns both display clock and FAT stamp. Host tests bind split
-  headers, short sends, timeout close and timezone/date rollover.
-- The XFS compatibility adapter now implements create, write, unlink and
-  bounded directory iteration. ROM `READDIR` is correctly treated as a NUL
-  filename and converted to the existing short-dirent seam; XFS saves live at
-  the volume root, so they do not depend on `/SYS/CONFIG` existing.
-- Spectranext host gates and TAP build pass. NetChessZX's complete host suite
-  passes. Prototype artifacts are 36,069-byte TAP, 21,381-byte OVL atlas and
-  2,670-byte DAT; TIME occupies 1,932/2,048 bytes and the resident stack gap is
-  707 bytes (hard floor 512).
+- The reusable `spxtime` service performs SNTP over UDP/123 before the session
+  owns its TCP socket. It returns UTC display fields and a UTC FAT stamp; the
+  product's optional `/tz` setting affects display only. Host tests bind the
+  UDP register contract, NTP epoch conversion, calendar limits and rollover.
+- `spxn_stream.c` owns all-or-error TCP completion. MQTT and DIRECT both use
+  its bounded retry contract; a zero-byte ROM send is backpressure, not a
+  disconnect.
+- The driver-owned XFS compatibility adapter implements create, write, unlink,
+  mkdir, commit and bounded directory iteration, pins slot 0, and converts the
+  ROM's NUL filename into the existing compact dirent seam.
+- Product configuration uses one versioned 16-byte format. Spectranext stores
+  `/CFG/SHATRANJ.CFG`; esxDOS/Next builds use `/SYS/CONFIG/SHATRANJ.CFG`.
+- Spectranext driver gates and NetChessZX host/module/ABI/size gates pass. The
+  final synchronized prototype artifacts are TAP 36,188 bytes, OVL 22,930
+  bytes and DAT 2,670 bytes. TIME is 1,761/2,048, CONFIG 1,755/2,048, and the
+  resident stack gap is 588 bytes (hard floor 512).
 
-One combined FuseX smoke remains: clock visible, then one save → list → load →
-delete cycle. No MQTT, DIRECT, ABOUT or ACCEPT repetition is required.
+Live FuseX validation closed the combined product smoke: CLOCK, `/tz`, SAVE,
+LOAD and configuration persistence work, and the temporary startup clock
+diagnostics are absent. Still open: physical-cart validation and one real
+power-cycle proving that a newly created `/CFG` plus its committed child remain
+durable. FuseX restart is not that flash proof.
 
 ## XFS mount-point binding: 2026-08-19
 
@@ -238,11 +247,9 @@ Verified in FuseX on 2026-08-19: Launcher → `48 BASIC` → tape → `LOAD ""`
 brings SHATRANJ 1.1 up with the board and piece sprites drawn from
 `SHATRANJ.DAT` on XFS slot 0, and no `DAT?`. Artifacts: TAP 36,100 bytes,
 OVL 21,381 bytes, DAT 2,670 bytes; `SP_GAP` 676 bytes (hard floor 512,
-warning 768). `make size-check` still fails only on `OVL_TIME missing in
-baseline`; the baseline was deliberately not rewritten.
-
-Still open: the combined clock + save/list/load/delete smoke, which needs
-a live session because the file UI hangs off the in-game menu.
+warning 768). Those sizes are the historical mount-point discriminator, not
+the final prototype. The later integration record above supersedes its build
+and validation state.
 
 ## Reproducing the binding proof
 

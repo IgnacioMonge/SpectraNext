@@ -34,8 +34,8 @@ could not was about the standalone proof TAP, which needs TNFS.
 - A red border with `DAT?` → `spectrum_assets_load()` failed. That is the very
   first call in `main()`, so nothing else has run yet. Check the mount slot
   before suspecting the driver (`docs/storage.md`).
-- `[--:--]` in the status bar is normal before a session; the clock comes off an
-  HTTP `Date:` header.
+- `[--:--]` in the status bar is normal before a session. Spectranext obtains
+  UTC with SNTP over UDP/123 during preflight; `/tz` changes display only.
 
 ## Do not
 

@@ -38,12 +38,13 @@ listener/connection fds, accepted-fd `POLLIN`→`RECV`→`SEND`, and the VFS
 `OPEN`/`WRITE`/`VCLOSE`/`STAT` path.
 
 **Proven in FuseX 2026-08-19:** NetChessZX boots from XFS slot 0 with no
-`DAT?`. MQTT against the Qt client, DIRECT host and guest, and the About/OVL
-overlay had already passed.
+`DAT?`; MQTT against the Qt client, DIRECT host and guest, About/OVL, UTC SNTP,
+`/tz`, SAVE, LOAD and configuration persistence pass. Temporary CLOCK startup
+diagnostics are absent.
 
-**Pending:** one combined FuseX smoke — clock visible, then a single
-save → list → load → delete cycle. It needs a live session, because the file UI
-hangs off the in-game menu.
+**Pending:** physical-cart product validation and one real power-cycle proving
+that a newly created `/CFG` plus its committed child survive. FuseX restart is
+not flash-durability evidence.
 
 **Closed the hard way, do not re-open:** the `DAT?` failure was an unbound ROM
 mount point, not a driver defect and not a missing file. Root cause and the ROM
@@ -60,9 +61,9 @@ disassembly that proves it are in `docs/status.md` and `docs/storage.md`.
 - Prefer two independent sources for anything that reaches the ROM. The
   `$3EF0` op 6 binding (`cart.md`) came from a stock-ROM disassembly and the
   vendor library page agreeing; that is the standard to aim for.
-- Never rewrite the consumer tree's size baseline to clear a failure. In the
-  NetChessZX worktree the known gap is `OVL_TIME`, absent because the TIME
-  overlay is new; it is left failing on purpose so the growth stays visible.
+- Never rewrite the consumer tree's size or ABI baseline merely to clear a
+  failure. TIME and CONFIG are now intentional baseline entries; any later
+  delta needs its own linked-size evidence.
 - The backend stays product-neutral. Family adapters live in
   `driver/adapters/`; nothing NetChessZX-specific belongs in `spxn*`/`spxf*`.
 - Hardware delivery is Wi-Fi pull. Never suggest pulling the cart or plugging

@@ -12,6 +12,7 @@ BUILD    := build
 TAP      := $(BUILD)/proof.tap
 ACCEPT_TAP := $(BUILD)/accept-proof.tap
 ACCEPT_DATA_TAP := $(BUILD)/accept-data-proof.tap
+ADAPTER_CHECK := $(BUILD)/adapter_check
 
 ifeq ($(OS),Windows_NT)
 PYTHON   ?= python
@@ -20,6 +21,7 @@ PYTHON   ?= python3
 endif
 
 CC       := zcc
+Z80ASM   ?= z88dk-z80asm
 TARGET   := +zx
 CLIB     := sdcc_iy
 ORG      := 32768
@@ -56,9 +58,11 @@ TEST_STREAM := $(BUILD)/test_spxn_stream.exe
 TEST_ACCEPT := $(BUILD)/test_accept_proof.exe
 TEST_ACCEPT_DATA := $(BUILD)/test_accept_data_proof.exe
 
-.PHONY: all accept-proof accept-check accept-data-proof accept-data-check run test clean
+.PHONY: all adapter-check accept-proof accept-check accept-data-proof accept-data-check run test clean
 
-all: test $(TAP)
+all: test adapter-check $(TAP)
+
+adapter-check: $(ADAPTER_CHECK)
 
 accept-proof: test $(TAP) $(ACCEPT_TAP) accept-check
 
@@ -100,6 +104,10 @@ $(ACCEPT_TAP): $(ACCEPT_SRCS) $(ACCEPT_ASMS) spxn.h spxf.h spxn_rom.h accept_pro
 $(ACCEPT_DATA_TAP): $(ACCEPT_DATA_SRCS) $(ACCEPT_DATA_ASMS) spxn.h spxf.h spxn_rom.h accept_data_proof/accept_data_proof.h | $(BUILD)
 	$(CC) $(ACCEPT_DATA_CFLAGS) $(ACCEPT_DATA_SRCS) $(ACCEPT_DATA_ASMS) -o $(BUILD)/accept-data-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ACCEPT_DATA_TAP)'); print(p, p.stat().st_size, 'bytes')"
+
+$(ADAPTER_CHECK): spxn_rom.asm adapters/netchesszx_xfs.asm | $(BUILD)
+	$(Z80ASM) -b -m -s -O$(BUILD) -oadapter_check spxn_rom.asm adapters/netchesszx_xfs.asm
+	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ADAPTER_CHECK)'); print(p, p.stat().st_size, 'bytes')"
 
 $(TEST_FS): spxf.c tests/test_spxf.c tests/fake_rom.c spxf.h spxn_rom.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxf.c tests/test_spxf.c tests/fake_rom.c -o $@

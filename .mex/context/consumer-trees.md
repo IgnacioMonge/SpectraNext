@@ -27,8 +27,8 @@ Build and validate:
 ```
 tools\dev.cmd build                       # host suites + proof TAP, from this repo
 make test                                 # in the worktree
-make tap NET_BACKEND=spectranext FS_BACKEND=xfs SPXN_DIR=C:/dev/SpectraNext/driver
-make size-check NET_BACKEND=spectranext FS_BACKEND=xfs SPXN_DIR=C:/dev/SpectraNext/driver
+make module-guards                        # in the worktree
+make tap-spectranext SPXN_DIR=C:/dev/SpectraNext/driver
 ```
 
 Artifacts land in the worktree's `release/`. Deploy all three together to
@@ -38,12 +38,13 @@ driver bug.
 
 ## State on 2026-08-19
 
-- TAP 36,100 bytes, OVL 21,381 bytes, DAT 2,670 bytes.
-- `SP_GAP` 676 bytes. Hard floor 512, warning threshold 768 — it warns, and that
-  is expected while TIME is resident.
-- `size-check` fails on `OVL_TIME missing in baseline` only. Leave it failing.
+- TAP 36,188 bytes, OVL 22,930 bytes, DAT 2,670 bytes.
+- `SP_GAP` 588 bytes. Hard floor 512, warning threshold 768. TIME is
+  1,761/2,048 bytes and CONFIG 1,755/2,048 bytes.
+- Host, module, ABI and maintained size-baseline gates pass. The Spectranext
+  TAP build enforces its hard stack floor and every overlay cap directly.
 - The XFS adapter is `driver/adapters/netchesszx_xfs.asm`. It pins VFS slot 0
-  with `SETMOUNTPOINT` before `OPEN` / `UNLINK` / `OPENDIR`, because the ROM
+  with `SETMOUNTPOINT` before every path operation, because the ROM
   resolves every path against the current slot and the Launcher leaves it at an
   unmounted 2. That call cannot fail for slot 0, so its carry is not tested.
   Do not add a `MOUNT` there: slot 0 is already mounted by the boot automount,
@@ -53,6 +54,7 @@ driver bug.
 
 ## Other trees
 
-`MirrorShift` shares NetChessZX's symbol set and would reuse the same adapter.
-`SpecTalkZX` needs a second adapter over eight UART symbols and a `NET_BACKEND`
-variable it does not have yet. Neither is authorized. See `docs/porting.md`.
+MirrorShift has not been integrated; re-read its current seam and memory map
+before deciding whether the compact NetChess adapter is ABI-compatible.
+SpecTalkZX needs a second adapter over eight UART symbols and a platform build
+entry it does not have yet. Neither is authorized. See `docs/porting.md`.
