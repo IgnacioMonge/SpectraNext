@@ -62,11 +62,14 @@ int16_t spxf_mkdir(const char *path) SPXN_FASTCALL;
    operation is used for a newly created directory. */
 int16_t spxf_commit(const char *path) SPXN_FASTCALL;
 
-/* raw must address SPXF_STAT_RAW_SIZE caller-owned bytes. Keeping this scratch
-   outside the driver avoids a hidden resident buffer and leaves room for the
-   variable string area beginning at STAT_STRINGS (offset 22). */
+/* Disabled by default: ROM STAT takes no destination capacity and its exact
+   variable-output bound is not proven by the available primary sources.
+   SPXF_ENABLE_STAT is reserved for the bounded target canary described in
+   docs/storage.md; do not enable it in a production consumer before that. */
+#ifdef SPXF_ENABLE_STAT
 int16_t spxf_stat(const char *path, struct spxf_stat *out,
                   uint8_t *raw) SPXN_CALLEE;
+#endif
 
 /* READDIR returns one NUL-terminated filename, not an esxDOS dirent.
    The ROM may copy up to 255 characters, so name256 must address at least

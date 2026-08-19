@@ -16,7 +16,9 @@ esxDOS and no SD card (`identity.md`). XFS layers and mount slots are
 Same register, same width, different namespace. `CLOSE` on a file fd or
 `VCLOSE` on a socket fd is a bug the ROM cannot catch. A port that
 mixes UART code and esxDOS code into one driver must keep the two
-handle stores separate.
+handle stores separate. Namespace is part of identity: a file fd and a
+directory handle may carry the same byte and must still be tracked as distinct
+`(handle, kind)` pairs.
 
 ## Calls
 
@@ -93,8 +95,13 @@ it (`porting.md`, question 2).
 `STAT_STRINGS` marks the first byte after the 22-byte numeric prefix. The
 portable wrapper therefore takes caller-owned raw scratch instead of hiding a
 small resident buffer: `SPXF_STAT_RAW_SIZE` leaves the prefix plus 255 bytes
-and NUL for the variable string area. The wrapper clears and decodes only the
-fixed prefix.
+and NUL for one maximum string. The wrapper clears and decodes only the fixed
+prefix. The ROM call has no capacity argument and the exact maximum written by
+its variable string area is not bound by the available primary sources.
+`spxf_stat()` is therefore absent from the default target API/build and exists
+only when `SPXF_ENABLE_STAT` is defined for the bounded target canary. Do not
+enable it in a production consumer until that canary proves the 278-byte region
+is sufficient.
 
 `STAT_MODE` uses `S_IF*` bits: `S_IFREG`
 `0x8000`, `S_IFDIR` `0x4000`, `S_IFLNK` `0xA000`, `S_IFSOCK` `0xC000`,
@@ -162,7 +169,9 @@ and can copy up to 255 characters. Consumers must provide 256 bytes or use a
 bounded compatibility adapter that receives into its own scratch buffer.
 The ROM reports end-of-directory with carry, so `spxf_readdir()` returns
 `SPXN_EROM`; inspect `spxn_rom_error()` when EOF must be distinguished from
-another VFS failure.
+another VFS failure. Snapshot that byte immediately after `spxf_readdir()`:
+the next failing TCP, UDP, clock or VFS trampoline call replaces the shared
+last-error value.
 
 ## Not files
 

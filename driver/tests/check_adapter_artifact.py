@@ -81,6 +81,13 @@ def main():
     require(opening.count(publish_jump) == 1,
             "open must publish its ROM fd through the checked encoder")
 
+    reading = code_slice("_esx_fread", "xfs_io_fail")
+    require(reading.count(b"\xFE\x01") >= 2,
+            "read must require a live read-only file handle")
+    writing = code_slice("_esx_fwrite", "_esx_fclose")
+    require(b"\xFE\x01" in writing and b"\xFE\x02" in writing,
+            "write must require a live write-mode file handle")
+
     opendir = code_slice("_esx_opendir", "_esx_readdir")
     require(opendir.count(close_call) == 1 and opendir.count(ixcall) == 1,
             "opendir must use the common close once, then issue one ROM OPENDIR")

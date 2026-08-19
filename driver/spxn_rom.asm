@@ -12,9 +12,13 @@ SECTION code_user
 PUBLIC _spxn_rom_hlcall
 PUBLIC _spxn_rom_ixcall
 PUBLIC _spxn_rom_detect
-PUBLIC _spxn_rom_dump
 PUBLIC _spxn_rom_error
 PUBLIC _spxn_regs
+
+IFDEF SPXN_ROM_PROOF
+PUBLIC _spxn_rom_dump
+PUBLIC _spxn_rom_probe
+ENDIF
 
 defc HLCALL  = $3FFA
 defc IXCALL  = $3FFD
@@ -152,6 +156,7 @@ absent:
     ld   hl, -1
     ret
 
+IFDEF SPXN_ROM_PROOF
 ; void spxn_rom_dump(uint8_t *out) __z88dk_fastcall
 ;
 ; Proof-only diagnostic. Writes 21 bytes:
@@ -206,7 +211,6 @@ dump_di:
 ;
 ; Diagnostics for detect: returns the two CTRLREG readbacks, first in L
 ; and second in H, as full bytes. Nothing depends on it.
-PUBLIC _spxn_rom_probe
 _spxn_rom_probe:
     ld   bc, CTRLREG
     in   a, (c)
@@ -224,6 +228,7 @@ _spxn_rom_probe:
     out  (c), a
     ld   l, e
     ret
+ENDIF
 
 SECTION bss_user
 
@@ -231,7 +236,9 @@ _spxn_regs:
     defs 7                  ; a, bc, de, hl
 target:
     defs 2
+IFDEF SPXN_ROM_PROOF
 dumpbuf:
     defs 2
+ENDIF
 last_error:
     defs 1

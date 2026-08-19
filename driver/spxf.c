@@ -81,11 +81,11 @@ static int16_t open_words(const char *path, uint16_t flags, uint16_t mode)
     return (int16_t)fd;
 }
 
-static uint8_t find_kind(uint8_t handle)
+static uint8_t has_kind(uint8_t handle, uint8_t kind)
 {
     uint8_t i;
     for (i = 0; i < open_count; i++)
-        if (open_handles[i] == handle) return open_kinds[i];
+        if (open_handles[i] == handle && open_kinds[i] == kind) return 1u;
     return 0;
 }
 
@@ -102,7 +102,7 @@ int16_t spxf_open(const char *path, uint16_t flags, uint16_t mode) SPXN_CALLEE
 int16_t spxf_read(uint8_t fd, void *buf, uint16_t max) SPXN_CALLEE
 {
     if (!buf || max > SPXN_MAX_IO_SIZE) return SPXN_EINVAL;
-    if (find_kind(fd) != HANDLE_FILE) return SPXF_EBADF;
+    if (!has_kind(fd, HANDLE_FILE)) return SPXF_EBADF;
     spxn_regs.a = fd;
     spxn_regs.de = (uint16_t)(uintptr_t)buf;    /* READ takes DE */
     spxn_regs.bc = max;
@@ -114,7 +114,7 @@ int16_t spxf_read(uint8_t fd, void *buf, uint16_t max) SPXN_CALLEE
 int16_t spxf_write(uint8_t fd, const void *buf, uint16_t len) SPXN_CALLEE
 {
     if (!buf || len > SPXN_MAX_IO_SIZE) return SPXN_EINVAL;
-    if (find_kind(fd) != HANDLE_FILE) return SPXF_EBADF;
+    if (!has_kind(fd, HANDLE_FILE)) return SPXF_EBADF;
     spxn_regs.a = fd;
     spxn_regs.hl = (uint16_t)(uintptr_t)buf;    /* WRITE takes HL, not DE */
     spxn_regs.bc = len;
@@ -125,8 +125,7 @@ int16_t spxf_write(uint8_t fd, const void *buf, uint16_t len) SPXN_CALLEE
 
 int16_t spxf_close(uint8_t fd) SPXN_FASTCALL
 {
-    uint8_t kind = find_kind(fd);
-    if (kind != HANDLE_FILE) return SPXF_EBADF;
+    if (!has_kind(fd, HANDLE_FILE)) return SPXF_EBADF;
     (void)forget(fd, HANDLE_FILE);
 
     spxn_regs.a = fd;
@@ -172,6 +171,7 @@ int16_t spxf_commit(const char *path) SPXN_FASTCALL
     return SPXN_OK;
 }
 
+#ifdef SPXF_ENABLE_STAT
 int16_t spxf_stat(const char *path, struct spxf_stat *out,
                   uint8_t *raw) SPXN_CALLEE
 {
@@ -194,6 +194,7 @@ int16_t spxf_stat(const char *path, struct spxf_stat *out,
                  ((uint32_t)raw[16] << 16) | ((uint32_t)raw[17] << 24);
     return SPXN_OK;
 }
+#endif
 
 int16_t spxf_opendir(const char *path) SPXN_FASTCALL
 {
@@ -211,7 +212,7 @@ int16_t spxf_opendir(const char *path) SPXN_FASTCALL
 int16_t spxf_readdir(uint8_t dir, char *name256) SPXN_CALLEE
 {
     if (!name256) return SPXN_EINVAL;
-    if (find_kind(dir) != HANDLE_DIR) return SPXF_EBADF;
+    if (!has_kind(dir, HANDLE_DIR)) return SPXF_EBADF;
     spxn_regs.a = dir;
     spxn_regs.de = (uint16_t)(uintptr_t)name256;
     if (rom_failed(spxn_rom_hlcall(ROM_READDIR))) return SPXN_EROM;
@@ -220,8 +221,7 @@ int16_t spxf_readdir(uint8_t dir, char *name256) SPXN_CALLEE
 
 int16_t spxf_closedir(uint8_t dir) SPXN_FASTCALL
 {
-    uint8_t kind = find_kind(dir);
-    if (kind != HANDLE_DIR) return SPXF_EBADF;
+    if (!has_kind(dir, HANDLE_DIR)) return SPXF_EBADF;
     (void)forget(dir, HANDLE_DIR);
 
     spxn_regs.a = dir;

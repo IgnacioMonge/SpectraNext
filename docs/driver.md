@@ -118,12 +118,22 @@ failure, ROM fd `$FF` is closed and rejected instead of wrapping through the
 `$5B30..$5B3D`, 256-byte directory scratch at `$662B`, and seek scratch at
 `$672B` against the linked low-memory map.
 
+Under `FS_BACKEND=xfs`, `_esx_handle` is an output-only compatibility status:
+zero means failure and a successful ROM fd is published as `fd+1`. The adapter
+uses its private `active_fd` for I/O; legacy writes to `_esx_handle` do not
+select a file. This is intentionally different from the esxDOS seam.
+
 `make adapter-check` assembles and links `spxn_rom.asm` with
 `adapters/sampleport_xfs.asm` as an isolated artifact, then checks the linked
 seek/open/close paths and its fixed memory symbols. `make z80-check` compiles
 and links every reusable target-only C/ASM surface with the real z88dk ABI.
 Plain `make` runs host tests, both gates, the normal TAP, and the two closed
 ACCEPT artifact gates before a consumer build sees a regression.
+`spxn_rom_dump()` and `spxn_rom_probe()` are compiled only into proof
+artifacts; target and product builds do not pay their code or BSS cost.
+ROM `STAT` is also absent from the default target surface because the jump-table
+call has no capacity argument and its variable-output bound is not yet proven.
+`SPXF_ENABLE_STAT` exists only for the bounded target canary in `storage.md`.
 
 The tree keeps `transport/link.h` verbatim. It is the contract, not a
 file to edit.
@@ -272,7 +282,9 @@ C uses `int16_t`. `0` is success except `detect`, `poll`, `send`, and
 VFS uses `SPXF_EMAXOPEN=-10` and `SPXF_EBADF=-11`. Portable time uses
 `-20..-22`. UDP invalid arguments alias `SPXN_EINVAL`; no two distinct errors
 share a number. `spxn_rom_error()` is updated by the common ASM trampoline, so
-the last carry byte is available after TCP, UDP, VFS, or clock calls.
+the last carry byte is available after TCP, UDP, VFS, or clock calls. It is
+transient shared state: snapshot it before making another call through either
+ROM trampoline.
 
 If `SOCKET` succeeds and a later `BIND`, `LISTEN`, or `CONNECT` fails,
 the driver `CLOSE`s that fd before returning. No leaked handle.

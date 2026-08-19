@@ -40,7 +40,8 @@ CFLAGS    = -vn $(TARGET) -clib=$(CLIB) -compiler=sdcc -SO3 --opt-code-size \
             -DSPXN_COLLECTOR_B=$(COLLECTOR_B) \
             -DSPXN_COLLECTOR_C=$(COLLECTOR_C) \
             -DSPXN_COLLECTOR_D=$(COLLECTOR_D) -m -I.
-ACCEPT_CFLAGS = $(CFLAGS) -DSPXN_ACCEPT_PROOF
+PROOF_CFLAGS = $(CFLAGS) -DSPXN_ROM_PROOF -Ca-DSPXN_ROM_PROOF
+ACCEPT_CFLAGS = $(PROOF_CFLAGS) -DSPXN_ACCEPT_PROOF
 ACCEPT_DATA_CFLAGS = $(CFLAGS) -DSPXN_ACCEPT_DATA_PROOF
 
 SRCS     := spxn.c spxn_stream.c spxf.c proof/main.c
@@ -98,7 +99,8 @@ $(TEST): spxn.c tests/test_spxn.c tests/fake_rom.c spxn.h spxn_rom.h tests/fake_
 	$(HOSTCC) $(HOSTFLAGS) spxn.c tests/test_spxn.c tests/fake_rom.c -o $@
 
 $(TAP): $(SRCS) $(ASMS) spxn.h spxn_stream.h spxf.h | $(BUILD)
-	$(CC) $(CFLAGS) $(SRCS) $(ASMS) -o $(BUILD)/proof -create-app
+	$(CC) $(PROOF_CFLAGS) $(SRCS) $(ASMS) -o $(BUILD)/proof -create-app
+	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxn_rom_dump' in t and '_spxn_rom_probe' in t, 'proof ROM diagnostics missing'; assert '_spxf_stat' not in t, 'unbounded ROM STAT leaked into default target surface'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(TAP)'); print(p, p.stat().st_size, 'bytes')"
 
 $(ACCEPT_TAP): $(ACCEPT_SRCS) $(ACCEPT_ASMS) spxn.h spxf.h spxn_rom.h accept_proof/accept_logic.h accept_proof/accept_probe.h | $(BUILD)
@@ -116,10 +118,11 @@ $(ADAPTER_CHECK): spxn_rom.asm adapters/sampleport_xfs.asm tests/check_adapter_a
 
 $(Z80_CHECK): Makefile spxn.c spxn_stream.c spxudp.c spxtime.c spxn_rom.asm tests/z80_surface_check.c spxn.h spxn_stream.h spxudp.h spxtime.h spxn_rom.h | $(BUILD)
 	$(CC) $(CFLAGS) spxn.c spxn_stream.c spxudp.c spxtime.c tests/z80_surface_check.c spxn_rom.asm -o $(Z80_CHECK_BASE)
+	@$(PYTHON) -c "from pathlib import Path; t=Path('$(Z80_CHECK_BASE).map').read_text(encoding='utf-8', errors='replace'); assert '_spxn_rom_dump' not in t and '_spxn_rom_probe' not in t, 'proof ROM diagnostics leaked into product surface'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(Z80_CHECK)'); print(p, p.stat().st_size, 'bytes')"
 
 $(TEST_FS): spxf.c tests/test_spxf.c tests/fake_rom.c spxf.h spxn_rom.h tests/fake_rom.h | $(BUILD)
-	$(HOSTCC) $(HOSTFLAGS) spxf.c tests/test_spxf.c tests/fake_rom.c -o $@
+	$(HOSTCC) $(HOSTFLAGS) -DSPXF_ENABLE_STAT spxf.c tests/test_spxf.c tests/fake_rom.c -o $@
 
 $(TEST_UDP): spxudp.c tests/test_spxudp.c tests/fake_rom.c spxudp.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxudp.c tests/test_spxudp.c tests/fake_rom.c -o $@

@@ -72,7 +72,9 @@ rest are properties the tree must already satisfy.
    on XFS slot 0, or mount them over HTTP during development
    (`toolchain.md`). No code change beyond the ROM calls.
 3. Writable state (config, saved games): XFS RAM layer, then commit.
-   Never on an HTTP mount.
+   Never on an HTTP mount. If the first write or close fails, unlink the new
+   RAM-layer path before returning the error; otherwise a retry can mistake an
+   uncommitted partial file for an existing durable file and skip its commit.
 4. Replace `RST 8` wrappers one for one with `OPEN` / `READ` /
    `WRITE` / `VCLOSE`. Keep the parameter-passing-through-globals
    style if the port already uses it; it survives paging fine.
