@@ -115,20 +115,46 @@ share one adapter because they share the symbol set.
 | `spectrum_net_listen` | `SOCKET` → `BIND` → `LISTEN`; retain the listener fd |
 | `spectrum_net_wait_pc_connect` | `ACCEPT(listener_fd)`; retain the distinct returned connection fd |
 | `spectrum_net_read_payload` | `POLLFD` → `RECV` into the tree's existing ring, then the tree's own line/payload parser |
-| `spectrum_net_send_text` | `SEND` in a loop until the tail is gone |
+| `spectrum_net_send_text` | `spxn_send_all()` finishes positive short sends and bounded zero-send backpressure |
 | `spectrum_net_send_ping` | same loop, protocol unchanged |
 | `spectrum_net_background_drain` | `POLLFD`, then `RECV` only on `POLLIN` |
 | `spectrum_net_payload_scratch`, `_payload_flags`, `_link_activity` | unchanged semantics, backed by the adapter's own state |
-| `spectrum_net_sync_time` | **unsupported**. Returns failure; callers already treat that as "no clock". A tree that needs the clock gets it above the backend: HTTP `GET` on the same socket API and parse `Date:`. Not the backend's job — it needs a connection the session owns |
+| `spectrum_net_sync_time` | Product adapter invokes `spxtime_sntp()` before the session opens its socket, then applies the returned clock and FAT stamp. Failure remains non-fatal |
 | `mqtt_abort_stream_mode` | no-op. There is no `CIPMODE` to leave |
 | `spectrum_net_mqtt_*` | unchanged. MQTT is bytes over the socket, port 1883 plaintext |
+
+`spxudp.c` is the reusable datagram surface. Its socket state is caller-owned,
+so linking UDP into a temporary overlay adds no resident TCP state or RAM. It
+binds `SOCKET(SOCK_DGRAM)`, `SENDTO`, `POLLFD`, `RECVFROM`, and `CLOSE` behind
+the same product-neutral C ABI and enforces poll-before-receive.
+
+`spxtime.c` is a reusable service above that UDP surface, not session logic and
+not an application-specific parser. The caller supplies the SNTP host,
+scratch buffer and timeout. The service resolves the host,
+sends the existing 60-byte client request to UDP port 123, validates the
+server response, converts the unsigned era-zero timestamp (NTP epoch 1900,
+supported from 2018 through the February 2036 rollover) into UTC clock plus
+UTC FAT date/time, and closes on every opened exit. Civil timezone policy is
+not part of the communications driver. It must run before MQTT or DIRECT
+owns its long-lived socket. Host tests cover the UDP register contract and
+SNTP calendar; live UDP remains a consumer-product validation.
+
+`spxn_stream.c` is the optional reusable TCP completion helper. Raw
+`spxn_send()` deliberately preserves the ROM result `0…len`; products that
+need all-or-error semantics link `spxn_stream.c`, provide one cooperative
+`spxn_send_idle()` hook, and call `spxn_send_all()`. Positive short sends
+advance the pointer immediately. A zero-byte send means W5100 backpressure,
+not disconnect: the helper idles and retries until its caller-supplied total
+zero-send budget is exhausted. A negative driver result is returned unchanged;
+budget exhaustion returns `SPXN_ESENDSTALL`.
 
 ## What the backend absorbs
 
 These are the reasons the seam is at `link.h` and not lower. Each one is
 hidden inside the adapter so no session code changes:
 
-1. **Short send.** `SEND` returns `0…len`. `send_text` loops.
+1. **Short send.** `SEND` returns `0…len`. The adapter uses
+   `spxn_send_all()` or an equivalent loop; zero is retryable backpressure.
 2. **Poll before recv.** `RECV` blocks; the adapter never calls it
    without `POLLIN`.
 3. **Drain before hangup.** `POLLIN|POLLHUP` drains first, then reports
@@ -150,7 +176,7 @@ tree must answer them before its first Spectranext build:
 | Leak | Consequence |
 | --- | --- |
 | 48K only; assume no host banking (`memory.md`) | A tree that needs 128K has no Spectranext build |
-| No time syscall (`porting.md` q2) | Wall-clock time comes off the wire (`Date:` header) or nowhere; relative clocks fine |
+| No time syscall (`porting.md` q2) | Wall-clock time comes from `spxtime_sntp()` over UDP/123 or nowhere; relative clocks fine |
 | TLS only on destination 443 | No MQTT 8883, no IRC 6697 |
 | Storage is XFS; HTTP mounts read-only | Config and saves need the RAM layer plus commit |
 | NMI belongs to the cart | No own NMI handler; Magic is a hard pause |
@@ -192,7 +218,7 @@ Illegal calls return `SPXN_EBADSTATE` and change nothing:
 | `accept` | `LISTENING` |
 | `send`, `recv` | `CONNECTED` |
 | `poll` | `LISTENING` (diagnostic flags) or `CONNECTED` |
-| `close`, `detect`, `resolve` | any |
+| `close`, `detect`, `status`, `resolve` | any |
 
 ## Errors and rollback
 
@@ -218,8 +244,13 @@ and must not be reused.
 
 ## Stream
 
-`send` may return `0 … len`. A short send is success, not an error. The
-adapter finishes the remainder.
+`send` may return `0 … len`. A positive short send is success, not an error,
+and zero is ordinary backpressure. Raw callers must finish the remainder.
+The reference adapter path is `spxn_send_all(buf, len, zero_budget)` from
+`spxn_stream.h`: it returns `SPXN_OK`, preserves a negative `spxn_send()`
+error, or returns `SPXN_ESENDSTALL` after the bounded number of zero-byte
+sends. The product supplies `spxn_send_idle()`; it must yield cooperatively
+without entering another network overlay or calling `spxn_send_all()` again.
 
 `recv` is called only when `poll` has `POLLIN`. Otherwise the driver
 returns `SPXN_EPOLLIN` and does **not** call `RECV` (which blocks).
@@ -280,6 +311,7 @@ wrapper is the only public convention.
 
 ```c
 int16_t spxn_detect(void);
+int16_t spxn_status(struct spxn_status *out); /* fastcall */
 int16_t spxn_resolve(const char *name, uint8_t ip4be[4]); /* callee */
 int16_t spxn_connect(const uint8_t ip4be[4], uint16_t port); /* callee */
 int16_t spxn_listen(uint16_t port); /* fastcall */
@@ -290,8 +322,29 @@ int16_t spxn_recv(void *buf, uint16_t max); /* callee */
 void    spxn_close(void);
 ```
 
+Caller-owned UDP is a separate, reusable surface in `spxudp.h`:
+
+```c
+int16_t spxudp_open(struct spxudp_socket *socket); /* fastcall */
+int16_t spxudp_sendto(struct spxudp_socket *socket, const void *buf,
+                      uint16_t len, const struct spxudp_endpoint *to); /* callee */
+int16_t spxudp_poll(struct spxudp_socket *socket); /* fastcall */
+int16_t spxudp_recvfrom(struct spxudp_socket *socket, void *buf,
+                        uint16_t max, struct spxudp_endpoint *from); /* callee */
+void    spxudp_close(struct spxudp_socket *socket); /* fastcall */
+```
+
+Portable clock consumers include `spxtime.c` plus `spxudp.c`, provide
+`spxtime_idle()`, and call `spxtime_sntp()` with their own server, buffer and
+timeout. They receive UTC and do not parse NTP or touch ROM registers.
+
 `detect` returns `1` / `0` / `-1` as in `cart.md`, not the `SPXN_*`
 table.
+
+`status` invokes `$3EF0` operation 0. It returns controller state, Wi-Fi
+state, and four IPv4 bytes in the cartridge's **host order**. It is the
+backend primitive used by family adapters for cold-start and warm preflight;
+it performs no UART, AT dialogue, or radio reconfiguration.
 
 `resolve` writes four **big-endian** IPv4 bytes (`GETHOSTBYNAME`). Do
 not use `$3EF0` op 5 here.
@@ -312,6 +365,9 @@ Do not link `libsocket` in v0. The body is an ASM jump-table shim.
 SpectraNext/
   driver/
     spxn.c spxn.h       network state machine and public API
+    spxn_stream.c/.h    optional bounded TCP send-all helper
+    spxudp.c spxudp.h   caller-owned UDP datagram API
+    spxtime.c spxtime.h reusable SNTP clock service
     spxn_rom.asm        shared jump-table bridge
     spxn_rom.h          ROM entry points and register block
     spxf.c spxf.h       VFS backend (storage.md)
@@ -487,33 +543,55 @@ window; raising the window is not enough. The cart's own NMI menu
 and Spectranext boot toggles, and a snapshot manager that needs a mounted
 filesystem.
 
+BASIC **is** reachable with the cart attached, so a product TAP can be run
+under FuseX. The Launcher menu's last item is `48 BASIC`; navigate with
+Caps Shift + 6 and Enter. From BASIC, F7 opens a tape and `LOAD ""` runs
+it, which needs no `%tapein`.
+
+Getting to that menu is the awkward part. Boot lands in the Resource
+Index because the **Launcher** starts it: `ld hl,$DB00 / rst $28` at
+runtime `$F3C6` (ROM page `$D`, file offset `0x0D44D`) is the only
+invocation of module `$DB` in the whole ROM, and it is the menu's first
+item. Nothing in the Launcher, the NMI menu, or the flash config turns
+that off.
+
+Do **not** try the NMI menu's `Add and remove ROM modules`. Measured
+2026-08-19: deleting `[0B] SN Index` erased the whole 16 KB flash sector
+`$08000-$0BFFF`, taking the Snapshot manager, the esxDOS shim and the
+Spectranext module with it, and left page 0 altered — the module list
+truncates to `[08] -- data --`. That is the "it breaks the enumeration"
+failure, and it is a sector-granularity erase, not a page erase.
+
+A host-side edit of a **copy** of the flash image works and is
+reversible: at file offset `0x0D448` (runtime `$F3C1`, the first
+instruction of the Resource Index handler) write `$C9` over `$ED`, so
+the handler is a bare `ret`. The menu then stays up indefinitely on a
+cold boot, and the boot automount still mounts XFS on slot 0. Keep the
+stock image beside it and switch by copying; FuseX rewrites the file
+while it runs, so switch only with the emulator closed.
+
 So the ROM path is verified on hardware, not in the emulator.
 
-## First proof
+## Closed proof set
 
-Before any tree is touched, a standalone TAP in this workspace that
-exercises **both** guest and host, not one path:
+The standalone and one-shot TAPs have completed their purpose. Hardware
+evidence now covers detect, resolve/connect/send/close, rollback after refused
+connect, listen plus `POLLCON`, the raw LISTEN→ESTABLISHED transition, ROM
+`ACCEPT`, distinct listener/connection fds, and accepted-fd
+`POLLIN`→`RECV`→`SEND`. Host tests cover state gating, short sends,
+poll-before-recv, drain-before-hangup, repeated close/relisten, error rollback,
+and the `$3EF0` controller-status ABI. `status.md` records the exact traces.
 
-- `detect == 1`
-- `resolve` + `connect`
-- `listen` + real inbound handshake + `POLLCON`, with raw MR/CR/IR/SR and fd-map snapshots before and during the live peer
-- `accept` safely refused without entering the ROM
-- short `send` (caller retries the tail)
-- `POLLIN|POLLHUP` drain then close
-- failed `connect` / `listen` leaves `CLOSED` and no extra fd
-- `close` twice from `CLOSED`
-- `listen` → `close` → `listen` again
-- cart paged out after every API return
-- size and symbols from the `.map`
+The current normal `proof.tap` intentionally stops after persisting the PRE
+and LIVE register snapshots; it does not call `ACCEPT` or exercise VFS. The
+ACCEPT artifacts remain rebuildable for static/host audit but must not be run
+again. VFS has separate historical hardware evidence and current host tests.
+Removing dead, unreachable phases from the normal TAP does not invalidate
+either record.
 
-Run the deterministic host tests first. FuseX can check the TAP's standalone
-startup and the no-cartridge path, but cannot execute this complete ROM proof
-with the emulated cart attached (see "Emulator notes"). The binding run is on
-hardware, loaded over TNFS with `%tapein "app.tap"` and `LOAD ""` as in
-`status.md`. `spx` remains a FuseX delivery option; loading a TAP there does
-not prove the driver.
-
-No game, no MQTT, no `link.h` in that TAP.
+No game, MQTT session, or product `link.h` belongs in these proof TAPs. The
+next useful validation is a real session through one authorized consumer tree,
+not another standalone timing variant.
 
 ## Integration, per tree
 

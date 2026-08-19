@@ -23,20 +23,28 @@
 #define ROM_CONNECT        0x3E0F
 #define ROM_SEND           0x3E12
 #define ROM_RECV           0x3E15
+#define ROM_SENDTO         0x3E18  /* IXCALL */
+#define ROM_RECVFROM       0x3E1B  /* IXCALL */
 #define ROM_POLLFD         0x3E24
 #define ROM_GETHOSTBYNAME  0x3E27  /* IXCALL */
+#define ROM_SPECTRANEXT    0x3EF0  /* IXCALL: operation in A */
 
 /* VFS (docs/storage.md). The ones taking a pointer in HL must go
    through IXCALL, because HLCALL needs HL for the entry point. */
+#define ROM_OPENDIR        0x3EAE  /* IXCALL: HL path */
+#define ROM_OPEN           0x3EB1  /* IXCALL: HL path, DE flags, BC mode */
+#define ROM_UNLINK         0x3EB4  /* IXCALL: HL path */
+#define ROM_MKDIR          0x3EB7  /* IXCALL: HL path */
 #define ROM_STAT           0x3EC3  /* IXCALL: HL path, DE result */
 #define ROM_CHMOD          0x3EC6  /* IXCALL: HL path, DE mode */
 #define ROM_READ           0x3EC9  /* HLCALL: A fd, DE buf, BC max */
 #define ROM_WRITE          0x3ECC  /* IXCALL: A fd, HL buf, BC len */
 #define ROM_VCLOSE         0x3ED2  /* HLCALL: A fd */
-#define ROM_OPEN           0x3EB1  /* IXCALL: HL path, D flags, E mode */
-#define ROM_UNLINK         0x3EB4  /* IXCALL: HL path */
+#define ROM_READDIR        0x3ED8  /* HLCALL: A dir, DE 256-byte name buf */
+#define ROM_CLOSEDIR       0x3EDB  /* HLCALL: A dir */
 
 #define SOCK_STREAM        0x01    /* include/sockdefs.inc */
+#define SOCK_DGRAM         0x02    /* include/sockdefs.inc */
 
 /* Flags returned by the primitives. */
 #define ROM_CARRY          0x01    /* the ROM reported an error */

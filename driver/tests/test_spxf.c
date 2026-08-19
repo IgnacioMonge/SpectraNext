@@ -1,8 +1,8 @@
 /* Host tests for the storage backend (docs/storage.md).
  *
  * The interesting part is that the register conventions are not uniform:
- * READ takes its buffer in DE, WRITE in HL, and OPEN packs flags and
- * mode into D and E. A shim that gets one of those wrong still compiles
+ * READ takes its buffer in DE, WRITE in HL, and OPEN takes full words in
+ * DE (flags) and BC (mode). A shim that gets one of those wrong still compiles
  * and still looks right, so these tests assert on the registers.
  */
 
@@ -31,21 +31,23 @@ static void reset(void)
     fake_rom_reset(1);
 }
 
-static void test_open_packs_flags_and_mode(void)
+static void test_open_passes_full_flags_and_mode(void)
 {
     reset();
     /* Handles come back in A; the path goes in HL because OPEN is an
-       IXCALL. Flags land in D and mode in E. */
+       IXCALL. The hardware-proven words land in DE and BC. */
     struct rom_step s = { 0 };
     s.addr = ROM_OPEN;
     s.check_hl = 1;
     s.want_hl = (uint16_t)(uintptr_t)path;
     s.check_de = 1;
-    s.want_de = (SPXF_RDONLY << 8) | 0x00;
+    s.want_de = SPXF_WRONLY | SPXF_CREAT | SPXF_TRUNC;
+    s.check_bc = 1;
+    s.want_bc = 0x01B6;
     s.out_a = 3;
     fake_rom_expect(s);
 
-    assert(spxf_open(path, SPXF_RDONLY, 0) == 3);
+    assert(spxf_open(path, SPXF_WRONLY | SPXF_CREAT | SPXF_TRUNC, 0x01B6) == 3);
     assert(spxf_open_count() == 1);
     assert(fake_rom_drained());
 }
@@ -227,16 +229,69 @@ static void test_failed_open_takes_no_slot(void)
     assert(fake_rom_drained());
 }
 
+static void test_mkdir_uses_path_in_hl(void)
+{
+    reset();
+    struct rom_step s = { 0 };
+    s.addr = ROM_MKDIR;
+    s.check_hl = 1;
+    s.want_hl = (uint16_t)(uintptr_t)path;
+    fake_rom_expect(s);
+    assert(spxf_mkdir(path) == SPXN_OK);
+
+    struct rom_step bad = { 0 };
+    bad.addr = ROM_MKDIR;
+    bad.carry = 1;
+    fake_rom_expect(bad);
+    assert(spxf_mkdir(path) == SPXN_EROM);
+    assert(fake_rom_drained());
+}
+
+static void test_directory_calls_use_directory_close(void)
+{
+    char name[256];
+
+    reset();
+    struct rom_step o = { 0 };
+    o.addr = ROM_OPENDIR;
+    o.check_hl = 1;
+    o.want_hl = (uint16_t)(uintptr_t)path;
+    o.out_a = 7;
+    fake_rom_expect(o);
+    assert(spxf_opendir(path) == 7);
+    assert(spxf_open_count() == 1);
+
+    struct rom_step r = { 0 };
+    r.addr = ROM_READDIR;
+    r.check_a = 1;
+    r.want_a = 7;
+    r.check_de = 1;
+    r.want_de = (uint16_t)(uintptr_t)name;
+    fake_rom_expect(r);
+    assert(spxf_readdir(7, name) == SPXN_OK);
+
+    struct rom_step c = { 0 };
+    c.addr = ROM_CLOSEDIR;
+    c.check_a = 1;
+    c.want_a = 7;
+    fake_rom_expect(c);
+    assert(spxf_closedir(7) == SPXN_OK);
+    assert(spxf_open_count() == 0);
+    assert(fake_rom_drained());
+}
+
 int main(void)
 {
-    test_open_packs_flags_and_mode();
+    test_open_passes_full_flags_and_mode();
     test_read_uses_de_and_write_uses_hl();
     test_short_write_is_reported();
     test_handle_budget();
     test_close_all_and_unknown_handle();
     test_stat_decodes_size_and_mtime();
+    test_mkdir_uses_path_in_hl();
     test_commit_uses_the_flag();
     test_failed_open_takes_no_slot();
+    test_directory_calls_use_directory_close();
 
     printf("all storage rules hold\n");
     return 0;

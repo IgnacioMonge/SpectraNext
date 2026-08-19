@@ -15,6 +15,13 @@
 
 static const uint8_t ip[4] = { 192, 0, 2, 211 };
 
+static void fill_status_ip(void *arg)
+{
+    struct spxn_status *status = arg;
+
+    memcpy(status->ip4host, ip, sizeof ip);
+}
+
 /* Bring the driver back to CLOSED without asserting on the closes. */
 static void driver_reset(int16_t detect)
 {
@@ -40,8 +47,11 @@ static void expect(uint16_t addr, uint8_t carry, uint8_t out_a, uint16_t out_bc)
 
 static void test_detect_gates_everything(void)
 {
+    struct spxn_status status;
+
     driver_reset(0);                       /* a classic Spectranet */
     assert(spxn_detect() == 0);
+    assert(spxn_status(&status) == SPXN_ENOTSUP);
     assert(spxn_connect(ip, 1883) == SPXN_ENOTSUP);
     assert(spxn_listen(1883) == SPXN_ENOTSUP);
     assert(fake_rom_position() == 0);      /* nothing reached the ROM */
@@ -49,6 +59,36 @@ static void test_detect_gates_everything(void)
     driver_reset(-1);                      /* no cartridge at all */
     assert(spxn_connect(ip, 1883) == SPXN_ENOTSUP);
     assert(fake_rom_position() == 0);
+}
+
+static void test_controller_status(void)
+{
+    struct spxn_status status = { 0 };
+    struct rom_step s = { 0 };
+
+    driver_reset(1);
+    s.addr = ROM_SPECTRANEXT;
+    s.check_a = 1;
+    s.want_a = 0;
+    s.check_de = 1;
+    s.want_de = (uint16_t)(uintptr_t)status.ip4host;
+    s.out_bc = 0x0203;                     /* B controller, C Wi-Fi */
+    s.fill = fill_status_ip;
+    s.fill_arg = &status;
+    fake_rom_expect(s);
+
+    assert(spxn_status(&status) == SPXN_OK);
+    assert(status.controller == 2);
+    assert(status.wifi == 3);
+    assert(memcmp(status.ip4host, ip, sizeof ip) == 0);
+    assert(fake_rom_drained());
+
+    s.carry = 1;
+    s.out_a = 0xFF;
+    fake_rom_expect(s);
+    assert(spxn_status(&status) == SPXN_EROM);
+    assert(spxn_rom_error() == 0xFF);
+    assert(fake_rom_drained());
 }
 
 static void test_connect_and_stream(void)
@@ -322,6 +362,7 @@ static void test_resolve(void)
 int main(void)
 {
     test_detect_gates_everything();
+    test_controller_status();
     test_connect_and_stream();
     test_poll_idle_and_flags();
     test_failed_connect_leaks_nothing();

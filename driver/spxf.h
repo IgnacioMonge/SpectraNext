@@ -39,13 +39,11 @@ struct spxf_stat {
     uint32_t mtime;
 };
 
-/* Returns a file descriptor (0..255) or a negative error. Flags reach
-   the ROM in D and mode in E, so only their low bytes survive: O_CREAT
-   (0x0100) does not fit. Until that is settled on hardware, use
-   spxf_open_raw to try an encoding (docs/porting.md, question 8). */
+/* Returns a file descriptor (0..255) or a negative error. Hardware binds
+   the complete POSIX flags word to DE and the mode word to BC. */
 int16_t spxf_open(const char *path, uint16_t flags, uint16_t mode) SPXN_CALLEE;
 
-/* DE reaches the ROM exactly as given. */
+/* DE reaches the ROM exactly as given; BC is zero. Kept for proof code. */
 int16_t spxf_open_raw(const char *path, uint16_t de) SPXN_CALLEE;
 
 /* Both return the byte count, which may be short, or a negative error. */
@@ -54,12 +52,21 @@ int16_t spxf_write(uint8_t fd, const void *buf, uint16_t len) SPXN_CALLEE;
 
 int16_t spxf_close(uint8_t fd) SPXN_FASTCALL;
 int16_t spxf_unlink(const char *path) SPXN_FASTCALL;
+int16_t spxf_mkdir(const char *path) SPXN_FASTCALL;
 
 /* Moves a file from the RAM layer into flash. Only needed once: after
-   that the path is flash-backed and a write goes there in place. */
+   that the path is flash-backed and a write goes there in place. The same
+   operation is used for a newly created directory. */
 int16_t spxf_commit(const char *path) SPXN_FASTCALL;
 
 int16_t spxf_stat(const char *path, struct spxf_stat *out) SPXN_CALLEE;
+
+/* READDIR returns one NUL-terminated filename, not an esxDOS dirent.
+   The ROM may copy up to 255 characters, so name256 must address at least
+   256 bytes. EOF is reported as SPXN_EROM by the ROM ABI. */
+int16_t spxf_opendir(const char *path) SPXN_FASTCALL;
+int16_t spxf_readdir(uint8_t dir, char *name256) SPXN_CALLEE;
+int16_t spxf_closedir(uint8_t dir) SPXN_FASTCALL;
 
 /* The raw 24-byte stat buffer handed to the ROM. Public so host tests
    can fill it the way the ROM would. */
