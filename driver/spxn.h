@@ -28,6 +28,12 @@
 #define SPXN_EPORT      -3  /* forbidden destination port */
 #define SPXN_ENOTSUP    -4  /* not a Spectranext, or not in v0 */
 #define SPXN_EPOLLIN    -5  /* recv without POLLIN */
+#define SPXN_EINVAL     -6  /* invalid pointer, size, or argument */
+#define SPXN_EPROTO     -7  /* ROM returned a result outside its contract */
+#define SPXN_ESENDSTALL -8  /* SEND made no progress within caller budget */
+
+/* Public byte-count APIs return int16_t; len/max <= 32767 is a precondition. */
+#define SPXN_MAX_IO_SIZE 32767u
 
 /* poll() flag bits, as the ROM reports them */
 #define SPXN_POLLCON     1  /* peer reached a listening socket */
@@ -44,6 +50,9 @@ struct spxn_status {
     uint8_t wifi;
     uint8_t ip4host[4];
 };
+
+/* Pointer arguments are caller preconditions: required objects and byte
+   buffers are non-NULL; send/recv counts do not exceed SPXN_MAX_IO_SIZE. */
 
 /* Read controller, Wi-Fi and IPv4 state through SPECTRANEXT op 0.
    The address is in host order, exactly as returned by the cartridge. */

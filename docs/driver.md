@@ -77,8 +77,12 @@ remain implementation details for its older build entry points.
 ```make
 NET_BACKEND ?= esp_at
 FS_BACKEND  ?= esxdos
-SPXN_DIR    ?= ../SpectraNext/driver
+SPXN_DIR    ?=
 ```
+
+`SPXN_DIR` names this repository's `driver/` directory. The reference
+consumer accepts an absolute or relative path and normalizes it with
+`$(abspath ...)` before any recipe changes into its build directory.
 
 Defines follow the existing prefix, passed to both `zcc` and the
 standalone assembler as `SAMPLEPORT_NEXT` already is:
@@ -94,7 +98,7 @@ Sources, by selection:
 
 | Selection | Adds | Drops |
 | --- | --- | --- |
-| `NET_BACKEND=spectranext` | `$(SPXN_DIR)/spxn.c`, `spxn_stream.c`, `spxn_rom.asm`; the TIME overlay also links `spxudp.c`, `spxtime.c`, `spxtime_sdcc.asm` | `transport/esp_at.c`, UART ASM, AT preflight and baud recovery |
+| `NET_BACKEND=spectranext` | `$(SPXN_DIR)/spxn.c`, `spxn_stream.c`, `spxn_rom.asm`; the TIME overlay also links `spxudp.c` and `spxtime.c` | `transport/esp_at.c`, UART ASM, AT preflight and baud recovery |
 | `FS_BACKEND=xfs` | `$(SPXN_DIR)/adapters/sampleport_xfs.asm` for the existing `esx_*` family seam | esxDOS file, file-UI and save/load ASM |
 
 `spxf.c` is the product-neutral native VFS API for new consumers. The compact
@@ -103,10 +107,23 @@ to preserve their established globals, overlay ABI and size. Both
 implementations live here: `spxf.c` has scripted-ROM host tests, and the
 compatibility adapter has an isolated assembly/link gate.
 
+The compatibility adapter deliberately owns one live file-or-directory handle.
+Opening another closes the previous handle first. Its emulated seek is a
+read-only operation: it closes, reopens with `O_RDONLY` and `BC=0`, then
+discards bounded chunks; write handles are rejected instead of silently
+changing mode. Every failure leaves its compatibility globals cleared and any
+successfully reopened fd closed. Because compatibility handle zero means
+failure, ROM fd `$FF` is closed and rejected instead of wrapping through the
+`fd+1` encoding. The product build checks its fixed state at
+`$5B30..$5B3D`, 256-byte directory scratch at `$662B`, and seek scratch at
+`$672B` against the linked low-memory map.
+
 `make adapter-check` assembles and links `spxn_rom.asm` with
-`adapters/sampleport_xfs.asm` as an isolated artifact. `make` runs that gate
-without adding the compatibility adapter to `proof.tap`; syntax and unresolved
-driver symbols therefore fail here before a consumer build sees them.
+`adapters/sampleport_xfs.asm` as an isolated artifact, then checks the linked
+seek/open/close paths and its fixed memory symbols. `make z80-check` compiles
+and links every reusable target-only C/ASM surface with the real z88dk ABI.
+Plain `make` runs host tests, both gates, the normal TAP, and the two closed
+ACCEPT artifact gates before a consumer build sees a regression.
 
 The tree keeps `transport/link.h` verbatim. It is the contract, not a
 file to edit.
@@ -134,7 +151,7 @@ adapter lives here under `driver/adapters/`.
 | `spectrum_net_background_drain` | `POLLFD`, then `RECV` only on `POLLIN` |
 | `spectrum_net_payload_scratch`, `_payload_flags`, `_link_activity` | unchanged semantics, backed by the adapter's own state |
 | `spectrum_net_sync_time` | Product adapter invokes `spxtime_sntp()` before the session opens its socket, then applies the returned clock and FAT stamp. Failure remains non-fatal |
-| `mqtt_abort_stream_mode` | no-op. There is no `CIPMODE` to leave |
+| `mqtt_abort_stream_mode` | closes the active socket and clears product buffering; there is no `CIPMODE` command to send |
 | `spectrum_net_mqtt_*` | unchanged. MQTT is bytes over the socket, port 1883 plaintext |
 
 `spxudp.c` is the reusable datagram surface. Its socket state is caller-owned,
@@ -145,13 +162,14 @@ the same product-neutral C ABI and enforces poll-before-receive.
 `spxtime.c` is a reusable service above that UDP surface, not session logic and
 not an application-specific parser. The caller supplies the SNTP host,
 scratch buffer and timeout. The service resolves the host,
-sends the existing 60-byte client request to UDP port 123, validates the
+sends a canonical 48-byte VN4 client request to UDP port 123, validates the
 server response, converts the unsigned era-zero timestamp (NTP epoch 1900,
 supported from 2018 through the February 2036 rollover) into UTC clock plus
 UTC FAT date/time, and closes on every opened exit. Civil timezone policy is
 not part of the communications driver. It must run before MQTT or DIRECT
 owns its long-lived socket. Host tests cover the UDP register contract and
-SNTP calendar; live UDP remains a consumer-product validation.
+SNTP calendar; receive is capped to the ROM's 2047-byte limit even when the
+caller supplies larger scratch. Live UDP remains a consumer-product validation.
 
 `spxn_stream.c` is the optional reusable TCP completion helper. Raw
 `spxn_send()` deliberately preserves the ROM result `0…len`; products that
@@ -247,6 +265,14 @@ C uses `int16_t`. `0` is success except `detect`, `poll`, `send`, and
 | `SPXN_EPORT` | `-3` | Forbidden destination port |
 | `SPXN_ENOTSUP` | `-4` | Not Spectranext, or API not in v0 |
 | `SPXN_EPOLLIN` | `-5` | `recv` without `POLLIN` |
+| `SPXN_EINVAL` | `-6` | Invalid pointer, size, or argument |
+| `SPXN_EPROTO` | `-7` | ROM returned a count outside the requested range |
+| `SPXN_ESENDSTALL` | `-8` | Bounded send-all made no progress |
+
+VFS uses `SPXF_EMAXOPEN=-10` and `SPXF_EBADF=-11`. Portable time uses
+`-20..-22`. UDP invalid arguments alias `SPXN_EINVAL`; no two distinct errors
+share a number. `spxn_rom_error()` is updated by the common ASM trampoline, so
+the last carry byte is available after TCP, UDP, VFS, or clock calls.
 
 If `SOCKET` succeeds and a later `BIND`, `LISTEN`, or `CONNECT` fails,
 the driver `CLOSE`s that fd before returning. No leaked handle.
@@ -265,6 +291,11 @@ The reference adapter path is `spxn_send_all(buf, len, zero_budget)` from
 error, or returns `SPXN_ESENDSTALL` after the bounded number of zero-byte
 sends. The product supplies `spxn_send_idle()`; it must yield cooperatively
 without entering another network overlay or calling `spxn_send_all()` again.
+
+The signed public count result makes `SPXN_MAX_IO_SIZE` (32767) a precondition
+for TCP `send`/`recv` and `spxn_send_all`. The fixed ROM contract guarantees
+the returned count is no greater than the request; `spxn_send_all` relies on
+that bound when advancing its pointer.
 
 `recv` is called only when `poll` has `POLLIN`. Otherwise the driver
 returns `SPXN_EPOLLIN` and does **not** call `RECV` (which blocks).
@@ -302,12 +333,16 @@ Hostname, IPv4 buffer, and send/recv buffers must:
 - remain valid for the whole call
 - not sit in the cart window `$0000–$3FFF`
 
+Required object and byte-buffer pointers are non-NULL. TCP byte counts are at
+most `SPXN_MAX_IO_SIZE`. These are C API preconditions, not target-side checks.
+
 The application never pages the cart.
 
 ## C / ASM ABI
 
-Toolchain: z88dk SDCC, **IY** frame pointer (same as the existing
-titles). Public symbols are the usual SDCC `_name`.
+Toolchain: z88dk `sdcc_iy`: SDCC uses **IX** as its frame pointer and z88dk
+reserves **IY** for the Spectrum ROM/IM1 convention. Public symbols are the
+usual SDCC `_name`.
 
 | Rule | Contract |
 | --- | --- |
@@ -315,8 +350,8 @@ titles). Public symbols are the usual SDCC `_name`.
 | 1 word argument | `__z88dk_fastcall` (value or pointer in HL) |
 | 2+ arguments | `__z88dk_callee` (callee pops) |
 | Result | `int16_t` in HL |
+| IX | Preserved by every public function; also consumed temporarily by `IXCALL` |
 | IY | Preserved by every public function |
-| IX | Saved around every `IXCALL` |
 | Alternate set | Not used by the driver |
 | Interrupts | Unchanged by the public driver. The proof-only register dump disables them only while the cart window is mapped and restores the caller's IFF2 exactly |
 
@@ -348,9 +383,10 @@ int16_t spxudp_recvfrom(struct spxudp_socket *socket, void *buf,
 void    spxudp_close(struct spxudp_socket *socket); /* fastcall */
 ```
 
-Portable clock consumers include `spxtime.c` plus `spxudp.c`, provide
-`spxtime_idle()`, and call `spxtime_sntp()` with their own server, buffer and
-timeout. They receive UTC and do not parse NTP or touch ROM registers.
+Portable clock consumers include `spxtime.c`, `spxudp.c`, `spxn.c`, and the
+shared `spxn_rom.asm` DNS/ROM seam; provide `spxtime_idle()` and call
+`spxtime_sntp()` with their own server, buffer and timeout. They receive UTC
+and do not parse NTP or touch ROM registers.
 
 `detect` returns `1` / `0` / `-1` as in `cart.md`, not the `SPXN_*`
 table.
@@ -369,7 +405,8 @@ It polls the listener in `LISTENING` for diagnostics and the connection fd in
 `CONNECTED`. Only connected `POLLIN` grants one `recv`; listener flags never
 do.
 
-`send` / `recv` return the byte count (`0…len`) or a negative `SPXN_*`.
+`send` / `recv` return the byte count (`0…len`, with `len <= 32767`) or a
+negative `SPXN_*`.
 
 Do not link `libsocket` in v0. The body is an ASM jump-table shim.
 
@@ -382,7 +419,6 @@ SpectraNext/
     spxn_stream.c/.h    optional bounded TCP send-all helper
     spxudp.c spxudp.h   caller-owned UDP datagram API
     spxtime.c spxtime.h reusable SNTP clock service
-    spxtime_sdcc.asm    compact target arithmetic helper
     spxn_rom.asm        shared jump-table bridge
     spxn_rom.h          ROM entry points and register block
     spxf.c spxf.h       VFS backend (storage.md)
@@ -409,7 +445,6 @@ driver/
   spxn_stream.c   bounded TCP send completion
   spxudp.c        caller-owned UDP transport
   spxtime.c       reusable SNTP-to-UTC service
-  spxtime_sdcc.asm target arithmetic helper
   spxf.h spxf.c   storage backend (docs/storage.md)
   adapters/       compact compatibility seams owned by this driver
   console.asm     $043B console for the proof TAP
@@ -430,8 +465,8 @@ Registers reach the ROM through one struct rather than the C calling
 convention, because the ROM wants A, BC, DE and HL in combinations no C
 prototype expresses. `spxn_rom_hlcall` and `spxn_rom_ixcall` load that
 block, call the trampoline, and write back what came out, reporting carry
-and zero as bits. IX and IY are pushed around every call: IY is the SDCC
-frame pointer and the ROM does not promise to keep it.
+and zero as bits. IX and IY are pushed around every call: IX is SDCC's frame
+pointer under `sdcc_iy`, IY is reserved by z88dk, and the ROM promises neither.
 
 That split leaves everything else as ordinary C, which runs on the host
 against a scripted ROM: `make test` checks state gating, rollback after a
@@ -440,8 +475,9 @@ short sends, closing twice, listen after close, and the refusal of ports
 22 and 443.
 
 Extra beyond the contract: `uint8_t spxn_rom_error(void)` returns the byte the
-ROM left in A on the last carry (`include/errno.inc`, e.g. `ECONNREFUSED`
-`$FA`). The proof-only `spxn_rom_dump` copies MR/CR/IR/SR for the four emulated
+ROM left in A on the last carry from any shared trampoline user
+(`include/errno.inc`, e.g. `ECONNREFUSED` `$FA`). The proof-only
+`spxn_rom_dump` copies MR/CR/IR/SR for the four emulated
 hardware socket banks plus the five-byte fd map. It preserves IFF2, IX and IY
 and leaves the cart paged out.
 
@@ -624,8 +660,8 @@ authorization for that tree:
    XFS composition. Internal backend variables may remain for compatibility.
 2. Link `spxn.c`, `spxn_stream.c`, and `spxn_rom.asm` from `SPXN_DIR`; drop
    `esp_at.c` and UART ASM for that target.
-3. Link `spxudp.c`, `spxtime.c`, and `spxtime_sdcc.asm` only where the product
-   needs the portable SNTP service.
+3. Link `spxudp.c` and `spxtime.c` only where the product needs the portable
+   SNTP service; DNS remains supplied by the resident `spxn.c` seam.
 4. Use `spxf.c` for a native VFS seam, or a driver-owned compatibility adapter
    such as `adapters/sampleport_xfs.asm` for an established compact ABI.
 5. Reject both invalid network/storage half-selections at parse time.

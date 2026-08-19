@@ -35,7 +35,7 @@ Carry set = error, code in `A`. Invoke through `HLCALL` (`$3FFA`), or
 | `RMDIR` | `$3EBA` | `HL` = path | — |
 | `SIZE` | `$3EBD` | `A` = mount point | — |
 | `FREE` | `$3EC0` | `A` = mount point | — |
-| `STAT` | `$3EC3` | `HL` = path, `DE` = result buffer | struct at `(DE)` |
+| `STAT` | `$3EC3` | `HL` = path, `DE` = result buffer | struct at `(DE)`; fixed fields end at offset 22 and strings follow |
 | `CHMOD` | `$3EC6` | `HL` = path, `DE` = file mode | — |
 | `READ` | `$3EC9` | `A` = fd, **`DE`** = buffer, `BC` = max | `BC` = bytes read |
 | `WRITE` | `$3ECC` | `A` = fd, **`HL`** = buffer, `BC` = len | `BC` = bytes written |
@@ -90,6 +90,12 @@ and `spectranet.inc`). If `STAT_MTIME` is real it is the only clock a
 program can read without opening a socket. Probe it before relying on
 it (`porting.md`, question 2).
 
+`STAT_STRINGS` marks the first byte after the 22-byte numeric prefix. The
+portable wrapper therefore takes caller-owned raw scratch instead of hiding a
+small resident buffer: `SPXF_STAT_RAW_SIZE` leaves the prefix plus 255 bytes
+and NUL for the variable string area. The wrapper clears and decodes only the
+fixed prefix.
+
 `STAT_MODE` uses `S_IF*` bits: `S_IFREG`
 `0x8000`, `S_IFDIR` `0x4000`, `S_IFLNK` `0xA000`, `S_IFSOCK` `0xC000`,
 mask `S_IFMT` `0xF000`. Permission bits are the usual `S_IRUSR`
@@ -125,16 +131,28 @@ Read the flag from the SDK header rather than reusing `S_IFREG`.
 - Buffers passed to `READ` / `WRITE` follow the same rule as socket
   buffers: Spectrum RAM, `$4000+`, never the cart window
   `$0000–$3FFF` (`driver.md`).
+- `spxf_read` / `spxf_write` accept at most 32767 bytes per call because their
+  public signed result must represent every successful byte count. Larger
+  requests, NULL pointers and ROM over-counts fail before unsafe arithmetic.
 - Foreground only. Not from an ISR, not from NMI.
 
 ## Ours
 
-`driver/spxf.c` implements this surface: open, read, write, close,
+`driver/spxf.c` implements this surface: slot selection, open, read, write, close,
 unlink, mkdir, commit, stat and directory iteration, plus a combined file/dir
 handle count so a fifth open is refused here rather than by the ROM, and
 `spxf_close_all()` for a clean exit.
 Host tests assert on the registers, because a shim that passes the buffer
 in DE to `WRITE` compiles and looks right.
+
+`spxf_select_slot(slot)` binds `$3EE7` for slots 0–3. Selection is global ROM
+state and is never implicit: call it before each product-controlled batch of
+path lookups. `spxn_rom_error()` retains the last ROM carry byte across this
+surface too.
+
+Native close calls reject unknown handles and wrong handle kinds locally; they
+never hand an arbitrary descriptor from another owner to `VCLOSE` or
+`CLOSEDIR`.
 
 `spxf_open_raw()` remains for proof code: it hands `DE` to the ROM untouched
 and clears `BC`. Normal code uses `spxf_open()`.
@@ -142,6 +160,9 @@ and clears `BC`. Normal code uses `spxf_open()`.
 `READDIR` is not esxDOS-compatible. It copies one NUL-terminated filename
 and can copy up to 255 characters. Consumers must provide 256 bytes or use a
 bounded compatibility adapter that receives into its own scratch buffer.
+The ROM reports end-of-directory with carry, so `spxf_readdir()` returns
+`SPXN_EROM`; inspect `spxn_rom_error()` when EOF must be distinguished from
+another VFS failure.
 
 ## Not files
 

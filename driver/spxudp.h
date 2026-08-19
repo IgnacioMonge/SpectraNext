@@ -12,7 +12,7 @@
 
 #include "spxn.h"
 
-#define SPXUDP_EINVAL -10
+#define SPXUDP_EINVAL SPXN_EINVAL
 
 /* Exact eight-byte ROM sockaddr layout. IPv4 is network order; the two
    uint16_t ports are host-order values in RAM. local_port=0 asks the ROM to
@@ -29,8 +29,9 @@ struct spxudp_socket {
     uint8_t poll_in;
 };
 
-/* Pointers passed to this embedded API are required to be non-NULL. open()
-   initializes the caller-owned record; close it before opening it again. */
+/* Socket/endpoint pointers are required to be non-NULL. A payload buffer may
+   be NULL only for a zero-byte datagram. open() initializes the caller-owned
+   record; close it before opening it again. */
 int16_t spxudp_open(struct spxudp_socket *socket) SPXN_FASTCALL;
 
 /* One datagram per call. The ROM limit is 2047 bytes. Success returns the

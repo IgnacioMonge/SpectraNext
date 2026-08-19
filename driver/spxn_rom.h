@@ -42,6 +42,7 @@
 #define ROM_VCLOSE         0x3ED2  /* HLCALL: A fd */
 #define ROM_READDIR        0x3ED8  /* HLCALL: A dir, DE 256-byte name buf */
 #define ROM_CLOSEDIR       0x3EDB  /* HLCALL: A dir */
+#define ROM_SETMOUNTPOINT  0x3EE7  /* HLCALL: A slot 0..3 */
 
 #define SOCK_STREAM        0x01    /* include/sockdefs.inc */
 #define SOCK_DGRAM         0x02    /* include/sockdefs.inc */
@@ -56,6 +57,22 @@ struct spxn_regs {
     uint16_t de;
     uint16_t hl;
 };
+
+#ifndef SPXN_HOST
+#include <stddef.h>
+typedef char spxn_regs_must_be_7_bytes[
+    sizeof(struct spxn_regs) == 7u ? 1 : -1
+];
+typedef char spxn_regs_bc_must_start_at_1[
+    offsetof(struct spxn_regs, bc) == 1u ? 1 : -1
+];
+typedef char spxn_regs_de_must_start_at_3[
+    offsetof(struct spxn_regs, de) == 3u ? 1 : -1
+];
+typedef char spxn_regs_hl_must_start_at_5[
+    offsetof(struct spxn_regs, hl) == 5u ? 1 : -1
+];
+#endif
 
 extern struct spxn_regs spxn_regs;
 

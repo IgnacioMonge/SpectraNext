@@ -17,7 +17,7 @@
 #define SPXTIME_EPACKET  -22
 
 #define SPXTIME_SNTP_PORT         123u
-#define SPXTIME_SNTP_PACKET_SIZE   60u
+#define SPXTIME_SNTP_PACKET_SIZE   48u
 
 struct spxtime_result {
     uint8_t hour;
@@ -44,7 +44,7 @@ void spxtime_idle(void);
 int16_t spxtime_parse_sntp(const uint8_t *packet, uint16_t length,
                            struct spxtime_result *out) SPXN_CALLEE;
 
-/* Resolve host, send the established 60-byte client request to UDP/123,
+/* Resolve host, send the canonical 48-byte VN4 client request to UDP/123,
    receive and validate one server response, and close on every opened exit. */
 int16_t spxtime_sntp(const struct spxtime_request *request) SPXN_FASTCALL;
 

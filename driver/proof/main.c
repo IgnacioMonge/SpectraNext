@@ -19,6 +19,7 @@
 
 #include "spxn.h"
 #include "spxn_rom.h"
+#include "spxn_stream.h"
 #include "spxf.h"
 
 /* The machine running tools/proof_collector.py. tools/dev.py, or the Makefile
@@ -73,20 +74,10 @@ static void check(uint8_t ok, const char *what)
     say(line);
 }
 
-/* Sends the whole buffer, honouring short sends — the rule the driver
-   deliberately does not hide (docs/driver.md). */
-static uint8_t send_all(const char *buf, uint16_t len)
+void spxn_send_idle(void)
 {
-    uint16_t sent = 0;
-    uint16_t guard = 0;
-
-    while (sent < len) {
-        int16_t n = spxn_send(buf + sent, (uint16_t)(len - sent));
-        if (n < 0) return 0;
-        sent = (uint16_t)(sent + n);
-        if (n == 0 && ++guard > 2000u) return 0;   /* peer never drains */
-    }
-    return 1;
+    /* The proof has no product frame loop. Keep the retry bounded by the
+       helper's zero-send budget without pulling another runtime into TAP. */
 }
 
 /* Polls until one of `wanted` shows up, or gives up. Rounds of a 16-bit
@@ -176,7 +167,7 @@ static void phase_a(void)
     strcpy(tail, "LISTEN 2000");
     say(tail);
 
-    if (!send_all(report, report_len)) {
+    if (spxn_send_all(report, report_len, 2000u) != SPXN_OK) {
         failures++;
     }
     spxn_close();

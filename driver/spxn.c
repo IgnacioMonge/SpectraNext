@@ -24,8 +24,6 @@ static uint8_t have_conn;
    once and then read blindly for ever. */
 static uint8_t poll_in;
 
-static uint8_t last_error;
-
 #if defined(SPXN_ACCEPT_PROOF) || defined(SPXN_ACCEPT_DATA_PROOF)
 /* Internal diagnostic seam. It is absent from normal builds and deliberately
    not declared in spxn.h: products must not depend on driver state. */
@@ -42,19 +40,10 @@ uint8_t spxn_proof_conn_fd(void)
 }
 #endif
 
-uint8_t spxn_rom_error(void)
-{
-    return last_error;
-}
-
-/* Returns non-zero if the ROM set carry, and remembers its error byte. */
+/* Returns non-zero if the ROM set carry. The shared trampoline remembers A. */
 static uint8_t rom_failed(uint8_t flags)
 {
-    if (flags & ROM_CARRY) {
-        last_error = spxn_regs.a;
-        return 1;
-    }
-    return 0;
+    return (uint8_t)(flags & ROM_CARRY);
 }
 
 static void rom_close(uint8_t fd)
@@ -108,10 +97,10 @@ int16_t spxn_connect(const uint8_t *ip4be, uint16_t port) SPXN_CALLEE
     int16_t err;
 
     if (state != ST_CLOSED) return SPXN_EBADSTATE;
+    if (spxn_detect() != 1) return SPXN_ENOTSUP;
     /* Destination 22 is the cart's SSH offload and 443 its TLS client;
        neither is the raw byte stream this call promises. */
     if (port == 22u || port == 443u) return SPXN_EPORT;
-    if (spxn_detect() != 1) return SPXN_ENOTSUP;
 
     err = rom_socket(&fd);
     if (err != SPXN_OK) return err;

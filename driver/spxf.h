@@ -18,8 +18,11 @@
 
 #include "spxn.h"   /* SPXN_OK, SPXN_EROM, SPXN_ENOTSUP, calling macros */
 
-#define SPXF_EMAXOPEN -6   /* the cart allows four handles at once */
-#define SPXF_EBADF    -7   /* not a handle this backend handed out */
+#define SPXF_EMAXOPEN -10  /* the cart allows four handles at once */
+#define SPXF_EBADF    -11  /* not a handle this backend handed out */
+#define SPXF_STAT_FIXED_SIZE 22u
+/* Fixed numeric prefix plus one maximum 255-byte ROM string and its NUL. */
+#define SPXF_STAT_RAW_SIZE (SPXF_STAT_FIXED_SIZE + 256u)
 
 /* include/fcntl.inc */
 #define SPXF_RDONLY  0x0001
@@ -59,7 +62,11 @@ int16_t spxf_mkdir(const char *path) SPXN_FASTCALL;
    operation is used for a newly created directory. */
 int16_t spxf_commit(const char *path) SPXN_FASTCALL;
 
-int16_t spxf_stat(const char *path, struct spxf_stat *out) SPXN_CALLEE;
+/* raw must address SPXF_STAT_RAW_SIZE caller-owned bytes. Keeping this scratch
+   outside the driver avoids a hidden resident buffer and leaves room for the
+   variable string area beginning at STAT_STRINGS (offset 22). */
+int16_t spxf_stat(const char *path, struct spxf_stat *out,
+                  uint8_t *raw) SPXN_CALLEE;
 
 /* READDIR returns one NUL-terminated filename, not an esxDOS dirent.
    The ROM may copy up to 255 characters, so name256 must address at least
@@ -68,9 +75,8 @@ int16_t spxf_opendir(const char *path) SPXN_FASTCALL;
 int16_t spxf_readdir(uint8_t dir, char *name256) SPXN_CALLEE;
 int16_t spxf_closedir(uint8_t dir) SPXN_FASTCALL;
 
-/* The raw 24-byte stat buffer handed to the ROM. Public so host tests
-   can fill it the way the ROM would. */
-extern uint8_t spxf_stat_buf[24];
+/* Select the mount used by subsequent path lookups; no implicit slot. */
+int16_t spxf_select_slot(uint8_t slot) SPXN_FASTCALL;
 
 /* How many handles this backend currently holds open. */
 uint8_t spxf_open_count(void);

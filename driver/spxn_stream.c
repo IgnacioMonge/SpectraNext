@@ -19,6 +19,7 @@ int16_t spxn_send_all(const void *buf,
             --zero_budget;
             spxn_send_idle();
         } else {
+            /* spxn_send() guarantees 0 < sent <= len. */
             next += (uint16_t)sent;
             len = (uint16_t)(len - (uint16_t)sent);
         }

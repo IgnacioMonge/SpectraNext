@@ -4,8 +4,8 @@
 ; The cart is paged in by HLCALL/IXCALL and paged out on return, so no
 ; PAGEIN/PAGEOUT appears here.
 ;
-; IY is the SDCC frame pointer and the ROM does not promise to keep it;
-; IX is saved because IXCALL needs it. Both are pushed around every call.
+; With z88dk's sdcc_iy library IX is SDCC's frame pointer and IY is reserved.
+; The ROM promises neither, and IXCALL also consumes IX, so preserve both.
 
 SECTION code_user
 
@@ -13,6 +13,7 @@ PUBLIC _spxn_rom_hlcall
 PUBLIC _spxn_rom_ixcall
 PUBLIC _spxn_rom_detect
 PUBLIC _spxn_rom_dump
+PUBLIC _spxn_rom_error
 PUBLIC _spxn_regs
 
 defc HLCALL  = $3FFA
@@ -81,6 +82,9 @@ store:
     ld   (ix+6), h
     pop  af
     ld   (ix+0), a
+    jr   nc, no_rom_error
+    ld   (last_error), a
+no_rom_error:
 
     ld   l, 0
     jr   nc, no_carry
@@ -93,6 +97,13 @@ no_zero:
 
     pop  ix
     pop  iy
+    ret
+
+; uint8_t spxn_rom_error(void)
+_spxn_rom_error:
+    ld   a, (last_error)
+    ld   l, a
+    ld   h, 0
     ret
 
 ; int16_t spxn_rom_detect(void)
@@ -194,7 +205,7 @@ dump_di:
 ; uint16_t spxn_rom_probe(void)
 ;
 ; Diagnostics for detect: returns the two CTRLREG readbacks, first in L
-; and second in H, masked to bit 7. Nothing depends on it.
+; and second in H, as full bytes. Nothing depends on it.
 PUBLIC _spxn_rom_probe
 _spxn_rom_probe:
     ld   bc, CTRLREG
@@ -222,3 +233,5 @@ target:
     defs 2
 dumpbuf:
     defs 2
+last_error:
+    defs 1
