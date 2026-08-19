@@ -39,6 +39,7 @@
 #define ROM_CHMOD          0x3EC6  /* IXCALL: HL path, DE mode */
 #define ROM_READ           0x3EC9  /* HLCALL: A fd, DE buf, BC max */
 #define ROM_WRITE          0x3ECC  /* IXCALL: A fd, HL buf, BC len */
+#define ROM_LSEEK          0x3ECF  /* IXCALL: A fd, C whence, DEHL offset */
 #define ROM_VCLOSE         0x3ED2  /* HLCALL: A fd */
 #define ROM_READDIR        0x3ED8  /* HLCALL: A dir, DE 256-byte name buf */
 #define ROM_CLOSEDIR       0x3EDB  /* HLCALL: A dir */

@@ -33,6 +33,10 @@
 #define SPXF_TRUNC   0x0200
 #define SPXF_EXCL    0x0400
 
+#define SPXF_SEEK_SET 0u
+#define SPXF_SEEK_CUR 1u
+#define SPXF_SEEK_END 2u
+
 /* include/stat.inc: the bit that makes an XFS file survive power-off. */
 #define SPXF_COMMIT  0x8000
 
@@ -52,6 +56,11 @@ int16_t spxf_open_raw(const char *path, uint16_t de) SPXN_CALLEE;
 /* Both return the byte count, which may be short, or a negative error. */
 int16_t spxf_read(uint8_t fd, void *buf, uint16_t max) SPXN_CALLEE;
 int16_t spxf_write(uint8_t fd, const void *buf, uint16_t len) SPXN_CALLEE;
+
+/* LSEEK uses the ROM's signed 32-bit DEHL offset. On success, position
+   receives the resulting unsigned file position returned in DEHL. */
+int16_t spxf_seek(uint8_t fd, int32_t offset, uint8_t whence,
+                  uint32_t *position) SPXN_CALLEE;
 
 int16_t spxf_close(uint8_t fd) SPXN_FASTCALL;
 int16_t spxf_unlink(const char *path) SPXN_FASTCALL;

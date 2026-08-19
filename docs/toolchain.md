@@ -341,5 +341,8 @@ being electrically halted.
 - TAP: `%tapein "file.tap"`, then `LOAD ""`.
 - Raw bytes: `%aload "file.bin" CODE address`.
 - BASIC `.zx`: `%load "file.zx"`.
+- A machine-code routine invoked by BASIC `USR` returns its numeric result in
+  **BC**, not HL. A loader using `IF USR address THEN STOP` must return BC=0 on
+  success and a nonzero BC on failure.
 - Text stream: `%open #4,"file","r"`, not `%fopen`.
 - File browser: select slot 0 before `%browser`; `/sys/bin` is on local XFS.

@@ -17,7 +17,6 @@ PUBLIC _esx_mkdir
 PUBLIC _esx_commit
 PUBLIC _spxn_xfs_fseek
 PUBLIC _spxn_xfs_dir_scratch
-PUBLIC _spxn_xfs_seek_scratch
 PUBLIC _spxn_xfs_state_end
 
 EXTERN _spxn_regs
@@ -31,6 +30,7 @@ defc ROM_MKDIR    = $3EB7
 defc ROM_CHMOD    = $3EC6
 defc ROM_READ     = $3EC9
 defc ROM_WRITE    = $3ECC
+defc ROM_LSEEK    = $3ECF
 defc ROM_VCLOSE   = $3ED2
 defc ROM_READDIR  = $3ED8
 defc ROM_CLOSEDIR = $3EDB
@@ -40,9 +40,7 @@ defc ROM_SETMOUNTPOINT = $3EE7
 defc XFS_RDONLY_DE = $0001
 defc XFS_CREATE_DE = $0302       ; O_WRONLY | O_CREAT | O_TRUNC
 defc XFS_CREATE_BC = $01B6       ; 0666
-defc XFS_SCRATCH = $672B
 defc XFS_DIR_SCRATCH = $662B     ; full 256-byte READDIR receive area
-defc XFS_CHUNK   = 160
 defc KIND_FILE   = 1
 defc KIND_DIR    = 2
 
@@ -227,80 +225,27 @@ xfs_unlink_fail:
     ret
 
 ; uint8_t spxn_xfs_fseek(uint16_t offset) __z88dk_fastcall
-; LSEEK ABI is unbound, so reopen and discard into overlay scratch.
+; Absolute SEEK_SET. The ROM dispatches A=fd, C=whence and DEHL=offset to
+; XFS_CMD_LSEEK; the active ROM module and controller both implement it.
 _spxn_xfs_fseek:
     ld a, (active_kind)
     cp KIND_FILE
     jr nz, xfs_seek_pre_fail
-    ld a, (active_mode)
-    cp 1
+    ld (_spxn_regs + 5), hl       ; low word of the signed offset
+    ld a, (active_fd)
+    ld (_spxn_regs), a
+    xor a
+    ld (_spxn_regs + 1), a        ; C = SEEK_SET
+    ld (_spxn_regs + 2), a        ; B = 0
+    ld (_spxn_regs + 3), a        ; DE = high word 0
+    ld (_spxn_regs + 4), a
+    ld hl, ROM_LSEEK
+    call _spxn_rom_ixcall
+    bit 0, l
     jr nz, xfs_seek_pre_fail
-    ld (seek_left), hl
-    ld hl, (active_path)
-    ld a, h
-    or l
-    jr z, xfs_seek_pre_fail
-    push hl
-    call _esx_fclose
-    ld a, l
-    or a
-    jr nz, xfs_seek_close_fail
-    pop hl
-    ld a, 1
-    ld (active_mode), a
-    ld de, XFS_RDONLY_DE
-    ld bc, 0
-    call xfs_open
-    ld a, (_esx_handle)
-    or a
-    jr z, xfs_seek_reopen_fail
-xfs_seek_loop:
-    ld hl, (seek_left)
-    ld a, h
-    or l
-    jr z, xfs_seek_ok
-    ld bc, XFS_CHUNK
-    ld a, h
-    or a
-    jr nz, xfs_seek_chunk
-    ld a, l
-    cp XFS_CHUNK
-    jr nc, xfs_seek_chunk
-    ld c, l
-    ld b, 0
-xfs_seek_chunk:
-    ld (_esx_count), bc
-    ld hl, XFS_SCRATCH
-    ld (_esx_buf), hl
-    push bc
-    call _esx_fread
-    pop bc
-    ld hl, (_esx_result)
-    or a
-    sbc hl, bc
-    jr nz, xfs_seek_fail
-    ld hl, (seek_left)
-    or a
-    sbc hl, bc
-    ld (seek_left), hl
-    jr xfs_seek_loop
-xfs_seek_ok:
     ld hl, 1
     ret
 xfs_seek_pre_fail:
-    ld hl, 0
-    ret
-xfs_seek_close_fail:
-    pop hl
-    call xfs_clear_state
-    ld hl, 0
-    ret
-xfs_seek_reopen_fail:
-    ld hl, 0
-    ret
-xfs_seek_fail:
-    ; Failure after a successful reopen: close that fd exactly once.
-    call _esx_fclose
     ld hl, 0
     ret
 
@@ -417,13 +362,11 @@ defc _esx_buf    = $5B31
 defc _esx_count  = $5B33
 defc _esx_result = $5B35
 defc active_path = $5B37
-defc seek_left   = $5B39
 defc active_fd   = $5B3B
 defc active_kind = $5B3C
 defc active_mode = $5B3D
 defc _spxn_xfs_state_end = $5B3E
 defc _spxn_xfs_dir_scratch = XFS_DIR_SCRATCH
-defc _spxn_xfs_seek_scratch = XFS_SCRATCH
 
 xfs_clear_state:
     xor a
