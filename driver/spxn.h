@@ -87,7 +87,9 @@ int16_t spxn_recv(void *buf, uint16_t max) SPXN_CALLEE;
 void spxn_close(void);
 
 /* Diagnostics, not part of the contract: the error byte the ROM left in
-   A on the last carry (include/errno.inc, e.g. ECONNREFUSED $FA). */
+   A on the last carry (include/errno.inc, e.g. ECONNREFUSED $FA). Snapshot
+   it immediately: a later failing call through any shared ROM trampoline
+   replaces it. */
 uint8_t spxn_rom_error(void);
 
 #endif

@@ -204,28 +204,39 @@ semantics or wire protocols. The work is committed and synchronized on
   Its mount-point helper preserves the path pointer in HL; the linked adapter
   gate binds that invariant so OPENDIR cannot regress to an invalid path.
 - The product-neutral VFS now exposes `spxf_select_slot()`, separates handle
-  kinds before close, accepts caller-owned 278-byte STAT scratch, shares the
-  ROM error byte across TCP/UDP/VFS, and has non-overlapping error ranges.
+  kinds by `(handle, namespace)`, shares the transient ROM error byte across
+  TCP/UDP/VFS, and has non-overlapping error ranges. ROM `STAT` is excluded
+  from the default target surface: its capacity-free variable output remains
+  behind `SPXF_ENABLE_STAT` until one bounded target canary proves the
+  caller-owned 278-byte scratch contract.
 - SNTP emits a canonical 48-byte VN4 request and caps receive to the ROM's
   2047-byte datagram limit. Target gates compile/link UDP, time and stream code
   with the real z88dk ABI; the proof TAP itself uses `spxn_send_all()`.
 - Product configuration uses one versioned 16-byte format. Spectranext stores
   `/CFG/SHATRANJ.CFG`; esxDOS/Next builds use `/SYS/CONFIG/SHATRANJ.CFG`.
 - Spectranext driver gates and NetChessZX host/module/ABI/size gates pass. The
-  current audited artifacts are TAP 36,169 bytes, OVL 23,147 bytes and DAT
+  current audited artifacts are TAP 36,105 bytes, OVL 23,181 bytes and DAT
   2,670 bytes. TIME is 1,884/2,048, CONFIG 1,755/2,048, SAVELOAD is
-  1,207/2,048, and the resident SP gap is 607 bytes (hard floor 512). Relative
+  1,241/2,048, and the resident SP gap is 671 bytes (hard floor 512). Relative
   `SPXN_DIR` consumption is normalized before build-directory changes.
+- The compatibility adapter rejects reads without a live read-mode file and
+  writes without a live write-mode file. Its artifact gate binds both guards.
+  Proof-only ROM dump/probe code is excluded from consumer links and remains
+  present in proof TAPs.
+- A failed first SAVE write/close removes the uncommitted RAM-layer path. A
+  retry therefore cannot mistake that ghost for an existing persistent save
+  and skip its one-time commit.
 
 An earlier FuseX artifact closed the combined CLOCK, `/tz`, SAVE, LOAD and
 configuration-persistence smoke. The first post-hardening run then exposed an
 OPENDIR regression: save creation succeeded, but the browser remained FREE
 because slot selection clobbered the directory path in HL. The helper now
-preserves HL and the adapter artifact gate checks it; repeat FuseX validation
-of the rebuilt triple remains pending. Newly created game saves receive the
-same one-time XFS commit policy as new configuration files. Also still open:
-physical-cart validation and one real power-cycle proving that newly created
-`/CFG` and save paths remain durable. FuseX restart is not that flash proof.
+preserves HL and the adapter artifact gate checks it. Repeat FuseX validation
+then showed the new save in the list and loaded it successfully. The later
+audit hardening above has host, target-link, ABI and size evidence; its final
+rebuilt triple still needs one FuseX smoke. Also still open: physical-cart
+validation and one real power-cycle proving that newly created `/CFG` and save
+paths remain durable. FuseX restart is not that flash proof.
 
 ## XFS mount-point binding: 2026-08-19
 

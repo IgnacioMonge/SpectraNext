@@ -279,6 +279,53 @@ static void test_directory_calls_use_directory_close(void)
     assert(fake_rom_drained());
 }
 
+static void test_file_and_directory_ids_may_match(void)
+{
+    char byte = 0;
+    char name[256];
+
+    reset();
+    {
+        struct rom_step o = { 0 };
+        o.addr = ROM_OPEN;
+        o.out_a = 7;
+        fake_rom_expect(o);
+        assert(spxf_open(path, SPXF_RDONLY, 0) == 7);
+    }
+    {
+        struct rom_step o = { 0 };
+        o.addr = ROM_OPENDIR;
+        o.out_a = 7;
+        fake_rom_expect(o);
+        assert(spxf_opendir(path) == 7);
+    }
+    assert(spxf_open_count() == 2);
+    {
+        struct rom_step r = { 0 };
+        r.addr = ROM_READ;
+        r.out_bc = 1;
+        fake_rom_expect(r);
+        assert(spxf_read(7, &byte, 1) == 1);
+    }
+    {
+        struct rom_step r = { 0 };
+        r.addr = ROM_READDIR;
+        fake_rom_expect(r);
+        assert(spxf_readdir(7, name) == SPXN_OK);
+    }
+    {
+        struct rom_step c = { 0 };
+        c.addr = ROM_VCLOSE;
+        fake_rom_expect(c);
+        assert(spxf_close(7) == SPXN_OK);
+        c.addr = ROM_CLOSEDIR;
+        fake_rom_expect(c);
+        assert(spxf_closedir(7) == SPXN_OK);
+    }
+    assert(spxf_open_count() == 0);
+    assert(fake_rom_drained());
+}
+
 static void test_argument_and_namespace_guards(void)
 {
     char buf[8];
@@ -330,6 +377,7 @@ int main(void)
     test_commit_uses_the_flag();
     test_failed_open_takes_no_slot();
     test_directory_calls_use_directory_close();
+    test_file_and_directory_ids_may_match();
     test_argument_and_namespace_guards();
 
     printf("all storage rules hold\n");

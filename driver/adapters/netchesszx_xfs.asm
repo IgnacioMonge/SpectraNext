@@ -104,6 +104,12 @@ xfs_open_fail:
 
 ; void esx_fread(void)
 _esx_fread:
+    ld a, (active_kind)
+    cp KIND_FILE
+    jr nz, xfs_io_fail
+    ld a, (active_mode)
+    cp 1
+    jr nz, xfs_io_fail
     ld a, (active_fd)
     ld (_spxn_regs), a
     ld hl, (_esx_buf)
@@ -125,6 +131,12 @@ xfs_io_fail:
 
 ; void esx_fwrite(void)
 _esx_fwrite:
+    ld a, (active_kind)
+    cp KIND_FILE
+    jr nz, xfs_io_fail
+    ld a, (active_mode)
+    cp 2
+    jr nz, xfs_io_fail
     ld a, (active_fd)
     ld (_spxn_regs), a
     ld hl, (_esx_buf)
