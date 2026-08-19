@@ -82,9 +82,11 @@ rest are properties the tree must already satisfy.
 6. Budget four open handles, total, files and directories together.
 7. **Pin the slot.** Every open resolves against whatever slot is
    current, which the user or a boot program can change. Select the
-   application's slot explicitly (`SETMOUNTPOINT`, `$3EE7`) instead of
-   trusting the current one. This is the same trap that sends a `%save`
-   to a TNFS server instead of the cart, seen from inside a program.
+   application's slot explicitly (`spxf_select_slot()` over
+   `SETMOUNTPOINT`, `$3EE7`) instead of trusting the current one. A compact
+   compatibility adapter may pin before every path lookup. This is the same
+   trap that sends a `%save` to a TNFS server instead of the cart, seen from
+   inside a program.
 
 ### Multi-file applications (TAP + OVL + DAT)
 

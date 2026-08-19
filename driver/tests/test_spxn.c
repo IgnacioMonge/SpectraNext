@@ -58,6 +58,7 @@ static void test_detect_gates_everything(void)
 
     driver_reset(-1);                      /* no cartridge at all */
     assert(spxn_connect(ip, 1883) == SPXN_ENOTSUP);
+    assert(spxn_connect(ip, 443) == SPXN_ENOTSUP);
     assert(fake_rom_position() == 0);
 }
 

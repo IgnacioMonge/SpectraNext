@@ -10,6 +10,7 @@ int16_t spxudp_open(struct spxudp_socket *socket) SPXN_FASTCALL
 {
     uint8_t flags;
 
+    if (!socket) return SPXN_EINVAL;
     socket->open = 0u;
     socket->poll_in = 0u;
     if (spxn_rom_detect() != 1) return SPXN_ENOTSUP;
@@ -28,6 +29,7 @@ int16_t spxudp_sendto(struct spxudp_socket *socket, const void *buffer,
                       uint16_t length,
                       const struct spxudp_endpoint *destination) SPXN_CALLEE
 {
+    if (!socket || (!buffer && length != 0u) || !destination) return SPXN_EINVAL;
     if (length >= 2048u) return SPXUDP_EINVAL;
     if (!socket->open) return SPXN_EBADSTATE;
 
@@ -36,6 +38,7 @@ int16_t spxudp_sendto(struct spxudp_socket *socket, const void *buffer,
     spxn_regs.bc = length;
     spxn_regs.hl = (uint16_t)(uintptr_t)destination;
     if (spxn_rom_ixcall(ROM_SENDTO) & ROM_CARRY) return SPXN_EROM;
+    if (spxn_regs.bc > length) return SPXN_EPROTO;
     return (int16_t)spxn_regs.bc;
 }
 
@@ -44,6 +47,7 @@ int16_t spxudp_poll(struct spxudp_socket *socket) SPXN_FASTCALL
     uint8_t flags;
     uint8_t bits;
 
+    if (!socket) return SPXN_EINVAL;
     if (!socket->open) return SPXN_EBADSTATE;
 
     spxn_regs.a = socket->fd;
@@ -60,6 +64,7 @@ int16_t spxudp_recvfrom(struct spxudp_socket *socket, void *buffer,
                         uint16_t maximum,
                         struct spxudp_endpoint *source) SPXN_CALLEE
 {
+    if (!socket || (!buffer && maximum != 0u) || !source) return SPXN_EINVAL;
     if (maximum >= 2048u) return SPXUDP_EINVAL;
     if (!socket->open) return SPXN_EBADSTATE;
     if (!socket->poll_in) return SPXN_EPOLLIN;
@@ -70,11 +75,13 @@ int16_t spxudp_recvfrom(struct spxudp_socket *socket, void *buffer,
     spxn_regs.bc = maximum;
     spxn_regs.hl = (uint16_t)(uintptr_t)source;
     if (spxn_rom_ixcall(ROM_RECVFROM) & ROM_CARRY) return SPXN_EROM;
+    if (spxn_regs.bc > maximum) return SPXN_EPROTO;
     return (int16_t)spxn_regs.bc;
 }
 
 void spxudp_close(struct spxudp_socket *socket) SPXN_FASTCALL
 {
+    if (!socket) return;
     if (socket->open) {
         spxn_regs.a = socket->fd;
         (void)spxn_rom_hlcall(ROM_CLOSE);

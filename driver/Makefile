@@ -5,14 +5,16 @@
 #                   The binding ROM proof still runs on hardware
 #                   (docs/driver.md).
 #
-# Classic 48K, z88dk newlib, SDCC with the IY frame pointer, same as the
-# trees this backend is meant to plug into (docs/driver.md).
+# Classic 48K, z88dk newlib, sdcc_iy ABI (IX frame pointer, IY reserved),
+# same as the trees this backend plugs into (docs/driver.md).
 
 BUILD    := build
 TAP      := $(BUILD)/proof.tap
 ACCEPT_TAP := $(BUILD)/accept-proof.tap
 ACCEPT_DATA_TAP := $(BUILD)/accept-data-proof.tap
 ADAPTER_CHECK := $(BUILD)/adapter_check
+Z80_CHECK_BASE := $(BUILD)/z80-surface-check
+Z80_CHECK := $(Z80_CHECK_BASE)_CODE.bin
 
 ifeq ($(OS),Windows_NT)
 PYTHON   ?= python
@@ -41,7 +43,7 @@ CFLAGS    = -vn $(TARGET) -clib=$(CLIB) -compiler=sdcc -SO3 --opt-code-size \
 ACCEPT_CFLAGS = $(CFLAGS) -DSPXN_ACCEPT_PROOF
 ACCEPT_DATA_CFLAGS = $(CFLAGS) -DSPXN_ACCEPT_DATA_PROOF
 
-SRCS     := spxn.c spxf.c proof/main.c
+SRCS     := spxn.c spxn_stream.c spxf.c proof/main.c
 ASMS     := spxn_rom.asm console.asm
 ACCEPT_SRCS := spxn.c spxf.c accept_proof/accept_logic.c accept_proof/main.c
 ACCEPT_ASMS := spxn_rom.asm accept_proof/accept_probe.asm
@@ -58,11 +60,13 @@ TEST_STREAM := $(BUILD)/test_spxn_stream.exe
 TEST_ACCEPT := $(BUILD)/test_accept_proof.exe
 TEST_ACCEPT_DATA := $(BUILD)/test_accept_data_proof.exe
 
-.PHONY: all adapter-check accept-proof accept-check accept-data-proof accept-data-check run test clean
+.PHONY: all adapter-check z80-check accept-proof accept-check accept-data-proof accept-data-check run test clean
 
-all: test adapter-check $(TAP)
+all: test adapter-check z80-check accept-check accept-data-check
 
 adapter-check: $(ADAPTER_CHECK)
+
+z80-check: $(Z80_CHECK)
 
 accept-proof: test $(TAP) $(ACCEPT_TAP) accept-check
 
@@ -93,7 +97,7 @@ test: $(TEST) $(TEST_FS) $(TEST_UDP) $(TEST_TIME) $(TEST_STREAM) $(TEST_ACCEPT) 
 $(TEST): spxn.c tests/test_spxn.c tests/fake_rom.c spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxn.c tests/test_spxn.c tests/fake_rom.c -o $@
 
-$(TAP): $(SRCS) $(ASMS) spxn.h spxf.h | $(BUILD)
+$(TAP): $(SRCS) $(ASMS) spxn.h spxn_stream.h spxf.h | $(BUILD)
 	$(CC) $(CFLAGS) $(SRCS) $(ASMS) -o $(BUILD)/proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(TAP)'); print(p, p.stat().st_size, 'bytes')"
 
@@ -105,9 +109,14 @@ $(ACCEPT_DATA_TAP): $(ACCEPT_DATA_SRCS) $(ACCEPT_DATA_ASMS) spxn.h spxf.h spxn_r
 	$(CC) $(ACCEPT_DATA_CFLAGS) $(ACCEPT_DATA_SRCS) $(ACCEPT_DATA_ASMS) -o $(BUILD)/accept-data-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ACCEPT_DATA_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
-$(ADAPTER_CHECK): spxn_rom.asm adapters/netchesszx_xfs.asm | $(BUILD)
+$(ADAPTER_CHECK): spxn_rom.asm adapters/netchesszx_xfs.asm tests/check_adapter_artifact.py | $(BUILD)
 	$(Z80ASM) -b -m -s -O$(BUILD) -oadapter_check spxn_rom.asm adapters/netchesszx_xfs.asm
+	@$(PYTHON) tests/check_adapter_artifact.py --map $(BUILD)/adapter_check.map --bin $(ADAPTER_CHECK)
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ADAPTER_CHECK)'); print(p, p.stat().st_size, 'bytes')"
+
+$(Z80_CHECK): Makefile spxn.c spxn_stream.c spxudp.c spxtime.c spxn_rom.asm tests/z80_surface_check.c spxn.h spxn_stream.h spxudp.h spxtime.h spxn_rom.h | $(BUILD)
+	$(CC) $(CFLAGS) spxn.c spxn_stream.c spxudp.c spxtime.c tests/z80_surface_check.c spxn_rom.asm -o $(Z80_CHECK_BASE)
+	@$(PYTHON) -c "from pathlib import Path; p=Path('$(Z80_CHECK)'); print(p, p.stat().st_size, 'bytes')"
 
 $(TEST_FS): spxf.c tests/test_spxf.c tests/fake_rom.c spxf.h spxn_rom.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxf.c tests/test_spxf.c tests/fake_rom.c -o $@

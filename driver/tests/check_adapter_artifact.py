@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Bind the compatibility adapter's fragile handle/seek invariants.
+
+The host VFS suite covers the native C API.  This checker reads the linked
+Z80 artifact so an adapter regression cannot hide behind successful assembly.
+"""
+
+import argparse
+from pathlib import Path
+import re
+
+
+def symbol(text, name):
+    match = re.search(
+        r"^%s\s*=\s*\$([0-9A-Fa-f]+)" % re.escape(name), text, re.M
+    )
+    if not match:
+        raise SystemExit("[ERR] adapter symbol %s missing" % name)
+    return int(match.group(1), 16)
+
+
+def call_bytes(address):
+    return bytes((0xCD, address & 0xFF, address >> 8))
+
+
+def jump_bytes(address):
+    return bytes((0xC3, address & 0xFF, address >> 8))
+
+
+def require(condition, message):
+    if not condition:
+        raise SystemExit("[ERR] " + message)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--map", required=True)
+    parser.add_argument("--bin", required=True)
+    args = parser.parse_args()
+
+    map_text = Path(args.map).read_text(encoding="utf-8", errors="replace")
+    image = Path(args.bin).read_bytes()
+    code_head = symbol(map_text, "__code_user_head")
+
+    def code_slice(first, after):
+        start = symbol(map_text, first) - code_head
+        end = symbol(map_text, after) - code_head
+        require(0 <= start < end <= len(image), "%s artifact range invalid" % first)
+        return image[start:end]
+
+    require(symbol(map_text, "_esx_handle") == 0x5B30,
+            "compatibility state moved from 0x5B30")
+    require(symbol(map_text, "_spxn_xfs_state_end") == 0x5B3E,
+            "compatibility state no longer ends at 0x5B3D")
+    require(symbol(map_text, "_spxn_xfs_dir_scratch") == 0x662B,
+            "directory scratch moved")
+    require(symbol(map_text, "_spxn_xfs_seek_scratch") == 0x672B,
+            "seek scratch moved")
+
+    ixcall = call_bytes(symbol(map_text, "_spxn_rom_ixcall"))
+    open_call = call_bytes(symbol(map_text, "xfs_open"))
+    close_call = call_bytes(symbol(map_text, "_esx_fclose"))
+    publish_jump = jump_bytes(symbol(map_text, "xfs_publish_handle"))
+
+    seek = code_slice("_spxn_xfs_fseek", "_esx_opendir")
+    require(seek.count(open_call) == 1, "fseek must reopen exactly once")
+    reopen = seek.index(open_call)
+    require(b"\x01\x00\x00" in seek[:reopen],
+            "fseek reopen must set BC mode to zero")
+    require(seek.count(close_call) == 2,
+            "fseek must use the common close before reopen and on read failure")
+    first_close = seek.index(close_call)
+    require(seek[first_close + 3:first_close + 5] == b"\x7D\xB7",
+            "fseek must test the common close result before reopening")
+    require(b"\xFE\x01" in seek[:first_close],
+            "fseek must reject non-read-only handles")
+
+    opening = code_slice("xfs_open", "_esx_fread")
+    require(opening.count(close_call) == 1 and opening.count(ixcall) == 1,
+            "open must use the common close once, then issue one ROM OPEN")
+    require(opening.count(publish_jump) == 1,
+            "open must publish its ROM fd through the checked encoder")
+
+    opendir = code_slice("_esx_opendir", "_esx_readdir")
+    require(opendir.count(close_call) == 1 and opendir.count(ixcall) == 1,
+            "opendir must use the common close once, then issue one ROM OPENDIR")
+    require(opendir.count(publish_jump) == 1,
+            "opendir must publish its ROM fd through the checked encoder")
+
+    publish = code_slice("xfs_publish_handle", "xfs_adapter_end")
+    require(len(publish) >= 5 and publish[3:5] == b"\x3C\x20",
+            "checked encoder must detect fd+1 wrapping from 0xff to zero")
+    require(publish.count(close_call) == 1,
+            "fd 0xff must be closed when fd+1 wraps to failure handle zero")
+
+    print("adapter artifact invariants hold")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

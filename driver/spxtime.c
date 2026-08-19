@@ -157,7 +157,7 @@ int16_t spxtime_sntp(const struct spxtime_request *request) SPXN_FASTCALL
     destination.local_port = 0u;
 
     for (i = 0u; i < SPXTIME_SNTP_PACKET_SIZE; ++i) request->scratch[i] = 0u;
-    request->scratch[0] = 0x0Bu; /* Existing working client-v1 request. */
+    request->scratch[0] = 0x23u; /* LI=0, VN=4, mode=client. */
 
     result = spxudp_open(&socket);
     if (result < 0) return result;
@@ -179,7 +179,9 @@ int16_t spxtime_sntp(const struct spxtime_request *request) SPXN_FASTCALL
         }
         if (result & SPXN_POLLIN) {
             result = spxudp_recvfrom(&socket, request->scratch,
-                                     request->scratch_size, &source);
+                                     request->scratch_size < 2048u ?
+                                         request->scratch_size : 2047u,
+                                     &source);
             if (result < 0) break;
             if (source.port == SPXTIME_SNTP_PORT &&
                 same_ip(source.ip4be, destination.ip4be)) {

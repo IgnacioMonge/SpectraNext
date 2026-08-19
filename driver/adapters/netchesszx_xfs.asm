@@ -16,6 +16,9 @@ PUBLIC _esx_readdir
 PUBLIC _esx_mkdir
 PUBLIC _esx_commit
 PUBLIC _spxn_xfs_fseek
+PUBLIC _spxn_xfs_dir_scratch
+PUBLIC _spxn_xfs_seek_scratch
+PUBLIC _spxn_xfs_state_end
 
 EXTERN _spxn_regs
 EXTERN _spxn_rom_hlcall
@@ -45,16 +48,41 @@ defc KIND_DIR    = 2
 
 ; void esx_fopen(const char *path) __z88dk_fastcall
 _esx_fopen:
+    ld a, 1
+    ld (active_mode), a
     ld de, XFS_RDONLY_DE
     ld bc, 0
     jr xfs_open
 
 ; void esx_fcreate(const char *path) __z88dk_fastcall
 _esx_fcreate:
+    ld a, 2
+    ld (active_mode), a
     ld de, XFS_CREATE_DE
     ld bc, XFS_CREATE_BC
 
 xfs_open:
+    ; One live compatibility handle.  Preserve OPEN arguments while the
+    ; common close path releases any predecessor.
+    ld (active_path), hl
+    push hl
+    push de
+    push bc
+    ld a, (active_mode)
+    push af
+    ld a, (active_kind)
+    or a
+    jr z, xfs_open_restore_args
+    call _esx_fclose
+    ld a, l
+    or a
+    jp nz, xfs_open_restore_fail
+xfs_open_restore_args:
+    pop af
+    ld (active_mode), a
+    pop bc
+    pop de
+    pop hl
     ld (active_path), hl
     call xfs_select_slot0
     ld hl, (active_path)
@@ -69,17 +97,9 @@ xfs_open:
     ld (active_fd), a
     ld a, KIND_FILE
     ld (active_kind), a
-    ld a, (active_fd)
-    inc a                       ; compatibility handle: never zero on success
-    ld (_esx_handle), a
-    ret
+    jp xfs_publish_handle
 xfs_open_fail:
-    xor a
-    ld (_esx_handle), a
-    ld (active_fd), a
-    ld (active_kind), a
-    ld (active_path), a
-    ld (active_path + 1), a
+    call xfs_clear_state
     ret
 
 ; void esx_fread(void)
@@ -137,13 +157,16 @@ xfs_close_call:
     neg                         ; 0 success, $FF error
     ld l, a
     ld h, 0
-    xor a
-    ld (_esx_handle), a
-    ld (active_fd), a
-    ld (active_kind), a
-    ld (active_path), a
-    ld (active_path + 1), a
+    push hl
+    call xfs_clear_state
+    pop hl
     ret
+xfs_open_restore_fail:
+    pop af
+    pop bc
+    pop de
+    pop hl
+    jp xfs_open_fail
 xfs_close_fail:
     ld hl, $00FF
     ret
@@ -200,21 +223,31 @@ xfs_unlink_fail:
 ; uint8_t spxn_xfs_fseek(uint16_t offset) __z88dk_fastcall
 ; LSEEK ABI is unbound, so reopen and discard into overlay scratch.
 _spxn_xfs_fseek:
+    ld a, (active_kind)
+    cp KIND_FILE
+    jr nz, xfs_seek_pre_fail
+    ld a, (active_mode)
+    cp 1
+    jr nz, xfs_seek_pre_fail
     ld (seek_left), hl
-    ld a, (active_fd)
-    ld (_spxn_regs), a
-    ld hl, ROM_VCLOSE
-    call _spxn_rom_hlcall
-
     ld hl, (active_path)
     ld a, h
     or l
-    jr z, xfs_seek_fail
+    jr z, xfs_seek_pre_fail
+    push hl
+    call _esx_fclose
+    ld a, l
+    or a
+    jr nz, xfs_seek_close_fail
+    pop hl
+    ld a, 1
+    ld (active_mode), a
     ld de, XFS_RDONLY_DE
+    ld bc, 0
     call xfs_open
     ld a, (_esx_handle)
     or a
-    jr z, xfs_seek_fail
+    jr z, xfs_seek_reopen_fail
 xfs_seek_loop:
     ld hl, (seek_left)
     ld a, h
@@ -248,14 +281,36 @@ xfs_seek_chunk:
 xfs_seek_ok:
     ld hl, 1
     ret
+xfs_seek_pre_fail:
+    ld hl, 0
+    ret
+xfs_seek_close_fail:
+    pop hl
+    call xfs_clear_state
+    ld hl, 0
+    ret
+xfs_seek_reopen_fail:
+    ld hl, 0
+    ret
 xfs_seek_fail:
+    ; Failure after a successful reopen: close that fd exactly once.
+    call _esx_fclose
     ld hl, 0
     ret
 
 _esx_opendir:
     push hl
-    call xfs_select_slot0
+    ; Release the one compatibility handle before opening a directory.
+    ld a, (active_kind)
+    or a
+    jr z, xfs_opendir_no_previous
+    call _esx_fclose
+    ld a, l
+    or a
+    jr nz, xfs_opendir_close_fail
+xfs_opendir_no_previous:
     pop hl
+    call xfs_select_slot0
     ld (_spxn_regs + 5), hl
     ld hl, ROM_OPENDIR
     call _spxn_rom_ixcall
@@ -265,10 +320,12 @@ _esx_opendir:
     ld (active_fd), a
     ld a, KIND_DIR
     ld (active_kind), a
-    ld a, (active_fd)
-    inc a
-    ld (_esx_handle), a
-    ret
+    xor a
+    ld (active_mode), a
+    jp xfs_publish_handle
+xfs_opendir_close_fail:
+    pop hl
+    jp xfs_open_fail
 
 _esx_readdir:
     ld a, (active_kind)
@@ -355,3 +412,31 @@ defc active_path = $5B37
 defc seek_left   = $5B39
 defc active_fd   = $5B3B
 defc active_kind = $5B3C
+defc active_mode = $5B3D
+defc _spxn_xfs_state_end = $5B3E
+defc _spxn_xfs_dir_scratch = XFS_DIR_SCRATCH
+defc _spxn_xfs_seek_scratch = XFS_SCRATCH
+
+xfs_clear_state:
+    xor a
+    ld (_esx_handle), a
+    ld (active_fd), a
+    ld (active_kind), a
+    ld (active_mode), a
+    ld (active_path), a
+    ld (active_path + 1), a
+    ret
+
+; The compact ABI reserves compatibility handle zero for failure. A ROM fd of
+; $FF cannot be represented as fd+1, so close it immediately instead of
+; publishing zero while leaking a live descriptor.
+xfs_publish_handle:
+    ld a, (active_fd)
+    inc a
+    jr nz, xfs_publish_store
+    call _esx_fclose
+    xor a
+xfs_publish_store:
+    ld (_esx_handle), a
+    ret
+xfs_adapter_end:

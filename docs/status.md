@@ -198,20 +198,29 @@ semantics or wire protocols. The work is committed and synchronized on
   its bounded retry contract; a zero-byte ROM send is backpressure, not a
   disconnect.
 - The driver-owned XFS compatibility adapter implements create, write, unlink,
-  mkdir, commit and bounded directory iteration, pins slot 0, and converts the
-  ROM's NUL filename into the existing compact dirent seam.
+  mkdir, commit and bounded directory iteration, pins slot 0, converts the
+  ROM's NUL filename into the existing compact dirent seam, owns one live
+  compatibility handle and rejects write-mode seek instead of changing mode.
+- The product-neutral VFS now exposes `spxf_select_slot()`, separates handle
+  kinds before close, accepts caller-owned 278-byte STAT scratch, shares the
+  ROM error byte across TCP/UDP/VFS, and has non-overlapping error ranges.
+- SNTP emits a canonical 48-byte VN4 request and caps receive to the ROM's
+  2047-byte datagram limit. Target gates compile/link UDP, time and stream code
+  with the real z88dk ABI; the proof TAP itself uses `spxn_send_all()`.
 - Product configuration uses one versioned 16-byte format. Spectranext stores
   `/CFG/SHATRANJ.CFG`; esxDOS/Next builds use `/SYS/CONFIG/SHATRANJ.CFG`.
 - Spectranext driver gates and NetChessZX host/module/ABI/size gates pass. The
-  final synchronized prototype artifacts are TAP 36,188 bytes, OVL 22,930
-  bytes and DAT 2,670 bytes. TIME is 1,761/2,048, CONFIG 1,755/2,048, and the
-  resident stack gap is 588 bytes (hard floor 512).
+  current audited artifacts are TAP 36,173 bytes, OVL 23,147 bytes and DAT
+  2,670 bytes. TIME is 1,884/2,048, CONFIG 1,755/2,048, SAVELOAD is
+  1,207/2,048, and the resident SP gap is 603 bytes (hard floor 512). Relative
+  `SPXN_DIR` consumption is normalized before build-directory changes.
 
 Live FuseX validation closed the combined product smoke: CLOCK, `/tz`, SAVE,
 LOAD and configuration persistence work, and the temporary startup clock
-diagnostics are absent. Still open: physical-cart validation and one real
-power-cycle proving that a newly created `/CFG` plus its committed child remain
-durable. FuseX restart is not that flash proof.
+diagnostics are absent. Newly created game saves now receive the same one-time
+XFS commit policy as new configuration files. Still open: physical-cart
+validation and one real power-cycle proving that newly created `/CFG` and save
+paths remain durable. FuseX restart is not that flash proof.
 
 ## XFS mount-point binding: 2026-08-19
 

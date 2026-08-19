@@ -50,6 +50,11 @@ The ROM rejects UDP payload lengths of 2048 bytes or more. `RECVFROM`, like
 `RECV`, is blocking; use `POLLFD` and require `POLLIN` first. TCP remains
 `SOCKET` / `BIND` / `LISTEN` / `ACCEPT` / `CONNECT` / `SEND` / `RECV`.
 
+The portable C TCP API is narrower than the 16-bit ROM word: its signed
+`int16_t` result makes `len/max <= 32767` a caller precondition. UDP is already
+bounded to 2047. The fixed ROM contract guarantees returned byte counts do not
+exceed the request; stream helpers rely on that bound.
+
 C names for the same ROM: `sockclose` (not `close`), `poll_fd`.
 
 ## POLL flags

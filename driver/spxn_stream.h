@@ -10,13 +10,13 @@
 
 #include "spxn.h"
 
-#define SPXN_ESENDSTALL -6
-
 void spxn_send_idle(void);
 
 /* Sends the complete buffer. Returns SPXN_OK, the negative spxn_send() error,
-   or SPXN_ESENDSTALL after zero_budget zero-byte sends. Positive short sends
-   advance immediately; only zero-byte sends consume the budget and idle. */
+   or SPXN_ESENDSTALL when a zero-byte send is observed with no budget left.
+   A positive zero_budget permits exactly that many zero-byte sends; each one
+   consumes one unit and calls spxn_send_idle(). Positive short sends advance
+   immediately and do not consume the budget. */
 int16_t spxn_send_all(const void *buf,
                       uint16_t len,
                       uint16_t zero_budget) SPXN_CALLEE;

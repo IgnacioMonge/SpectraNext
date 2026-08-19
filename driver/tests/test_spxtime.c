@@ -9,6 +9,7 @@ static uint8_t reply[48];
 static uint8_t reply_ready;
 static uint8_t close_count;
 static uint16_t idle_count;
+static uint16_t last_maximum;
 
 static void reset_fakes(void)
 {
@@ -16,6 +17,7 @@ static void reset_fakes(void)
     reply_ready = 0u;
     close_count = 0u;
     idle_count = 0u;
+    last_maximum = 0u;
 }
 
 static void make_reply(uint32_t raw_seconds)
@@ -54,7 +56,7 @@ int16_t spxudp_sendto(struct spxudp_socket *socket, const void *buffer,
 
     assert(socket->open);
     assert(length == SPXTIME_SNTP_PACKET_SIZE);
-    assert(request[0] == 0x0Bu);
+    assert(request[0] == 0x23u);
     for (i = 1u; i < SPXTIME_SNTP_PACKET_SIZE; ++i) assert(request[i] == 0u);
     assert(destination->ip4be[0] == 192u);
     assert(destination->port == SPXTIME_SNTP_PORT);
@@ -76,6 +78,7 @@ int16_t spxudp_recvfrom(struct spxudp_socket *socket, void *buffer,
                         uint16_t maximum, struct spxudp_endpoint *source)
 {
     assert(socket->poll_in && maximum >= sizeof reply);
+    last_maximum = maximum;
     socket->poll_in = 0u;
     memcpy(buffer, reply, sizeof reply);
     source->ip4be[0] = 192u;
@@ -154,7 +157,7 @@ static void test_packet_validation(void)
 
 static void test_service_success_and_timeout_close(void)
 {
-    uint8_t scratch[80];
+    uint8_t scratch[2048];
     struct spxtime_result out;
     struct spxtime_request request = {
         "clock.test", scratch, sizeof scratch, 3u, &out
@@ -165,6 +168,7 @@ static void test_service_success_and_timeout_close(void)
     reply_ready = 1u;
     assert(spxtime_sntp(&request) == SPXN_OK);
     assert(out.hour == 20u && close_count == 1u && idle_count == 0u);
+    assert(last_maximum == 2047u);
 
     reset_fakes();
     assert(spxtime_sntp(&request) == SPXTIME_ETIMEOUT);
