@@ -29,7 +29,7 @@ Carry set = error, code in `A`. Invoke through `HLCALL` (`$3FFA`), or
 | `MOUNT` | `$3EA8` | `IX` → 10-byte mount struct, `A` = slot 0–3 | Z and C reset. Z set, C reset = protocol unknown |
 | `UMOUNT` | `$3EAB` | `A` = slot | — |
 | `OPENDIR` | `$3EAE` | `HL` = path | `A` = dir handle |
-| `OPEN` | `$3EB1` | `HL` = path, `D` = flags, `E` = mode | `A` = file fd |
+| `OPEN` | `$3EB1` | `HL` = path, `DE` = flags, `BC` = mode | `A` = file fd |
 | `UNLINK` | `$3EB4` | `HL` = path | — |
 | `MKDIR` | `$3EB7` | `HL` = path | — |
 | `RMDIR` | `$3EBA` | `HL` = path | — |
@@ -42,12 +42,12 @@ Carry set = error, code in `A`. Invoke through `HLCALL` (`$3FFA`), or
 | `LSEEK` | `$3ECF` | `A` = fd, offset/whence **unverified** | — |
 | `VCLOSE` | `$3ED2` | `A` = fd | — |
 | `VPOLL` | `$3ED5` | **unverified** | — |
-| `READDIR` | `$3ED8` | `A` = dir handle, `DE` = entry buffer | entry at `(DE)`, layout **unverified** |
+| `READDIR` | `$3ED8` | `A` = dir handle, `DE` = 256-byte buffer | NUL filename at `(DE)` |
 | `CLOSEDIR` | `$3EDB` | `A` = dir handle | — |
 | `CHDIR` | `$3EDE` | `HL` = path | — |
 | `GETCWD` | `$3EE1` | `DE` = buffer | NUL path at `(DE)` |
 | `RENAME` | `$3EE4` | — (**unverified**) | — |
-| `SETMOUNTPOINT` | `$3EE7` | `A` = slot (**unverified**) | — |
+| `SETMOUNTPOINT` | `$3EE7` | `A` = slot 0-3 | current slot stored in `$3F6F` |
 | `FREEMOUNTPOINT` | `$3EEA` | — (**unverified**) | — |
 | `RESALLOC` | `$3EED` | — (**unverified**) | — |
 
@@ -59,8 +59,9 @@ tables come from the same jump table; nothing sits between them.
 
 ## `OPEN` flags and modes
 
-`D` = flags, `E` = mode, POSIX-shaped (`fcntl.inc`). Values are 16-bit
-in the include; only the low byte of each reaches `D` / `E`.
+`DE` = flags and `BC` = mode, both complete 16-bit POSIX-shaped words
+(`fcntl.inc`). The ROM source and the hardware write proof agree on this
+encoding.
 
 ```
 O_RDONLY  0x0001    O_EXEC    0x0004    O_CREAT  0x0100
@@ -68,9 +69,7 @@ O_WRONLY  0x0002    O_APPEND  0x0008    O_TRUNC  0x0200
 O_RDWR    0x0003    O_ACCMODE 0x0003    O_EXCL   0x0400
 ```
 
-`O_CREAT` / `O_TRUNC` / `O_EXCL` are above bit 7. Confirm on hardware
-how a 16-bit flag reaches an 8-bit `D` before relying on them from
-assembly; the C wrapper is the safe path for creating files.
+`O_CREAT` / `O_TRUNC` / `O_EXCL` therefore travel intact in `DE`.
 
 ## `STAT` buffer and file mode
 
@@ -110,8 +109,15 @@ Read the flag from the SDK header rather than reusing `S_IFREG`.
 - New files land in the RAM layer and die on power-off until
   committed (`spx commit`, `fscommit()`, or `CHMOD` with the commit
   flag).
-- Paths carry no `0:` prefix. `%fs n` selects a slot, it does not
-  mount.
+- Paths carry no `0:` prefix, but the ROM path parser still accepts an
+  optional `n:` prefix and falls back to the current slot `$3F6F`.
+  `%fs n` selects a slot, it does not mount.
+- A lookup against an unmounted slot fails before it reaches the
+  filesystem driver: the path dispatcher reads `($3F97 + slot)` and
+  returns carry with `A = $23` (`Filesystem not mounted`) when it is
+  zero. Only mounted slots have a nonzero byte there.
+- `SETMOUNTPOINT` only range-checks `A < 4` and stores `$3F6F`. It
+  cannot fail for a valid slot, and it does not mount anything.
 - Writes go to the **current slot**. Selecting a network mount and then
   saving sends the file to that server, and an XFS commit
   (`%chmod name, 32768`) aimed at a TNFS server just times out. Select
@@ -124,14 +130,18 @@ Read the flag from the SDK header rather than reusing `S_IFREG`.
 ## Ours
 
 `driver/spxf.c` implements this surface: open, read, write, close,
-unlink, commit and stat, plus a handle count so a fifth open is refused
-here rather than by the ROM, and `spxf_close_all()` for a clean exit.
+unlink, mkdir, commit, stat and directory iteration, plus a combined file/dir
+handle count so a fifth open is refused here rather than by the ROM, and
+`spxf_close_all()` for a clean exit.
 Host tests assert on the registers, because a shim that passes the buffer
 in DE to `WRITE` compiles and looks right.
 
-`spxf_open_raw()` exists while the flag encoding is unverified: it hands
-DE to the ROM untouched, so the proof TAP can try both readings and
-report which one the cart accepts.
+`spxf_open_raw()` remains for proof code: it hands `DE` to the ROM untouched
+and clears `BC`. Normal code uses `spxf_open()`.
+
+`READDIR` is not esxDOS-compatible. It copies one NUL-terminated filename
+and can copy up to 255 characters. Consumers must provide 256 bytes or use a
+bounded compatibility adapter that receives into its own scratch buffer.
 
 ## Not files
 

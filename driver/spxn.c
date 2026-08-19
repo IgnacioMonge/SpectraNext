@@ -79,6 +79,19 @@ int16_t spxn_detect(void)
     return spxn_rom_detect();
 }
 
+int16_t spxn_status(struct spxn_status *out) SPXN_FASTCALL
+{
+    if (spxn_detect() != 1) return SPXN_ENOTSUP;
+
+    spxn_regs.a = 0;                    /* controller status */
+    spxn_regs.de = (uint16_t)(uintptr_t)out->ip4host;
+    if (rom_failed(spxn_rom_ixcall(ROM_SPECTRANEXT))) return SPXN_EROM;
+
+    out->controller = (uint8_t)(spxn_regs.bc >> 8); /* B */
+    out->wifi = (uint8_t)spxn_regs.bc;              /* C */
+    return SPXN_OK;
+}
+
 int16_t spxn_resolve(const char *name, uint8_t *ip4be) SPXN_CALLEE
 {
     if (spxn_detect() != 1) return SPXN_ENOTSUP;

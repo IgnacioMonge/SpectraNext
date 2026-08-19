@@ -13,3 +13,15 @@ driver/build/
 **/.ruff_cache/
 **/__pycache__/
 *.pyc
+
+# mex scaffold: track the durable files, ignore generated state
+.mex/*
+!.mex/AGENTS.md
+!.mex/ROUTER.md
+!.mex/config.json
+!.mex/context/
+!.mex/context/*.md
+!.mex/patterns/
+!.mex/patterns/*.md
+.mex/events/
+.mex/graph.db

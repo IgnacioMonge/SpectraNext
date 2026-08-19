@@ -39,6 +39,16 @@
    Not the SPXN_* table. Only 1 is supported in v0. */
 int16_t spxn_detect(void);
 
+struct spxn_status {
+    uint8_t controller;
+    uint8_t wifi;
+    uint8_t ip4host[4];
+};
+
+/* Read controller, Wi-Fi and IPv4 state through SPECTRANEXT op 0.
+   The address is in host order, exactly as returned by the cartridge. */
+int16_t spxn_status(struct spxn_status *out) SPXN_FASTCALL;
+
 /* Writes four big-endian IPv4 bytes, ready for spxn_connect(). */
 int16_t spxn_resolve(const char *name, uint8_t *ip4be) SPXN_CALLEE;
 

@@ -50,6 +50,9 @@ HOSTCC   := gcc
 HOSTFLAGS := -std=c99 -Wall -Wextra -Wno-unused-parameter -DSPXN_HOST -g
 TEST     := $(BUILD)/test_spxn.exe
 TEST_FS  := $(BUILD)/test_spxf.exe
+TEST_UDP := $(BUILD)/test_spxudp.exe
+TEST_TIME := $(BUILD)/test_spxtime.exe
+TEST_STREAM := $(BUILD)/test_spxn_stream.exe
 TEST_ACCEPT := $(BUILD)/test_accept_proof.exe
 TEST_ACCEPT_DATA := $(BUILD)/test_accept_data_proof.exe
 
@@ -74,9 +77,12 @@ accept-data-check: $(TAP) $(ACCEPT_DATA_TAP)
 		--normal-map $(BUILD)/proof.map \
 		--normal-code $(BUILD)/proof_CODE.bin
 
-test: $(TEST) $(TEST_FS) $(TEST_ACCEPT) $(TEST_ACCEPT_DATA)
+test: $(TEST) $(TEST_FS) $(TEST_UDP) $(TEST_TIME) $(TEST_STREAM) $(TEST_ACCEPT) $(TEST_ACCEPT_DATA)
 	@./$(TEST)
 	@./$(TEST_FS)
+	@./$(TEST_UDP)
+	@./$(TEST_TIME)
+	@./$(TEST_STREAM)
 	@./$(TEST_ACCEPT)
 	@./$(TEST_ACCEPT_DATA)
 
@@ -97,6 +103,15 @@ $(ACCEPT_DATA_TAP): $(ACCEPT_DATA_SRCS) $(ACCEPT_DATA_ASMS) spxn.h spxf.h spxn_r
 
 $(TEST_FS): spxf.c tests/test_spxf.c tests/fake_rom.c spxf.h spxn_rom.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxf.c tests/test_spxf.c tests/fake_rom.c -o $@
+
+$(TEST_UDP): spxudp.c tests/test_spxudp.c tests/fake_rom.c spxudp.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) spxudp.c tests/test_spxudp.c tests/fake_rom.c -o $@
+
+$(TEST_TIME): spxtime.c tests/test_spxtime.c spxtime.h spxudp.h spxn.h | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) spxtime.c tests/test_spxtime.c -o $@
+
+$(TEST_STREAM): spxn_stream.c tests/test_spxn_stream.c spxn_stream.h spxn.h | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) spxn_stream.c tests/test_spxn_stream.c -o $@
 
 $(TEST_ACCEPT): spxn.c accept_proof/accept_logic.c tests/test_accept_proof.c tests/fake_rom.c spxn.h spxn_rom.h accept_proof/accept_logic.h accept_proof/accept_probe.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) -I. -DSPXN_ACCEPT_PROOF spxn.c accept_proof/accept_logic.c tests/test_accept_proof.c tests/fake_rom.c -o $@

@@ -170,8 +170,79 @@ No product tree has changed.
 
 Host preflight passed on Windows 2026-08-18: 40 Python tests, driver, storage,
 both ACCEPT host gates, normal TAP, and both static artifact checkers are
-green. Normal TAP is 12,142 bytes; `accept-data-proof.tap` is 6,397 bytes.
+green. After removing unreachable legacy phases and adding the controller
+status primitive, the normal TAP is 11,305 bytes; `accept-proof.tap` is 6,520
+bytes and `accept-data-proof.tap` is 6,464 bytes.
 `doctor` finds Python 3.11, GCC, z88dk, TNFS, FuseX, and LAN `192.168.0.211`.
+
+The normal TAP's current scope is phase A plus the PRE/LIVE register dump in
+phase B. Its former VFS/relisten/final-report functions had been unreachable
+since the register proof was made terminal and were removed on 2026-08-18.
+The earlier VFS hardware result above remains valid historical evidence; VFS
+also retains its independent host suite.
+
+## NetChessZX prototype integration: 2026-08-18
+
+The isolated worktree `C:\dev\NetChessZX-worktrees\spectranext` now consumes
+the third backend without changing chess rules, UI/session semantics or wire
+protocols. This is still a prototype branch; `C:\dev\NetChessZX` is untouched.
+
+- MQTT against the Windows Qt client, DIRECT host/guest, and ABOUT overlay
+  load/restore have passed in FuseX.
+- The generic `spxtime` service fetches HTTP `Date:` before the session owns a
+  socket and returns both display clock and FAT stamp. Host tests bind split
+  headers, short sends, timeout close and timezone/date rollover.
+- The XFS compatibility adapter now implements create, write, unlink and
+  bounded directory iteration. ROM `READDIR` is correctly treated as a NUL
+  filename and converted to the existing short-dirent seam; XFS saves live at
+  the volume root, so they do not depend on `/SYS/CONFIG` existing.
+- Spectranext host gates and TAP build pass. NetChessZX's complete host suite
+  passes. Prototype artifacts are 36,069-byte TAP, 21,381-byte OVL atlas and
+  2,670-byte DAT; TIME occupies 1,932/2,048 bytes and the resident stack gap is
+  707 bytes (hard floor 512).
+
+One combined FuseX smoke remains: clock visible, then one save → list → load →
+delete cycle. No MQTT, DIRECT, ABOUT or ACCEPT repetition is required.
+
+## XFS mount-point binding: 2026-08-19
+
+`DAT?` on the NetChessZX prototype was an unbound **mount point**, not a
+missing file and not a driver defect. Evidence, all from the local stock
+FuseX ROM (`roms/spectranet.rom`, 131,072 bytes) and a live FuseX memory
+read:
+
+- The VFS jump table for path calls (`OPENDIR`, `OPEN`, `UNLINK`, …) is
+  `CALL $0BD6`. That dispatcher resolves the slot (`$0D13`: optional
+  `n:` prefix, else the current slot `$3F6F`), then reads
+  `($3F97 + slot)`. Zero means unmounted and it returns carry with
+  `A = $23` at `$0BEB`. `$23` is index 35 of the ROM error strings,
+  `Filesystem not mounted`.
+- `SETMOUNTPOINT $3EE7` is `$0CB6`: `cp 4 / ccf / ret c / ld ($3F6F),a`.
+  It only range-checks and stores; it cannot fail for slot 0 and it
+  mounts nothing.
+- Boot automount reads flash page `$1F` offset 0 (`$2D1C`, config module
+  `$FE` function 3). The stock config holds exactly one entry, sub-key
+  `00` = `xfs://ram/`, so **only slot 0 is mounted at boot**.
+- Live FuseX memory after boot confirms it: `$3F97 = $0C` (slot 0, XFS
+  driver page `$0C`), `$3F98..$3F9A = 00`, `$3F6F = 00`.
+- The Launcher's Resource Index (`$B420`, and `$D1E7`) does
+  `ld a,2 / MOUNT / ld a,2 / SETMOUNTPOINT`. After it, the current slot
+  is 2, which nothing mounted — the exact `AOPEN 0x23` seen earlier.
+
+Fix: `driver/adapters/netchesszx_xfs.asm` pins slot 0 with
+`SETMOUNTPOINT` before `OPEN` / `UNLINK` / `OPENDIR`. The ROM cannot
+fail that call, so its carry is not tested. No ROM change was needed and
+none was made.
+
+Verified in FuseX on 2026-08-19: Launcher → `48 BASIC` → tape → `LOAD ""`
+brings SHATRANJ 1.1 up with the board and piece sprites drawn from
+`SHATRANJ.DAT` on XFS slot 0, and no `DAT?`. Artifacts: TAP 36,100 bytes,
+OVL 21,381 bytes, DAT 2,670 bytes; `SP_GAP` 676 bytes (hard floor 512,
+warning 768). `make size-check` still fails only on `OVL_TIME missing in
+baseline`; the baseline was deliberately not rewritten.
+
+Still open: the combined clock + save/list/load/delete smoke, which needs
+a live session because the file UI hangs off the in-game menu.
 
 ## Reproducing the binding proof
 
