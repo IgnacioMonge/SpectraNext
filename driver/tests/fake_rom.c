@@ -89,6 +89,8 @@ static uint8_t run(uint16_t addr, const char *how)
 
     spxn_regs.a = s->out_a;
     spxn_regs.bc = s->out_bc;
+    spxn_regs.de = s->out_de;
+    spxn_regs.hl = s->out_hl;
     if (s->fill) s->fill(s->fill_arg);
     if (s->carry) {
         flags |= ROM_CARRY;

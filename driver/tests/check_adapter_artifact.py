@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bind the compatibility adapter's fragile handle/seek invariants.
+"""Bind the compatibility adapter's fragile handle/LSEEK invariants.
 
 The host VFS suite covers the native C API.  This checker reads the linked
 Z80 artifact so an adapter regression cannot hide behind successful assembly.
@@ -25,6 +25,14 @@ def call_bytes(address):
 
 def jump_bytes(address):
     return bytes((0xC3, address & 0xFF, address >> 8))
+
+
+def store_a_bytes(address):
+    return bytes((0x32, address & 0xFF, address >> 8))
+
+
+def store_hl_bytes(address):
+    return bytes((0x22, address & 0xFF, address >> 8))
 
 
 def require(condition, message):
@@ -54,26 +62,31 @@ def main():
             "compatibility state no longer ends at 0x5B3D")
     require(symbol(map_text, "_spxn_xfs_dir_scratch") == 0x662B,
             "directory scratch moved")
-    require(symbol(map_text, "_spxn_xfs_seek_scratch") == 0x672B,
-            "seek scratch moved")
 
     ixcall = call_bytes(symbol(map_text, "_spxn_rom_ixcall"))
+    regs = symbol(map_text, "_spxn_regs")
     open_call = call_bytes(symbol(map_text, "xfs_open"))
     close_call = call_bytes(symbol(map_text, "_esx_fclose"))
     publish_jump = jump_bytes(symbol(map_text, "xfs_publish_handle"))
 
     seek = code_slice("_spxn_xfs_fseek", "_esx_opendir")
-    require(seek.count(open_call) == 1, "fseek must reopen exactly once")
-    reopen = seek.index(open_call)
-    require(b"\x01\x00\x00" in seek[:reopen],
-            "fseek reopen must set BC mode to zero")
-    require(seek.count(close_call) == 2,
-            "fseek must use the common close before reopen and on read failure")
-    first_close = seek.index(close_call)
-    require(seek[first_close + 3:first_close + 5] == b"\x7D\xB7",
-            "fseek must test the common close result before reopening")
-    require(b"\xFE\x01" in seek[:first_close],
-            "fseek must reject non-read-only handles")
+    require(seek.count(ixcall) == 1,
+            "fseek must issue exactly one ROM LSEEK")
+    require(open_call not in seek and close_call not in seek,
+            "fseek must not emulate seek through close/reopen")
+    require(b"\xFE\x01" in seek,
+            "fseek must require a live file handle")
+    require(store_hl_bytes(regs + 5) in seek,
+            "fseek must pass the low offset word in HL")
+    require(store_a_bytes(regs) in seek,
+            "fseek must pass the active fd in A")
+    zero_args = (b"\xAF" + store_a_bytes(regs + 1) +
+                 store_a_bytes(regs + 2) + store_a_bytes(regs + 3) +
+                 store_a_bytes(regs + 4))
+    require(zero_args in seek,
+            "fseek must pass SEEK_SET in C and a zero high offset word in DE")
+    require(b"\x21\xCF\x3E" + ixcall in seek,
+            "fseek must dispatch ROM LSEEK at 0x3ECF through IXCALL")
 
     opening = code_slice("xfs_open", "_esx_fread")
     require(opening.count(close_call) == 1 and opening.count(ixcall) == 1,

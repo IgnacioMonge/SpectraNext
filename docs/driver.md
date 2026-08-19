@@ -108,15 +108,14 @@ implementations live here: `spxf.c` has scripted-ROM host tests, and the
 compatibility adapter has an isolated assembly/link gate.
 
 The compatibility adapter deliberately owns one live file-or-directory handle.
-Opening another closes the previous handle first. Its emulated seek is a
-read-only operation: it closes, reopens with `O_RDONLY` and `BC=0`, then
-discards bounded chunks; write handles are rejected instead of silently
-changing mode. Every failure leaves its compatibility globals cleared and any
-successfully reopened fd closed. Because compatibility handle zero means
-failure, ROM fd `$FF` is closed and rejected instead of wrapping through the
-`fd+1` encoding. The product build checks its fixed state at
-`$5B30..$5B3D`, 256-byte directory scratch at `$662B`, and seek scratch at
-`$672B` against the linked low-memory map.
+Opening another closes the previous handle first. Absolute seek uses the
+native ROM `LSEEK` ABI (`A=fd`, `C=SEEK_SET`, `DEHL=offset`) and therefore
+preserves the live descriptor and open mode in one jump-table call. It does
+not close, reopen or read through the skipped prefix. Because compatibility
+handle zero means failure, ROM fd `$FF` is closed and rejected instead of
+wrapping through the `fd+1` encoding. The product build checks its fixed state
+at `$5B30..$5B3D` and its 256-byte directory scratch at `$662B` against the
+linked low-memory map.
 
 Under `FS_BACKEND=xfs`, `_esx_handle` is an output-only compatibility status:
 zero means failure and a successful ROM fd is published as `fd+1`. The adapter

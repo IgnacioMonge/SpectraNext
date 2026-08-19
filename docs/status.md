@@ -200,7 +200,8 @@ semantics or wire protocols. The work is committed and synchronized on
 - The driver-owned XFS compatibility adapter implements create, write, unlink,
   mkdir, commit and bounded directory iteration, pins slot 0, converts the
   ROM's NUL filename into the existing compact dirent seam, owns one live
-  compatibility handle and rejects write-mode seek instead of changing mode.
+  compatibility handle and performs absolute seek through the native ROM
+  `LSEEK` entry without closing or reopening the file.
   Its mount-point helper preserves the path pointer in HL; the linked adapter
   gate binds that invariant so OPENDIR cannot regress to an invalid path.
 - The product-neutral VFS now exposes `spxf_select_slot()`, separates handle
@@ -226,6 +227,58 @@ semantics or wire protocols. The work is committed and synchronized on
 - A failed first SAVE write/close removes the uncommitted RAM-layer path. A
   retry therefore cannot mistake that ghost for an existing persistent save
   and skip its one-time commit.
+
+## XFS LSEEK binding, overlay-load cost and firmware A/B: 2026-08-19
+
+The slow NetChessZX setup menu was not key scanning or frame timing. Every
+useful key alternates the SETUP overlay at atlas offset 10,242 and MENU_CONFIG
+at offset 7,558. The old compatibility seek closed and reopened the atlas,
+then discarded its prefix in 160-byte reads. That cost 65 + 48 = 113 discard
+reads per key, roughly 125 VFS jump-table calls including open, close and the
+two real overlay reads. FuseX and physical hardware both showed the resulting
+delay; only hardware additionally rebooted the controller.
+
+Static evidence closes the previously open ROM ABI question. The canonical
+ROM defines `LSEEK $3ECF` as `A=fd`, `C=SEEK_SET/CUR/END`, signed `DEHL`
+offset. The stock ROM image's XFS page `$0C` vectors its file-operation slot
+`$2037` to `$24F1`; disassembly shows it forwarding the fd, whence and four
+offset bytes as controller command `$10`, then returning the new position in
+`DEHL`. The local XFS task/emulator source dispatches `XFS_CMD_LSEEK`, and its
+filesystem engine implements all three origins through `fs_lseek()`.
+
+The official adapter now issues one `IXCALL` to `LSEEK` and keeps the handle
+open. The native `spxf` API exposes the same 32-bit operation. This removes the
+demonstrated VFS storm without changing NetChessZX UI, rules, protocol or atlas
+format. A physical-cart run completed the packaged install, loaded the game,
+made the setup menu materially smoother and connected DIRECT to the Qt host.
+This closes the observed overlay-load latency. No ROM was changed.
+
+Longer play then isolated a controller-firmware regression. Build
+`0.9-0881254b` repeatedly displayed `SYSTEM FAILURE` and reset the Spectrum
+after roughly 5--7 plies, with both DIRECT and MQTT, either colour and different
+moves. Long idle PING sessions remained stable. The same physical cartridge,
+Spectrum and exact TAP/OVL/DAT completed 12 MQTT plies and continued exchanging
+PING traffic after downgrading only the firmware to the published stable build
+`0.8-c66d0eaf`. The A/B result makes the firmware version the causal variable;
+the repeated legal `OPEN`/`LSEEK`/`READ`/`VCLOSE` overlay path is the exposure,
+but the exact failed resource or task inside closed firmware 0.9 is not known.
+The application and reusable driver require no workaround to operate on the
+stable firmware; a corrected 0.9 remains an upstream firmware concern.
+
+## Packaged install hardware run: 2026-08-19
+
+The short `SJUPD.ZX` bootstrap loaded one compressed `SJPK.BIN` package from
+TNFS, staged it in XFS RAM, then verified and stored TAP, OVL and DAT from that
+local cache. The screen reached `READY`; the TNFS server log showed one
+sequential package transfer followed by `CLOSE`, with no network request during
+the XFS install phase. `CONTINUE` then launched the installed game used in the
+physical run above.
+
+That run also found one bootstrap-only defect after successful installation:
+the BASIC `USR` test stopped at line 40 because the machine-code return was put
+in HL, while ZX BASIC reads `USR` from BC. The bootstrap now returns zero in BC
+on success. The corrected binary has target-link and codec/CRC evidence, but
+its automatic post-`READY` launch has not yet been repeated on hardware.
 
 An earlier FuseX artifact closed the combined CLOCK, `/tz`, SAVE, LOAD and
 configuration-persistence smoke. The first post-hardening run then exposed an

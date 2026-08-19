@@ -104,7 +104,26 @@ at run time:
 | Standalone | Committed to XFS flash, slot 0 | Local opens, no host, no network. What the SD card does today |
 
 Installing to flash without USB: paths carry no slot prefix and `%cp` is
-not documented across slots, so stage through memory, one file at a time:
+not documented across slots. Do not alternate a network-backed source handle
+and an XFS destination handle: hardware stalled inside the cart before the
+next TNFS request after several successful `READ`/`WRITE` pairs. Closing the
+TNFS handle before writing one XFS file was not sufficient either: the next
+TNFS `OPEN` timed out before any request reached the server.
+
+An automatic installer therefore uses two strict phases and never returns to
+the network after its first XFS operation:
+
+1. read and close one complete, integrity-checked package from the network;
+2. write that package to an uncommitted product temporary on XFS;
+3. seek, read, expand and verify each entry locally, then close and commit each
+   newly created final file;
+4. unlink the temporary on success or failure.
+
+The raw TAP/OVL/DAT set may exceed available 48K staging RAM. Independently
+compressed ZX0 entries solve that without host banking: the packed package is
+the network-stage payload, and one entry at a time expands into the reusable
+output buffer after the package has moved to XFS. A manual one-file transfer
+can still stage bytes directly through RAM:
 
 ```
 %fs 3
@@ -114,9 +133,9 @@ not documented across slots, so stage through memory, one file at a time:
 %chmod "SPECTALK.OVL", 32768
 ```
 
-Or let the ported application copy its own files on first run, once the
-storage backend exists — a slot-to-slot copy is a short loop over `READ`
-and `WRITE`, and it removes the manual step entirely.
+The installer must show progress around every potentially slow phase and must
+not launch the product unless all final entries pass their size/integrity
+checks and the temporary has been removed.
 
 ## Delivery
 
@@ -291,7 +310,7 @@ measurement or an SDK read, not a guess.
 
 | # | Question | Blocks |
 | --- | --- | --- |
-| 1 | `LSEEK`, `READDIR` entry layout, `RENAME`, `VPOLL` registers (`SETMOUNTPOINT` closed 2026-08-19) | File pickers, random access, save slots |
+| 1 | `READDIR` entry layout, `RENAME`, `VPOLL` registers (`SETMOUNTPOINT` and `LSEEK` closed 2026-08-19) | File pickers, random access, save slots |
 | 2 | Does `STAT` report a real `STAT_MTIME` on a file the cart just created? (probe: create on XFS RAM, `stat`, compare) | Whether wall-clock time is readable without a socket. **Answered so far:** no syscall, no `%` command, no port, no jump-table entry reports time; the portable fallback is `spxtime_sntp()` over UDP/123. TLS CA checking implies the controller itself has a clock |
 | 3 | `SEND` / `RECV` throughput, latency, and max bytes per call | Game loop budget, scroll rate, chunk sizes |
 | 4 | Does host `$7FFD` banking work after cart init? (`memory.md`) | Whether a port may exceed 48K |

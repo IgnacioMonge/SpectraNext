@@ -228,6 +228,38 @@ static void test_failed_open_takes_no_slot(void)
     assert(fake_rom_drained());
 }
 
+static void test_seek_uses_signed_dehl_and_returns_position(void)
+{
+    uint32_t position = 0;
+
+    reset();
+    {
+        struct rom_step o = { 0 };
+        o.addr = ROM_OPEN;
+        o.out_a = 5;
+        fake_rom_expect(o);
+        assert(spxf_open(path, SPXF_RDWR, 0) == 5);
+    }
+    {
+        struct rom_step s = { 0 };
+        s.addr = ROM_LSEEK;
+        s.check_a = 1;
+        s.want_a = 5;
+        s.check_bc = 1;
+        s.want_bc = SPXF_SEEK_END;
+        s.check_de = 1;
+        s.want_de = 0xFFFFu;
+        s.check_hl = 1;
+        s.want_hl = 0xFFE0u;              /* signed offset -32 */
+        s.out_de = 0x0001u;
+        s.out_hl = 0x2345u;
+        fake_rom_expect(s);
+        assert(spxf_seek(5, -32, SPXF_SEEK_END, &position) == SPXN_OK);
+        assert(position == 0x00012345u);
+    }
+    assert(fake_rom_drained());
+}
+
 static void test_mkdir_uses_path_in_hl(void)
 {
     reset();
@@ -338,6 +370,9 @@ static void test_argument_and_namespace_guards(void)
     assert(spxf_read(99, buf, 32768u) == SPXN_EINVAL);
     assert(spxf_write(99, buf, 32768u) == SPXN_EINVAL);
     assert(spxf_read(99, 0, 1) == SPXN_EINVAL);
+    assert(spxf_seek(99, 0, SPXF_SEEK_SET, 0) == SPXN_EINVAL);
+    assert(spxf_seek(99, 0, 3, (uint32_t *)buf) == SPXN_EINVAL);
+    assert(spxf_seek(99, 0, SPXF_SEEK_SET, (uint32_t *)buf) == SPXF_EBADF);
     assert(spxf_readdir(99, buf) == SPXF_EBADF);
     assert(spxf_stat(path, 0, (uint8_t *)buf) == SPXN_EINVAL);
     assert(spxf_stat(path, (struct spxf_stat *)buf, 0) == SPXN_EINVAL);
@@ -370,6 +405,7 @@ int main(void)
     test_open_passes_full_flags_and_mode();
     test_read_uses_de_and_write_uses_hl();
     test_short_write_is_reported();
+    test_seek_uses_signed_dehl_and_returns_position();
     test_handle_budget();
     test_close_all_and_unknown_handle();
     test_stat_decodes_size_and_mtime();

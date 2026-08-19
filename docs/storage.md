@@ -41,7 +41,7 @@ Carry set = error, code in `A`. Invoke through `HLCALL` (`$3FFA`), or
 | `CHMOD` | `$3EC6` | `HL` = path, `DE` = file mode | — |
 | `READ` | `$3EC9` | `A` = fd, **`DE`** = buffer, `BC` = max | `BC` = bytes read |
 | `WRITE` | `$3ECC` | `A` = fd, **`HL`** = buffer, `BC` = len | `BC` = bytes written |
-| `LSEEK` | `$3ECF` | `A` = fd, offset/whence **unverified** | — |
+| `LSEEK` | `$3ECF` | `A` = fd, `C` = `SEEK_SET`/`CUR`/`END`, signed offset in `DEHL` | resulting position in `DEHL` |
 | `VCLOSE` | `$3ED2` | `A` = fd | — |
 | `VPOLL` | `$3ED5` | **unverified** | — |
 | `READDIR` | `$3ED8` | `A` = dir handle, `DE` = 256-byte buffer | NUL filename at `(DE)` |
@@ -55,6 +55,14 @@ Carry set = error, code in `A`. Invoke through `HLCALL` (`$3FFA`), or
 
 `READ` takes the buffer in `DE`; `WRITE` takes it in `HL`. Not a typo.
 A shim that passes one pointer to both is wrong on one of them.
+
+`LSEEK` uses `C=0/1/2` for `SEEK_SET`/`SEEK_CUR`/`SEEK_END`. Its
+32-bit signed input is `DEHL`, and the successful resulting position is
+returned in `DEHL`. This is bound by the canonical ROM source and by the
+stock ROM image used here: XFS module page `$0C` vectors `$2037` to `$24F1`,
+whose handler marshals those registers into `XFS_CMD_LSEEK` (`$10`). The local
+XFS task/emulator implementation dispatches that command and implements all
+three origins. Physical-controller execution remains a product gate.
 
 `$3EF0` (`SPECTRANEXT`, `cart.md`) is the slot after `RESALLOC`. Both
 tables come from the same jump table; nothing sits between them.
@@ -145,10 +153,10 @@ Read the flag from the SDK header rather than reusing `S_IFREG`.
 
 ## Ours
 
-`driver/spxf.c` implements this surface: slot selection, open, read, write, close,
-unlink, mkdir, commit, stat and directory iteration, plus a combined file/dir
-handle count so a fifth open is refused here rather than by the ROM, and
-`spxf_close_all()` for a clean exit.
+`driver/spxf.c` implements this surface: slot selection, open, read, write,
+32-bit seek, close, unlink, mkdir, commit, stat and directory iteration, plus a
+combined file/dir handle count so a fifth open is refused here rather than by
+the ROM, and `spxf_close_all()` for a clean exit.
 Host tests assert on the registers, because a shim that passes the buffer
 in DE to `WRITE` compiles and looks right.
 
@@ -163,6 +171,11 @@ never hand an arbitrary descriptor from another owner to `VCLOSE` or
 
 `spxf_open_raw()` remains for proof code: it hands `DE` to the ROM untouched
 and clears `BC`. Normal code uses `spxf_open()`.
+
+`spxf_seek()` keeps the signed offset separate from the returned position. It
+passes the full `DEHL` value through `IXCALL` and reports the new unsigned
+position through caller-owned storage, so no valid position aliases a negative
+driver error.
 
 `READDIR` is not esxDOS-compatible. It copies one NUL-terminated filename
 and can copy up to 255 characters. Consumers must provide 256 bytes or use a
