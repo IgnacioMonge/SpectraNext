@@ -28,6 +28,7 @@ SpectraNext/
     spxmount_rom.asm  special IX-argument MOUNT bridge
     spxinfo.c      optional controller identity/debug information
     spxtls.c       optional hostname-safe TLS 1.2 client on port 443
+    spxengine.c    optional controller engine calls (JSONPath, XPath)
     adapters/      driver-owned compatibility seams
     proof/         hardware proof program
   tools/dev.py     Windows/Linux/macOS development entry point

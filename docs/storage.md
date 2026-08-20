@@ -192,6 +192,12 @@ carry/zero, then calls `PAGEOUT`. It adds no bytes unless `spxmount.c` is linked
 Carry becomes `SPXN_EROM`; zero without carry means an unknown protocol and
 becomes `SPXN_ENOTSUP`. Mounting never changes the current slot implicitly.
 
+Controller engine calls read their input through an explicit `N:path` mount
+prefix but always create their output in RAM XFS. The output argument therefore
+has no mount prefix and is independent of the current `$3F6F` slot. Select slot
+0 before opening that result through `spxf`; engine output is temporary until a
+caller explicitly commits it.
+
 `READDIR` is not esxDOS-compatible. It copies one NUL-terminated filename
 and can copy up to 255 characters. Consumers must provide 256 bytes or use a
 bounded compatibility adapter that receives into its own scratch buffer.

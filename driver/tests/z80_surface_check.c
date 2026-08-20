@@ -12,9 +12,10 @@
 #include "../spxmount.h"
 #include "../spxinfo.h"
 #include "../spxtls.h"
+#include "../spxengine.h"
 
-#if SPXN_API_VERSION_MAJOR != 0u || SPXN_API_VERSION_MINOR != 4u || \
-    SPXN_API_VERSION_PATCH != 0u || SPXN_API_VERSION != 0x000400UL
+#if SPXN_API_VERSION_MAJOR != 0u || SPXN_API_VERSION_MINOR != 5u || \
+    SPXN_API_VERSION_PATCH != 0u || SPXN_API_VERSION != 0x000500UL
 #error unexpected public API version
 #endif
 
@@ -42,6 +43,8 @@ int main(void)
     result = (int16_t)(result + spxmount_unmount(4u));
     result = (int16_t)(result + spxinfo_read(&info));
     result = (int16_t)(result + spxtls_connect("example.com"));
+    result = (int16_t)(result + spxengine_call("0:input.json", "output.bin",
+                                              "jsonpath $.answer"));
     result = (int16_t)(result + spxn_rom_error());
     return (int)result;
 }

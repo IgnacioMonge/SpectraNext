@@ -360,6 +360,23 @@ HTTP request through the controller's TLS 1.2 offload and requires a decrypted
 certificate validation, SEND/POLL/RECV and close as one bounded path; it does
 not weaken raw `spxn_connect()` or enable TLS on any other port.
 
+### Controller-engine proof
+
+The optional engine API has one local-XFS JSONPath proof:
+
+```
+cd driver
+make engine-proof
+cd ..
+tools/dev deploy driver/build/engine-proof.tap --name ENGP.tap
+```
+
+It creates `engine-in.json` on slot 0, invokes operation 6 with
+`jsonpath $.answer`, reads the controller-generated binary result from RAM XFS
+and requires the scalar value `42`. It deletes both temporary files before
+returning. FuseX is useful for this path; physical hardware is the binding
+mailbox, XFS and engine proof.
+
 ## `spx` and GDB
 
 `spx` uses USB CDC on hardware and TCP against FuseX. Hardware USB is outside

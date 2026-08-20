@@ -69,6 +69,14 @@ The ROM copies the three arguments into the controller mailbox before
 issuing the command, which caps them: 128 bytes from `HL`, 128 from
 `DE`, 256 from `BC`.
 
+`driver/spxengine.c` exposes this as the optional zero-copy
+`spxengine_call(input, output, operation)` API. It validates the mount-prefixed
+input path and all three mailbox bounds before entering the ROM. The raw
+controller errors remain available through `spxn_rom_error()`; the public
+return value translates them into the disjoint `SPXENGINE_*` range `-30..-36`.
+Use `"jsonpath $.field"` for JSONPath; the generic operation string avoids a
+resident 256-byte concatenation buffer and permits other controller engines.
+
 Op 7 is not vendor-documented; its shape is disassembly only. The
 Launcher uses it for the banner it prints as `FuseX: OK`.
 `driver/spxinfo.c` exposes it as an optional raw diagnostic surface: a status

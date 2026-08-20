@@ -118,6 +118,12 @@ before the reserved port-443 connect so SNI and certificate validation use the
 same name. Successful connections reuse `spxn_poll/send/recv/close`; raw
 `spxn_connect()` continues to reject 443 and 22.
 
+`spxengine.c` is an optional controller-compute extension. Its zero-copy
+`spxengine_call()` validates the fixed ROM mailbox bounds and forwards input
+path, output path and argv-shaped operation through `$3EF0` operation 6.
+JSONPath therefore costs no parser, result tree or 256-byte command buffer on
+the Z80; applications pay only for the wrapper when they select it.
+
 The compatibility adapter deliberately owns one live file-or-directory handle.
 Opening another closes the previous handle first. Absolute seek uses the
 native ROM `LSEEK` ABI (`A=fd`, `C=SEEK_SET`, `DEHL=offset`) and therefore
@@ -441,7 +447,7 @@ Do not link `libsocket` in v0. The body is an ASM jump-table shim.
 `spxn.h` publishes `SPXN_API_VERSION_MAJOR`, `_MINOR`, `_PATCH`, and the packed
 `SPXN_API_VERSION` (`0xMMmmpp`). Major changes may break declarations or
 semantics; minor changes only add backward-compatible surface; patches preserve both. The
-current contract is **0.4.0**. Source files remain selectively linkable: DNS
+current contract is **0.5.0**. Source files remain selectively linkable: DNS
 is `spxresolve.c`, not part of the TCP state machine.
 
 ```
@@ -459,6 +465,7 @@ driver/
   spxmount_rom.asm  IX-argument MOUNT bridge, linked only with spxmount
   spxinfo.c       optional raw controller identity/debug API
   spxtls.c        optional hostname-safe TLS 1.2 client API
+  spxengine.c     optional controller engine-call API
   adapters/       compact compatibility seams owned by this driver
   console.asm     $043B console for the proof TAP
   tests/          host tests with a scripted ROM

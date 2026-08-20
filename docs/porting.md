@@ -65,6 +65,9 @@ rest are properties the tree must already satisfy.
 10. Destination 22 is rejected. Raw TCP also rejects 443; consumers that
     explicitly need TLS use `spxtls_connect(hostname)` and the normal stream
     calls after it succeeds.
+11. For JSON APIs, prefer `spxengine_call()` with a `jsonpath ...` operation
+    over linking a Z80 JSON parser. Its input is an `N:path` file and its output
+    is a temporary file on RAM XFS.
 
 ## Storage migration recipe
 
