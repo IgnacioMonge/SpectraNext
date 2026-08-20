@@ -50,6 +50,7 @@ int16_t spxudp_poll(struct spxudp_socket *socket) SPXN_FASTCALL
     if (!socket) return SPXN_EINVAL;
     if (!socket->open) return SPXN_EBADSTATE;
 
+    socket->poll_in = 0u;
     spxn_regs.a = socket->fd;
     flags = spxn_rom_hlcall(ROM_POLLFD);
     if (flags & ROM_CARRY) return SPXN_EROM;

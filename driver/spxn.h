@@ -15,12 +15,13 @@
 #include <stdint.h>
 
 /* Public source/API contract. Increment MAJOR for incompatible declarations,
-   MINOR for backward-compatible surface additions, PATCH for fixes. */
+   MINOR for backward-compatible surface additions, PATCH for fixes that
+   restore the documented semantics without changing declarations. */
 #define SPXN_API_VERSION_MAJOR 0u
 #define SPXN_API_VERSION_MINOR 7u
-#define SPXN_API_VERSION_PATCH 0u
+#define SPXN_API_VERSION_PATCH 1u
 /* Packed as 0xMMmmpp: major, minor, patch. */
-#define SPXN_API_VERSION 0x000700UL
+#define SPXN_API_VERSION 0x000701UL
 
 #ifdef SPXN_HOST
 #define SPXN_CALLEE
@@ -80,15 +81,16 @@ int16_t spxn_listen(uint16_t port) SPXN_FASTCALL;
 int16_t spxn_accept(void);
 
 /* Listening or connected sockets: 0 when idle, else flag bits, else SPXN_*.
-   POLLCON is observable but does not by itself create a connected state. */
+   POLLCON is observable but does not by itself create a connected state.
+   Every call replaces any prior POLLIN receive grant. */
 int16_t spxn_poll(void);
 
 /* Returns bytes sent, 0..len. A short send is success, not an error:
    the caller sends the remainder. */
 int16_t spxn_send(const void *buf, uint16_t len) SPXN_CALLEE;
 
-/* Returns bytes received. Only after poll() reported SPXN_POLLIN, else
-   SPXN_EPOLLIN: the ROM's RECV blocks. One poll permits one recv. */
+/* Returns bytes received. Only after the latest poll() reported SPXN_POLLIN,
+   else SPXN_EPOLLIN: the ROM's RECV blocks. One POLLIN permits one recv. */
 int16_t spxn_recv(void *buf, uint16_t max) SPXN_CALLEE;
 
 /* Valid from every state, including CLOSED. */

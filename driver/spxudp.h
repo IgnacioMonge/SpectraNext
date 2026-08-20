@@ -40,7 +40,8 @@ int16_t spxudp_sendto(struct spxudp_socket *socket, const void *buffer,
                       uint16_t length,
                       const struct spxudp_endpoint *destination) SPXN_CALLEE;
 
-/* Returns 0 when idle or SPXN_POLL* bits. One POLLIN permits one recvfrom. */
+/* Returns 0 when idle or SPXN_POLL* bits. Every call replaces any prior
+   receive grant; one POLLIN permits one recvfrom. */
 int16_t spxudp_poll(struct spxudp_socket *socket) SPXN_FASTCALL;
 
 int16_t spxudp_recvfrom(struct spxudp_socket *socket, void *buffer,

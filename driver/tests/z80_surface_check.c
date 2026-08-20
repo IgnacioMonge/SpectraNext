@@ -15,7 +15,7 @@
 #include "../spxengine.h"
 
 #if SPXN_API_VERSION_MAJOR != 0u || SPXN_API_VERSION_MINOR != 7u || \
-    SPXN_API_VERSION_PATCH != 0u || SPXN_API_VERSION != 0x000700UL
+    SPXN_API_VERSION_PATCH != 1u || SPXN_API_VERSION != 0x000701UL
 #error unexpected public API version
 #endif
 

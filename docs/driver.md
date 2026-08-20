@@ -438,8 +438,9 @@ not use `$3EF0` op 5 here.
 `poll` returns `0` if idle, or the wiki flag bits (`POLLCON=1`,
 `POLLHUP=2`, `POLLIN=4`, `POLLNVAL=128`), or a negative `SPXN_*`.
 It polls the listener in `LISTENING` for diagnostics and the connection fd in
-`CONNECTED`. Only connected `POLLIN` grants one `recv`; listener flags never
-do.
+`CONNECTED`. Only connected `POLLIN` from the latest `poll` grants one `recv`;
+idle, error, or flags without `POLLIN` revoke an earlier unused grant. Listener
+flags never grant one.
 
 `send` / `recv` return the byte count (`0…len`, with `len <= 32767`) or a
 negative `SPXN_*`.
@@ -450,8 +451,10 @@ Do not link `libsocket` in v0. The body is an ASM jump-table shim.
 
 `spxn.h` publishes `SPXN_API_VERSION_MAJOR`, `_MINOR`, `_PATCH`, and the packed
 `SPXN_API_VERSION` (`0xMMmmpp`). Major changes may break declarations or
-semantics; minor changes only add backward-compatible surface; patches preserve both. The
-current contract is **0.7.0**, for firmware `0.9-6fc153a3` or later. Source files remain selectively linkable: DNS
+intended semantics; minor changes only add backward-compatible surface; patches
+preserve declarations and may correct behavior that violated the documented
+semantics. The
+current contract is **0.7.1**, for firmware `0.9-6fc153a3` or later. Source files remain selectively linkable: DNS
 is `spxresolve.c`, not part of the TCP state machine.
 
 ```

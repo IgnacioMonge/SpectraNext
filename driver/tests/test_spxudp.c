@@ -47,6 +47,49 @@ static void test_udp_register_contract_and_poll_gate(void)
     fake_rom_expect(step);
 
     step = (struct rom_step){0};
+    step.addr = ROM_POLLFD;
+    step.check_a = 1u;
+    step.want_a = 0x31u;
+    step.zero = 1u;
+    fake_rom_expect(step);
+
+    step = (struct rom_step){0};
+    step.addr = ROM_POLLFD;
+    step.check_a = 1u;
+    step.want_a = 0x31u;
+    step.out_bc = SPXN_POLLIN;
+    fake_rom_expect(step);
+
+    step = (struct rom_step){0};
+    step.addr = ROM_POLLFD;
+    step.check_a = 1u;
+    step.want_a = 0x31u;
+    step.carry = 1u;
+    step.out_a = 0xFFu;
+    fake_rom_expect(step);
+
+    step = (struct rom_step){0};
+    step.addr = ROM_POLLFD;
+    step.check_a = 1u;
+    step.want_a = 0x31u;
+    step.out_bc = SPXN_POLLIN;
+    fake_rom_expect(step);
+
+    step = (struct rom_step){0};
+    step.addr = ROM_POLLFD;
+    step.check_a = 1u;
+    step.want_a = 0x31u;
+    step.out_bc = SPXN_POLLHUP;
+    fake_rom_expect(step);
+
+    step = (struct rom_step){0};
+    step.addr = ROM_POLLFD;
+    step.check_a = 1u;
+    step.want_a = 0x31u;
+    step.out_bc = SPXN_POLLIN;
+    fake_rom_expect(step);
+
+    step = (struct rom_step){0};
     step.addr = ROM_RECVFROM;
     step.check_a = 1u;
     step.want_a = 0x31u;
@@ -71,6 +114,18 @@ static void test_udp_register_contract_and_poll_gate(void)
     assert(spxudp_recvfrom(&socket, buffer, sizeof buffer, &endpoint) ==
            SPXN_EPOLLIN);
     assert(spxudp_poll(&socket) == 0);
+    assert(spxudp_poll(&socket) == SPXN_POLLIN);
+    assert(spxudp_poll(&socket) == 0);
+    assert(spxudp_recvfrom(&socket, buffer, sizeof buffer, &endpoint) ==
+           SPXN_EPOLLIN);
+    assert(spxudp_poll(&socket) == SPXN_POLLIN);
+    assert(spxudp_poll(&socket) == SPXN_EROM);
+    assert(spxudp_recvfrom(&socket, buffer, sizeof buffer, &endpoint) ==
+           SPXN_EPOLLIN);
+    assert(spxudp_poll(&socket) == SPXN_POLLIN);
+    assert(spxudp_poll(&socket) == SPXN_POLLHUP);
+    assert(spxudp_recvfrom(&socket, buffer, sizeof buffer, &endpoint) ==
+           SPXN_EPOLLIN);
     assert(spxudp_poll(&socket) == SPXN_POLLIN);
     assert(spxudp_recvfrom(&socket, buffer, sizeof buffer, &endpoint) == 48);
     spxudp_close(&socket);

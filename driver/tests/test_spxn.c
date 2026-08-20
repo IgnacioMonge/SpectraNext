@@ -129,6 +129,9 @@ static void test_poll_idle_and_flags(void)
     expect(ROM_CONNECT, 0, 0, 0);
     assert(spxn_connect(ip, 6667) == SPXN_OK);
 
+    expect(ROM_POLLFD, 0, 0, SPXN_POLLIN);
+    assert(spxn_poll() == SPXN_POLLIN);
+
     struct rom_step idle = { 0 };
     idle.addr = ROM_POLLFD;
     idle.zero = 1;
@@ -136,11 +139,30 @@ static void test_poll_idle_and_flags(void)
     fake_rom_expect(idle);
     assert(spxn_poll() == 0);
 
+    char buf[4];
+    assert(spxn_recv(buf, sizeof buf) == SPXN_EPOLLIN);
+
+    expect(ROM_POLLFD, 0, 0, SPXN_POLLIN);
+    assert(spxn_poll() == SPXN_POLLIN);
+
+    struct rom_step failed = { 0 };
+    failed.addr = ROM_POLLFD;
+    failed.carry = 1;
+    failed.out_a = 0xFF;
+    fake_rom_expect(failed);
+    assert(spxn_poll() == SPXN_EROM);
+    assert(spxn_recv(buf, sizeof buf) == SPXN_EPOLLIN);
+
+    expect(ROM_POLLFD, 0, 0, SPXN_POLLIN);
+    assert(spxn_poll() == SPXN_POLLIN);
+    expect(ROM_POLLFD, 0, 0, SPXN_POLLHUP);
+    assert(spxn_poll() == SPXN_POLLHUP);
+    assert(spxn_recv(buf, sizeof buf) == SPXN_EPOLLIN);
+
     /* Data and hangup together: drain first, then treat the hangup. */
     expect(ROM_POLLFD, 0, 0, SPXN_POLLIN | SPXN_POLLHUP);
     assert(spxn_poll() == (SPXN_POLLIN | SPXN_POLLHUP));
 
-    char buf[4];
     expect(ROM_RECV, 0, 0, 4);
     assert(spxn_recv(buf, sizeof buf) == 4);
 

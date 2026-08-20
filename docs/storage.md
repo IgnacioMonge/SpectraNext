@@ -140,6 +140,9 @@ Read the flag from the SDK header rather than reusing `S_IFREG`.
 
 ## Limits and rules
 
+- Before the first `spxf_*` call, the consumer must establish
+  `spxn_detect() == 1`. The VFS surface assumes the supported cartridge and
+  does not repeat detection on every operation.
 - Four VFS handles open at once (`cart.md`). Files and directories
   share that budget.
 - Four mount slots, 0–3. Slot 0 is `xfs://ram/` at boot.

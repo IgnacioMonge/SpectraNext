@@ -1,4 +1,5 @@
-serve/app.tap
+serve/*.tap
+!serve/ok.tap
 serve/tnfs-write-test.txt
 serve/desde-spectrum.zx
 serve/boot.zx
@@ -7,16 +8,8 @@ serve/spxn-regdump.bin
 serve/spxn-accept.bin
 serve/spxn-accept-return.bin
 serve/spxn-accept-data.bin
-serve/MOUNTP.tap
-serve/INFOP.tap
-serve/TLSP.tap
-serve/ENGP.tap
-serve/VFSP.tap
-serve/SEEKP.tap
-serve/RNP.tap
 serve/DEMOAPP1.DAT
 serve/DEMOAPP1.OVL
-serve/DEMOAPP1.tap
 serve/SJCP.BIN
 serve/SJINST.ZX
 serve/SJPK.BIN

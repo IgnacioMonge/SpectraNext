@@ -9,6 +9,8 @@
  *
  * Every call returns with the cart paged out. Buffers must live in
  * Spectrum RAM ($4000+), never in the cart window $0000-$3FFF.
+ * The consumer must establish spxn_detect() == 1 before its first spxf_*
+ * call. This surface assumes the supported cart and does not detect per call.
  */
 
 #ifndef SPXF_H

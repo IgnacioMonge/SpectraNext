@@ -21,8 +21,8 @@ static uint8_t conn_fd;
 static uint8_t have_listen;
 static uint8_t have_conn;
 
-/* One poll permits one recv. Cleared when used, so a caller cannot poll
-   once and then read blindly for ever. */
+/* The latest successful POLLIN poll permits one recv. Cleared by every
+   later poll and when used, so stale readiness cannot authorize RECV. */
 static uint8_t poll_in;
 
 #if defined(SPXN_ACCEPT_PROOF) || defined(SPXN_ACCEPT_DATA_PROOF)
@@ -187,6 +187,7 @@ int16_t spxn_poll(void)
     else if (state == ST_CONNECTED) fd = conn_fd;
     else return SPXN_EBADSTATE;
 
+    poll_in = 0;
     spxn_regs.a = fd;
     flags = spxn_rom_hlcall(ROM_POLLFD);
     if (rom_failed(flags)) return SPXN_EROM;
