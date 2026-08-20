@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Bind the special MOUNT paging/IX ABI in a linked Z80 artifact."""
+
+import argparse
+from pathlib import Path
+import re
+
+
+def symbol(text, name):
+    match = re.search(
+        r"^%s\s*=\s*\$([0-9A-Fa-f]+)" % re.escape(name), text, re.M
+    )
+    if not match:
+        raise SystemExit("[ERR] mount symbol %s missing" % name)
+    return int(match.group(1), 16)
+
+
+def require(condition, message):
+    if not condition:
+        raise SystemExit("[ERR] " + message)
+
+
+def call(address):
+    return bytes((0xCD, address & 0xFF, address >> 8))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--map", required=True)
+    parser.add_argument("--bin", required=True)
+    args = parser.parse_args()
+
+    map_text = Path(args.map).read_text(encoding="utf-8", errors="replace")
+    image = Path(args.bin).read_bytes()
+    image_head = symbol(map_text, "__CODE_head")
+    start = symbol(map_text, "_spxmount_rom_mount") - image_head
+    end = symbol(map_text, "__code_user_tail") - image_head
+    require(0 <= start < end <= len(image), "mount bridge range invalid")
+    bridge = image[start:end]
+
+    regs = symbol(map_text, "_spxn_regs")
+    last_error = symbol(map_text, "_spxn_rom_last_error")
+    sequence = (
+        b"\xFD\xE5\xDD\xE5"              # push iy / push ix
+        b"\xE5\xDD\xE1"                  # caller HL -> IX descriptor
+        + bytes((0x3A, regs & 0xFF, regs >> 8))
+        + call(0x3FF9)                        # PAGEIN
+        + call(0x3EA8)                        # raw MOUNT, IX preserved
+        + b"\xF5" + call(0x007C) + b"\xF1"  # preserve flags, PAGEOUT
+    )
+    require(bridge.startswith(sequence),
+            "MOUNT must preserve IX/IY, page in, call raw MOUNT and page out")
+    require(bytes((0x32, last_error & 0xFF, last_error >> 8)) in bridge,
+            "MOUNT carry must update the shared ROM diagnostic byte")
+    require(bridge.endswith(b"\xDD\xE1\xFD\xE1\xC9"),
+            "MOUNT bridge must restore IX/IY and return")
+
+    print("mount artifact invariants hold")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

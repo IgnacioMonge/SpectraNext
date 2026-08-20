@@ -7,6 +7,7 @@
  */
 
 #include "fake_rom.h"
+#include "../spxmount_rom.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -108,6 +109,14 @@ uint8_t spxn_rom_hlcall(uint16_t addr)
 uint8_t spxn_rom_ixcall(uint16_t addr)
 {
     return run(addr, "IXCALL");
+}
+
+uint8_t spxmount_rom_mount(const struct spxmount_spec *spec)
+{
+    /* Make the special IX argument observable through the existing scripted
+       register checks. The target bridge carries it in IX on real Z80. */
+    spxn_regs.hl = (uint16_t)(uintptr_t)spec;
+    return run(ROM_MOUNT, "MOUNT");
 }
 
 int16_t spxn_rom_detect(void)

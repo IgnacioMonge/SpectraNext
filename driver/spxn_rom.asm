@@ -13,6 +13,7 @@ PUBLIC _spxn_rom_hlcall
 PUBLIC _spxn_rom_ixcall
 PUBLIC _spxn_rom_detect
 PUBLIC _spxn_rom_error
+PUBLIC _spxn_rom_last_error
 PUBLIC _spxn_regs
 
 IFDEF SPXN_ROM_PROOF
@@ -240,5 +241,6 @@ IFDEF SPXN_ROM_PROOF
 dumpbuf:
     defs 2
 ENDIF
+_spxn_rom_last_error:
 last_error:
     defs 1

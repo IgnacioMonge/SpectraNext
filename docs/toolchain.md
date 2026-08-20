@@ -12,6 +12,9 @@ commands do not belong in build instructions.
 - Hardware delivery is Wi-Fi pull: TNFS first, HTTP as a read-only fallback.
 - FuseX and `spx` are host-side conveniences. They do not change the hardware
   safety rule.
+- Do not use the NMI menu's `Add and remove ROM modules` as cleanup. A measured
+  removal erased the complete 16 KiB flash sector and adjacent modules; test
+  ROM edits only on a disposable FuseX image.
 
 ## One entry point
 
@@ -95,6 +98,11 @@ For SDK CMake projects, `spectranext_sdk_init()` must run before `project()`.
 `spectranext_add_extra_outputs(name)` adds upload and autoboot targets.
 
 ## Build and deploy
+
+At driver level, `make` (alias `make check`) is reproducible and offline: host
+tests plus adapter and Z80 link gates. `make proof` additionally discovers or
+accepts `COLLECTOR` and builds `driver/build/proof.tap`; the ACCEPT proofs are
+separate explicit targets.
 
 Build host tests and the standalone TAP:
 
@@ -255,48 +263,26 @@ snapshots to the TNFS-served `spxn-regdump.bin`, then stops without calling ROM
 `CLOSE` or `ACCEPT`. This binds the register observation; the separate
 accepted-fd proof below binds the data path.
 
-### Completed one-shot ROM `ACCEPT` discriminator
+### Closed `ACCEPT` proofs
 
-This separate unsafe TAP completed the Windows-hosted return/non-return
-decision recorded in `status.md`. Do not run it again or vary its timing.
-The later bounded proof completed the accepted-fd measurement, so normal
-`spxn_accept()` now uses the ROM implementation.
+The separate unsafe TAP and the later bounded accepted-fd TAP completed the
+return and data-path decisions recorded in `status.md`. Do not run either on
+hardware or vary timing; normal `spxn_accept()` now uses ROM `ACCEPT`.
 
-The artifact may still be rebuilt for host audit only:
+The artifacts may be rebuilt for host audit only:
 
 ```
 tools/dev doctor
 tools/dev build-accept
+tools/dev build-accept-data
 ```
 
-`build-accept` must end with `accept artifact gates hold`. That check requires
-the production listen path and proof-only fd accessor, rejects an `$3F14` gate,
-keeps the trace above `$3FFF`, and verifies the built LIVE-to-`ACCEPT` paging,
-IFF2, yellow marker, fd load, and call sequence. Do not deploy the resulting
-unsafe TAP again.
-
-Measured outcome: public listener fd `$16`, bank `$15`, PRE `IR=$00 SR=$14`,
-connect-back on the first attempt, then blue→green→red. Green proves HLCALL
-`ACCEPT` returned after LIVE `IR.CON/SR=$17`. Red occurred afterward because
-the second VFS save failed to replace the PRE trace; carry/A were unknown until
-the bounded data-path proof below.
-
-### Completed bounded accepted-fd run
-
-The completed audit sequence was:
-
-```
-tools\dev.cmd doctor
-tools\dev.cmd build-accept-data
-tools\dev.cmd deploy driver\build\accept-data-proof.tap
-tools\dev.cmd accept-data-proof
-```
-
-After stale diagnostic peers were removed and the cart power-cycled, the host
-connected on its first attempt, sent `Q`, received `R`, and validated both
-result files. They record listener fd `$16`, accepted fd `$17`, `POLLIN=$04`,
-RECV count 1/`Q`, and SEND count 1. Border: blue→yellow→green. This proof is
-closed; rebuild it for host audit if needed, but do not repeat it on hardware.
+`build-accept` must end with `accept artifact gates hold`; its static checks
+cover the production listen path, proof-only accessor, paging/IFF2, fd load,
+and sole `HLCALL ACCEPT`. The bounded artifact checks the same ROM call and
+accepted-fd data path. Hardware recorded listener `$16` → accepted `$17`,
+`POLLIN=$04`, `RECV` `Q`, and `SEND` `R` (blue→yellow→green). The one-shot
+run's later red was only a failed trace overwrite; carry/A were unknown there.
 
 ## FuseX
 
@@ -321,6 +307,23 @@ have no cart attached, so the complete ROM path runs on hardware only.
 The Windows-only unattended runner and UI injection helpers
 (`fusex_run.ps1`, `fusex_key.ps1`, `fusex_click.ps1`, and
 `fusex_shot.ps1`) remain diagnostic utilities, not part of the portable loop.
+
+### Mount-management proof
+
+The optional mount API has its own bounded artifact:
+
+```
+cd driver
+make mount-proof
+cd ..
+tools/dev deploy driver/build/mount-proof.tap --name MOUNTP.tap
+```
+
+Before running it, slot 0 must already contain the normal `xfs://ram/` mount.
+The proof owns only slot 3. Load `MOUNTP.tap`; success ends with `PASS` after
+`HTTPS MOUNT S3`, remote open/read, local slot-0 directory access and
+`UNMOUNT S3`. FuseX exercises the same ROM-facing API; final acceptance is one
+run on stable physical firmware.
 
 ## `spx` and GDB
 

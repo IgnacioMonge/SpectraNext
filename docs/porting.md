@@ -24,7 +24,7 @@ Nothing else is a target.
 | RX ring fed by polling a UART port | `POLLFD` then `RECV` | Ring can stay as the parser's buffer, fed by `RECV` |
 | "one send writes the whole buffer" | `SEND` returns `0…len`; zero is backpressure | Link `spxn_stream.c`, provide `spxn_send_idle()`, and call bounded `spxn_send_all()` |
 | Blocking-free reads | `RECV` and `ACCEPT` block until their events occur | Poll before `RECV`; call `ACCEPT` only when ready to wait for a peer |
-| SNTP over the modem (`AT+CIPSNTP*`) | No time syscall. Link `spxtime.c` + `spxudp.c` and call `spxtime_sntp()` before the session socket opens | Driver returns UTC; product supplies server, scratch, timeout, idle hook, result application, and any civil-time policy |
+| SNTP over the modem (`AT+CIPSNTP*`) | No time syscall. Link `spxtime.c` + `spxudp.c` + `spxresolve.c` and call `spxtime_sntp()` before the session socket opens | Driver returns UTC; product supplies server, scratch, timeout, idle hook, result application, and any civil-time policy |
 | esxDOS / NextZXOS RTC via `RST 8` | Same. No RTC is exposed to the Z80 | Same |
 | Own NMI handler | Forbidden. Magic is their NMI | Treat NMI as a hard pause |
 | 128K RAM banks | Assume unavailable (`memory.md`) | 48K budget only |
@@ -274,24 +274,14 @@ A tree is ready for a Spectranext build when all of these are true:
 - [ ] No own NMI handler, no ISR-time network or file calls
 - [ ] Plaintext port on the peer side (or 443 TLS, once supported)
 
-## Sibling consumer trees
+## Consumer-tree boundary
 
-Assessed 2026-08-19. Consumer seams remain product-family specific; reusable
-network, UDP, time and native VFS mechanisms stay in this repository.
-
-| Tree | Verdict | Seam it already has | What the backend must supply |
-| --- | --- | --- | --- |
-| `Sampleport` (Classic) | **Prototype integrated on `codex/spectranext-prototype`** | `transport/link.h`, cold network overlays, and the existing `esx_*` storage seam | Links all reusable sources and `adapters/sampleport_xfs.asm` through `SPXN_DIR`; FuseX has validated UTC SNTP, `/tz`, config persistence, MQTT, SAVE and LOAD. Product hardware validation and `/CFG` power-cycle durability remain open |
-| `sampleboard` (Classic) | **Not integrated** | Same broad family, but its exact current seam must be re-read before reuse | Reuse the driver mechanisms; do not assume the NetChess compatibility adapter or memory addresses without its own ABI/size proof |
-| `Samplechat` (IRC, Classic) | **Backend fits; build a seam first** | No `link.h`. Eight symbols in C: `uart_send_string`, `uart_send_line`, `uart_send_crlf`, `uart_drain_to_buffer`, `uart_drain_limit`, `esp_init`, `esp_at_cmd`, `esp_hard_cmd`. `asm/divmmc_uart.asm` is hardcoded in `ASM_SOURCES`, no backend variable | Second adapter over those eight. `_send_line` becomes `SEND` + CRLF in a loop; `_drain_to_buffer` becomes `POLLFD` + `RECV` into the existing 2 KB ring; `esp_init` becomes detect + status; `esp_at_cmd` / `esp_hard_cmd` become no-ops or `$3EF0`. Add `NET_BACKEND` to the Makefile as part of the work |
-| `sampleboard` / `Sampleport` **Next** artifacts | **No build** | — | `.nex`, banked RAM, sprites, Next UART. Different machine |
-| `App_chat-Next` | **No build** | — | Next-native by design: internal ESP over Next UART, banked history, one `.nex` |
-| `Sampleip` | **Skip** | — | Its product *is* AT-command Wi-Fi management. The cart has its own Wi-Fi UI and `$3EF0` ops 1–4. Nothing to back |
-| `BridgeZXadv` | **Not applicable** | — | Pushes files to an SD over Wi-Fi. This cart's disk is XFS and the documented path is pull |
-
-Integration order, and the limits on what may be edited inside a
-consumer tree, are in `driver.md`. The backend source stays in this
-tree; no tree gets its own copy of `spxn_*`.
+Consumer seams are product-family specific; reusable network, UDP, time and
+native VFS mechanisms stay in this repository. Assess each tree's actual seam
+before integration: do not assume a compatibility adapter, memory map, or
+Next artifact applies to another product. Integration order and the strict
+limits on edits inside a consumer tree are normative in `driver.md`; no tree
+gets its own copy of `spxn_*`.
 
 ## Closed binding measurements
 

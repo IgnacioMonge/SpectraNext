@@ -311,6 +311,75 @@ static void test_directory_calls_use_directory_close(void)
     assert(fake_rom_drained());
 }
 
+static void test_readdir_eof_is_stable_without_rom_error(void)
+{
+    char name[256];
+    int16_t result;
+
+    reset();
+    struct rom_step o = { 0 };
+    o.addr = ROM_OPENDIR;
+    o.out_a = 7;
+    fake_rom_expect(o);
+    assert(spxf_opendir(path) == 7);
+
+    struct rom_step r = { 0 };
+    r.addr = ROM_READDIR;
+    r.check_a = 1;
+    r.want_a = 7;
+    r.check_de = 1;
+    r.want_de = (uint16_t)(uintptr_t)name;
+    r.carry = 1;
+    r.out_a = ROM_ERR_EOF;
+    fake_rom_expect(r);
+    result = spxf_readdir(7, name);
+    assert(result == SPXF_EOF);
+
+    /* A later ROM failure replaces the shared diagnostic byte, but not the
+       already returned EOF classification. */
+    struct rom_step c = { 0 };
+    c.addr = ROM_CLOSEDIR;
+    c.check_a = 1;
+    c.want_a = 7;
+    c.carry = 1;
+    c.out_a = 0xFE;
+    fake_rom_expect(c);
+    assert(spxf_closedir(7) == SPXN_EROM);
+    assert(spxn_rom_error() == 0xFEu);
+    assert(result == SPXF_EOF);
+    assert(fake_rom_drained());
+}
+
+static void test_readdir_other_carry_is_rom_error(void)
+{
+    char name[256];
+
+    reset();
+    struct rom_step o = { 0 };
+    o.addr = ROM_OPENDIR;
+    o.out_a = 8;
+    fake_rom_expect(o);
+    assert(spxf_opendir(path) == 8);
+
+    struct rom_step r = { 0 };
+    r.addr = ROM_READDIR;
+    r.check_a = 1;
+    r.want_a = 8;
+    r.carry = 1;
+    r.out_a = 0x02;                    /* ENOENT, not EOF */
+    fake_rom_expect(r);
+    assert(spxf_readdir(8, name) == SPXN_EROM);
+    assert(spxn_rom_error() == 0x02u);
+
+    struct rom_step c = { 0 };
+    c.addr = ROM_CLOSEDIR;
+    c.check_a = 1;
+    c.want_a = 8;
+    fake_rom_expect(c);
+    assert(spxf_closedir(8) == SPXN_OK);
+    assert(fake_rom_drained());
+}
+
 static void test_file_and_directory_ids_may_match(void)
 {
     char byte = 0;
@@ -413,6 +482,8 @@ int main(void)
     test_commit_uses_the_flag();
     test_failed_open_takes_no_slot();
     test_directory_calls_use_directory_close();
+    test_readdir_eof_is_stable_without_rom_error();
+    test_readdir_other_carry_is_rom_error();
     test_file_and_directory_ids_may_match();
     test_argument_and_namespace_guards();
 

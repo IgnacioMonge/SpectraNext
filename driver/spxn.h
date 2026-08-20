@@ -14,6 +14,14 @@
 
 #include <stdint.h>
 
+/* Public source/API contract. Increment MAJOR for incompatible declarations,
+   MINOR for backward-compatible surface additions, PATCH for fixes. */
+#define SPXN_API_VERSION_MAJOR 0u
+#define SPXN_API_VERSION_MINOR 2u
+#define SPXN_API_VERSION_PATCH 0u
+/* Packed as 0xMMmmpp: major, minor, patch. */
+#define SPXN_API_VERSION 0x000200UL
+
 #ifdef SPXN_HOST
 #define SPXN_CALLEE
 #define SPXN_FASTCALL

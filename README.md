@@ -18,11 +18,14 @@ SpectraNext/
   docs/           cartridge contract
   driver/         backend source, host tests, and standalone proof TAP
     spxn.c         network state machine
+    spxresolve.c   standalone DNS resolver
     spxn_stream.c  bounded TCP send completion
     spxudp.c       caller-owned UDP transport
-    spxtime.c      SNTP-to-UTC service
+    spxtime.c      SNTP-to-UTC service (no TCP dependency)
     spxn_rom.asm   ROM jump-table bridge
     spxf.c         VFS backend
+    spxmount.c     optional XFS/HTTP(S)/TNFS mount management
+    spxmount_rom.asm  special IX-argument MOUNT bridge
     adapters/      driver-owned compatibility seams
     proof/         hardware proof program
   tools/dev.py     Windows/Linux/macOS development entry point

@@ -177,14 +177,35 @@ passes the full `DEHL` value through `IXCALL` and reports the new unsigned
 position through caller-owned storage, so no valid position aliases a negative
 driver error.
 
+`spxmount.c` is an optional mount-management surface. Its caller-owned
+`spxmount_spec` is the ROM's exact ten-byte sequence of protocol, host, path,
+user and password pointers. `spxmount_mount()` binds it to a slot without
+selecting that slot; `spxmount_unmount()` removes the binding. Empty optional
+fields are empty NUL strings, not NULL pointers. Applications should use slot 3
+for their HTTP(S), TNFS or other external resources and leave slot 0 as local
+XFS unless they explicitly own a different layout.
+
+`MOUNT` is the exception to the normal ROM bridge: it requires the descriptor
+in IX, while `IXCALL` itself consumes IX as the entry address. The separately
+linked `spxmount_rom.asm` therefore uses `PAGEIN`, calls raw `MOUNT`, preserves
+carry/zero, then calls `PAGEOUT`. It adds no bytes unless `spxmount.c` is linked.
+Carry becomes `SPXN_EROM`; zero without carry means an unknown protocol and
+becomes `SPXN_ENOTSUP`. Mounting never changes the current slot implicitly.
+
 `READDIR` is not esxDOS-compatible. It copies one NUL-terminated filename
 and can copy up to 255 characters. Consumers must provide 256 bytes or use a
 bounded compatibility adapter that receives into its own scratch buffer.
-The ROM reports end-of-directory with carry, so `spxf_readdir()` returns
-`SPXN_EROM`; inspect `spxn_rom_error()` when EOF must be distinguished from
-another VFS failure. Snapshot that byte immediately after `spxf_readdir()`:
-the next failing TCP, UDP, clock or VFS trampoline call replaces the shared
-last-error value.
+The ROM reports end-of-directory as carry with `A=$21`
+(`include/errno.inc`). `spxf_readdir()` classifies that result immediately as
+`SPXF_EOF`; other carry results remain
+`SPXN_EROM`. The caller therefore never depends on the transient shared
+`spxn_rom_error()` to terminate iteration. On either carry result the filename
+buffer is unspecified and must not be inspected.
+
+Build `driver/build/mount-proof.tap` with `make mount-proof`. Its bounded proof
+mounts the canonical HTTPS test tree in slot 3, reads one remote file, switches
+to the pre-existing local XFS in slot 0, iterates its root, unmounts slot 3 and
+restores slot 0. It never unmounts or rewrites slot 0.
 
 ## Not files
 

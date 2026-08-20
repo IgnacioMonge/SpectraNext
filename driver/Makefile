@@ -1,6 +1,8 @@
 # Spectranext comms backend and its proof TAP.
 #
-#   make            build/proof.tap
+#   make            deterministic host and target gates
+#   make proof      gates plus build/proof.tap
+#   make mount-proof gates plus the live mount proof TAP
 #   make run        emulator diagnostic only: build it and launch FuseX.
 #                   The binding ROM proof still runs on hardware
 #                   (docs/driver.md).
@@ -12,9 +14,12 @@ BUILD    := build
 TAP      := $(BUILD)/proof.tap
 ACCEPT_TAP := $(BUILD)/accept-proof.tap
 ACCEPT_DATA_TAP := $(BUILD)/accept-data-proof.tap
+MOUNT_TAP := $(BUILD)/mount-proof.tap
 ADAPTER_CHECK := $(BUILD)/adapter_check
 Z80_CHECK_BASE := $(BUILD)/z80-surface-check
 Z80_CHECK := $(Z80_CHECK_BASE)_CODE.bin
+Z80_TIME_CHECK_BASE := $(BUILD)/z80-time-check
+Z80_TIME_CHECK := $(Z80_TIME_CHECK_BASE)_CODE.bin
 
 ifeq ($(OS),Windows_NT)
 PYTHON   ?= python
@@ -36,40 +41,49 @@ COLLECTOR_D = $(word 4,$(COLLECTOR_PARTS))
 
 CFLAGS    = -vn $(TARGET) -clib=$(CLIB) -compiler=sdcc -SO3 --opt-code-size \
             --max-allocs-per-node200000 -pragma-define:CRT_ORG_CODE=$(ORG) \
-            -DSPXN_COLLECTOR_A=$(COLLECTOR_A) \
+            -m -I.
+PROOF_NET_CFLAGS = -DSPXN_COLLECTOR_A=$(COLLECTOR_A) \
             -DSPXN_COLLECTOR_B=$(COLLECTOR_B) \
             -DSPXN_COLLECTOR_C=$(COLLECTOR_C) \
-            -DSPXN_COLLECTOR_D=$(COLLECTOR_D) -m -I.
-PROOF_CFLAGS = $(CFLAGS) -DSPXN_ROM_PROOF -Ca-DSPXN_ROM_PROOF
+            -DSPXN_COLLECTOR_D=$(COLLECTOR_D)
+PROOF_CFLAGS = $(CFLAGS) $(PROOF_NET_CFLAGS) -DSPXN_ROM_PROOF -Ca-DSPXN_ROM_PROOF
 ACCEPT_CFLAGS = $(PROOF_CFLAGS) -DSPXN_ACCEPT_PROOF
-ACCEPT_DATA_CFLAGS = $(CFLAGS) -DSPXN_ACCEPT_DATA_PROOF
+ACCEPT_DATA_CFLAGS = $(CFLAGS) $(PROOF_NET_CFLAGS) -DSPXN_ACCEPT_DATA_PROOF
 
-SRCS     := spxn.c spxn_stream.c spxf.c proof/main.c
+SRCS     := spxn.c spxresolve.c spxn_stream.c spxf.c proof/main.c
 ASMS     := spxn_rom.asm console.asm
-ACCEPT_SRCS := spxn.c spxf.c accept_proof/accept_logic.c accept_proof/main.c
+ACCEPT_SRCS := spxn.c spxresolve.c spxf.c accept_proof/accept_logic.c accept_proof/main.c
 ACCEPT_ASMS := spxn_rom.asm accept_proof/accept_probe.asm
-ACCEPT_DATA_SRCS := spxn.c spxf.c accept_data_proof/main.c
+ACCEPT_DATA_SRCS := spxn.c spxresolve.c spxf.c accept_data_proof/main.c
 ACCEPT_DATA_ASMS := spxn_rom.asm accept_data_proof/border.asm
 
 HOSTCC   := gcc
 HOSTFLAGS := -std=c99 -Wall -Wextra -Wno-unused-parameter -DSPXN_HOST -g
 TEST     := $(BUILD)/test_spxn.exe
 TEST_FS  := $(BUILD)/test_spxf.exe
+TEST_MOUNT := $(BUILD)/test_spxmount.exe
 TEST_UDP := $(BUILD)/test_spxudp.exe
 TEST_TIME := $(BUILD)/test_spxtime.exe
+TEST_TIME_UDP := $(BUILD)/test_spxtime_udp.exe
 TEST_STREAM := $(BUILD)/test_spxn_stream.exe
 TEST_ACCEPT := $(BUILD)/test_accept_proof.exe
 TEST_ACCEPT_DATA := $(BUILD)/test_accept_data_proof.exe
 
-.PHONY: all adapter-check z80-check accept-proof accept-check accept-data-proof accept-data-check run test clean
+.PHONY: all check proof mount-proof adapter-check z80-check accept-proof accept-check accept-data-proof accept-data-check run test clean
 
-all: test adapter-check z80-check accept-check accept-data-check
+all: check
+
+check: test adapter-check z80-check
+
+proof: check $(TAP)
+
+mount-proof: check $(MOUNT_TAP)
 
 adapter-check: $(ADAPTER_CHECK)
 
-z80-check: $(Z80_CHECK)
+z80-check: $(Z80_CHECK) $(Z80_TIME_CHECK)
 
-accept-proof: test $(TAP) $(ACCEPT_TAP) accept-check
+accept-proof: proof $(ACCEPT_TAP) accept-check
 
 accept-check: $(TAP) $(ACCEPT_TAP)
 	@$(PYTHON) ../tools/check_accept_artifact.py \
@@ -77,7 +91,7 @@ accept-check: $(TAP) $(ACCEPT_TAP)
 		--accept-code $(BUILD)/accept-proof_CODE.bin \
 		--normal-map $(BUILD)/proof.map
 
-accept-data-proof: test $(TAP) $(ACCEPT_DATA_TAP) accept-data-check
+accept-data-proof: proof $(ACCEPT_DATA_TAP) accept-data-check
 
 accept-data-check: $(TAP) $(ACCEPT_DATA_TAP)
 	@$(PYTHON) ../tools/check_accept_data_artifact.py \
@@ -86,22 +100,29 @@ accept-data-check: $(TAP) $(ACCEPT_DATA_TAP)
 		--normal-map $(BUILD)/proof.map \
 		--normal-code $(BUILD)/proof_CODE.bin
 
-test: $(TEST) $(TEST_FS) $(TEST_UDP) $(TEST_TIME) $(TEST_STREAM) $(TEST_ACCEPT) $(TEST_ACCEPT_DATA)
+test: $(TEST) $(TEST_FS) $(TEST_MOUNT) $(TEST_UDP) $(TEST_TIME) $(TEST_TIME_UDP) $(TEST_STREAM) $(TEST_ACCEPT) $(TEST_ACCEPT_DATA)
 	@./$(TEST)
 	@./$(TEST_FS)
+	@./$(TEST_MOUNT)
 	@./$(TEST_UDP)
 	@./$(TEST_TIME)
+	@./$(TEST_TIME_UDP)
 	@./$(TEST_STREAM)
 	@./$(TEST_ACCEPT)
 	@./$(TEST_ACCEPT_DATA)
 
-$(TEST): spxn.c tests/test_spxn.c tests/fake_rom.c spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
-	$(HOSTCC) $(HOSTFLAGS) spxn.c tests/test_spxn.c tests/fake_rom.c -o $@
+$(TEST): spxn.c spxresolve.c tests/test_spxn.c tests/fake_rom.c spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) spxn.c spxresolve.c tests/test_spxn.c tests/fake_rom.c -o $@
 
 $(TAP): $(SRCS) $(ASMS) spxn.h spxn_stream.h spxf.h | $(BUILD)
 	$(CC) $(PROOF_CFLAGS) $(SRCS) $(ASMS) -o $(BUILD)/proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxn_rom_dump' in t and '_spxn_rom_probe' in t, 'proof ROM diagnostics missing'; assert '_spxf_stat' not in t, 'unbounded ROM STAT leaked into default target surface'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(TAP)'); print(p, p.stat().st_size, 'bytes')"
+
+$(MOUNT_TAP): spxn.c spxf.c spxmount.c mount_proof/main.c spxn_rom.asm spxmount_rom.asm spxn.h spxf.h spxmount.h spxmount_rom.h spxn_rom.h tests/check_mount_artifact.py | $(BUILD)
+	$(CC) $(CFLAGS) spxn.c spxf.c spxmount.c mount_proof/main.c spxn_rom.asm spxmount_rom.asm -o $(BUILD)/mount-proof -create-app
+	@$(PYTHON) tests/check_mount_artifact.py --map $(BUILD)/mount-proof.map --bin $(BUILD)/mount-proof_CODE.bin
+	@$(PYTHON) -c "from pathlib import Path; p=Path('$(MOUNT_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
 $(ACCEPT_TAP): $(ACCEPT_SRCS) $(ACCEPT_ASMS) spxn.h spxf.h spxn_rom.h accept_proof/accept_logic.h accept_proof/accept_probe.h | $(BUILD)
 	$(CC) $(ACCEPT_CFLAGS) $(ACCEPT_SRCS) $(ACCEPT_ASMS) -o $(BUILD)/accept-proof -create-app
@@ -116,19 +137,31 @@ $(ADAPTER_CHECK): spxn_rom.asm adapters/sampleport_xfs.asm tests/check_adapter_a
 	@$(PYTHON) tests/check_adapter_artifact.py --map $(BUILD)/adapter_check.map --bin $(ADAPTER_CHECK)
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ADAPTER_CHECK)'); print(p, p.stat().st_size, 'bytes')"
 
-$(Z80_CHECK): Makefile spxn.c spxn_stream.c spxudp.c spxtime.c spxn_rom.asm tests/z80_surface_check.c spxn.h spxn_stream.h spxudp.h spxtime.h spxn_rom.h | $(BUILD)
-	$(CC) $(CFLAGS) spxn.c spxn_stream.c spxudp.c spxtime.c tests/z80_surface_check.c spxn_rom.asm -o $(Z80_CHECK_BASE)
+$(Z80_CHECK): Makefile spxn.c spxresolve.c spxn_stream.c spxudp.c spxtime.c spxf.c spxmount.c spxn_rom.asm spxmount_rom.asm tests/z80_surface_check.c tests/check_mount_artifact.py spxn.h spxn_stream.h spxudp.h spxtime.h spxf.h spxmount.h spxmount_rom.h spxn_rom.h | $(BUILD)
+	$(CC) $(CFLAGS) spxn.c spxresolve.c spxn_stream.c spxudp.c spxtime.c spxf.c spxmount.c tests/z80_surface_check.c spxn_rom.asm spxmount_rom.asm -o $(Z80_CHECK_BASE)
+	@$(PYTHON) tests/check_mount_artifact.py --map $(Z80_CHECK_BASE).map --bin $(Z80_CHECK)
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(Z80_CHECK_BASE).map').read_text(encoding='utf-8', errors='replace'); assert '_spxn_rom_dump' not in t and '_spxn_rom_probe' not in t, 'proof ROM diagnostics leaked into product surface'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(Z80_CHECK)'); print(p, p.stat().st_size, 'bytes')"
 
+$(Z80_TIME_CHECK): Makefile spxresolve.c spxudp.c spxtime.c spxn_rom.asm tests/z80_time_check.c spxn.h spxudp.h spxtime.h spxn_rom.h | $(BUILD)
+	$(CC) $(CFLAGS) spxresolve.c spxudp.c spxtime.c tests/z80_time_check.c spxn_rom.asm -o $(Z80_TIME_CHECK_BASE)
+	@$(PYTHON) -c "from pathlib import Path; t=Path('$(Z80_TIME_CHECK_BASE).map').read_text(encoding='utf-8', errors='replace'); forbidden=('_spxn_connect','_spxn_listen','_spxn_accept','_spxn_send','_spxn_recv','_spxmount_mount','_spxmount_unmount'); assert not any(s in t for s in forbidden), 'unselected TCP/mount code leaked into time-only surface'"
+	@$(PYTHON) -c "from pathlib import Path; p=Path('$(Z80_TIME_CHECK)'); print(p, p.stat().st_size, 'bytes')"
+
 $(TEST_FS): spxf.c tests/test_spxf.c tests/fake_rom.c spxf.h spxn_rom.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) -DSPXF_ENABLE_STAT spxf.c tests/test_spxf.c tests/fake_rom.c -o $@
+
+$(TEST_MOUNT): spxmount.c tests/test_spxmount.c tests/fake_rom.c spxmount.h spxmount_rom.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) spxmount.c tests/test_spxmount.c tests/fake_rom.c -o $@
 
 $(TEST_UDP): spxudp.c tests/test_spxudp.c tests/fake_rom.c spxudp.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxudp.c tests/test_spxudp.c tests/fake_rom.c -o $@
 
 $(TEST_TIME): spxtime.c tests/test_spxtime.c spxtime.h spxudp.h spxn.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxtime.c tests/test_spxtime.c -o $@
+
+$(TEST_TIME_UDP): spxresolve.c spxudp.c spxtime.c tests/test_spxtime_udp.c tests/fake_rom.c spxtime.h spxudp.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) spxresolve.c spxudp.c spxtime.c tests/test_spxtime_udp.c tests/fake_rom.c -o $@
 
 $(TEST_STREAM): spxn_stream.c tests/test_spxn_stream.c spxn_stream.h spxn.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxn_stream.c tests/test_spxn_stream.c -o $@
@@ -142,7 +175,7 @@ $(TEST_ACCEPT_DATA): spxn.c tests/test_accept_data_proof.c tests/fake_rom.c spxn
 $(BUILD):
 	$(PYTHON) -c "from pathlib import Path; Path('$(BUILD)').mkdir(parents=True, exist_ok=True)"
 
-run: $(TAP)
+run: proof
 	$(PYTHON) ../tools/dev.py fusex --tap $(TAP)
 
 clean:

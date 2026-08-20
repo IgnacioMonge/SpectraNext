@@ -7,6 +7,14 @@ serve/spxn-regdump.bin
 serve/spxn-accept.bin
 serve/spxn-accept-return.bin
 serve/spxn-accept-data.bin
+serve/MOUNTP.tap
+serve/DEMOAPP1.DAT
+serve/DEMOAPP1.OVL
+serve/DEMOAPP1.tap
+serve/SJCP.BIN
+serve/SJINST.ZX
+serve/SJPK.BIN
+serve/SJUPD.ZX
 tools/tnfsd/
 driver/build/
 .ruff_cache/
@@ -14,14 +22,4 @@ driver/build/
 **/__pycache__/
 *.pyc
 
-# mex scaffold: track the durable files, ignore generated state
-.mex/*
-!.mex/AGENTS.md
-!.mex/ROUTER.md
-!.mex/config.json
-!.mex/context/
-!.mex/context/*.md
-!.mex/patterns/
-!.mex/patterns/*.md
-.mex/events/
-.mex/graph.db
+.mex/

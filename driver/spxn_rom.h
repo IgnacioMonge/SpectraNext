@@ -31,6 +31,8 @@
 
 /* VFS (docs/storage.md). The ones taking a pointer in HL must go
    through IXCALL, because HLCALL needs HL for the entry point. */
+#define ROM_MOUNT          0x3EA8  /* special: IX -> 10-byte mount struct */
+#define ROM_UMOUNT         0x3EAB  /* HLCALL: A slot 0..3 */
 #define ROM_OPENDIR        0x3EAE  /* IXCALL: HL path */
 #define ROM_OPEN           0x3EB1  /* IXCALL: HL path, DE flags, BC mode */
 #define ROM_UNLINK         0x3EB4  /* IXCALL: HL path */
@@ -51,6 +53,7 @@
 /* Flags returned by the primitives. */
 #define ROM_CARRY          0x01    /* the ROM reported an error */
 #define ROM_ZERO           0x02    /* POLLFD: nothing ready */
+#define ROM_ERR_EOF        0x21    /* include/errno.inc: READDIR exhausted */
 
 struct spxn_regs {
     uint8_t  a;

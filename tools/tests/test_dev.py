@@ -70,6 +70,16 @@ class PlatformTests(unittest.TestCase):
                 dev.run_build(False)
         argv = run.call_args.args[0]
         self.assertIn("COLLECTOR=10.2.3.4", argv)
+        self.assertEqual(argv[-1], "proof")
+
+    def test_test_only_build_needs_no_collector(self) -> None:
+        with mock.patch.object(dev, "lan_ip") as lan_ip:
+            with mock.patch.object(dev.subprocess, "run") as run:
+                dev.run_build(True)
+        lan_ip.assert_not_called()
+        argv = run.call_args.args[0]
+        self.assertNotIn("COLLECTOR=", " ".join(argv))
+        self.assertEqual(argv[-1], "test")
 
     def test_accept_build_selects_explicit_unsafe_target(self) -> None:
         with mock.patch.object(dev, "lan_ip", return_value="10.2.3.4"):

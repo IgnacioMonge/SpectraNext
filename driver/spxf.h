@@ -20,6 +20,7 @@
 
 #define SPXF_EMAXOPEN -10  /* the cart allows four handles at once */
 #define SPXF_EBADF    -11  /* not a handle this backend handed out */
+#define SPXF_EOF      -12  /* READDIR reached the end of the directory */
 #define SPXF_STAT_FIXED_SIZE 22u
 /* Fixed numeric prefix plus one maximum 255-byte ROM string and its NUL. */
 #define SPXF_STAT_RAW_SIZE (SPXF_STAT_FIXED_SIZE + 256u)
@@ -82,7 +83,9 @@ int16_t spxf_stat(const char *path, struct spxf_stat *out,
 
 /* READDIR returns one NUL-terminated filename, not an esxDOS dirent.
    The ROM may copy up to 255 characters, so name256 must address at least
-   256 bytes. EOF is reported as SPXN_EROM by the ROM ABI. */
+   256 bytes. It returns SPXF_EOF at end of directory and SPXN_EROM for
+   other ROM carry errors. On any carry, name256 contents are indeterminate;
+   callers must not inspect the buffer. */
 int16_t spxf_opendir(const char *path) SPXN_FASTCALL;
 int16_t spxf_readdir(uint8_t dir, char *name256) SPXN_CALLEE;
 int16_t spxf_closedir(uint8_t dir) SPXN_FASTCALL;

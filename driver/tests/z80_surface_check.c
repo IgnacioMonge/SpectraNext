@@ -8,6 +8,18 @@
 #include "../spxn_stream.h"
 #include "../spxudp.h"
 #include "../spxtime.h"
+#include "../spxf.h"
+#include "../spxmount.h"
+
+#if SPXN_API_VERSION_MAJOR != 0u || SPXN_API_VERSION_MINOR != 2u || \
+    SPXN_API_VERSION_PATCH != 0u || SPXN_API_VERSION != 0x000200UL
+#error unexpected public API version
+#endif
+
+static const char empty[] = "";
+static const struct spxmount_spec mount_spec = {
+    "xfs", "ram", empty, empty, empty
+};
 
 void spxn_send_idle(void)
 {
@@ -23,6 +35,8 @@ int main(void)
 
     result = (int16_t)(result + spxudp_open(0));
     result = (int16_t)(result + spxtime_sntp(0));
+    result = (int16_t)(result + spxmount_mount(4u, &mount_spec));
+    result = (int16_t)(result + spxmount_unmount(4u));
     result = (int16_t)(result + spxn_rom_error());
     return (int)result;
 }

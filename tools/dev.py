@@ -294,7 +294,7 @@ def serve_tnfs(
 
 
 def run_build(test_only: bool = False, collector: Optional[str] = None) -> None:
-    target = ["test"] if test_only else []
+    target = ["test"] if test_only else ["proof"]
     variables = []
     if not test_only:
         variables.append(f"COLLECTOR={lan_ip(collector)}")

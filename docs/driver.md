@@ -98,7 +98,7 @@ Sources, by selection:
 
 | Selection | Adds | Drops |
 | --- | --- | --- |
-| `NET_BACKEND=spectranext` | `$(SPXN_DIR)/spxn.c`, `spxn_stream.c`, `spxn_rom.asm`; the TIME overlay also links `spxudp.c` and `spxtime.c` | `transport/esp_at.c`, UART ASM, AT preflight and baud recovery |
+| `NET_BACKEND=spectranext` | `$(SPXN_DIR)/spxn.c`, `spxresolve.c`, `spxn_stream.c`, `spxn_rom.asm`; the TIME overlay links `spxudp.c` and `spxtime.c` against the resident resolver | `transport/esp_at.c`, UART ASM, AT preflight and baud recovery |
 | `FS_BACKEND=xfs` | `$(SPXN_DIR)/adapters/sampleport_xfs.asm` for the existing `esx_*` family seam | esxDOS file, file-UI and save/load ASM |
 
 `spxf.c` is the product-neutral native VFS API for new consumers. The compact
@@ -106,6 +106,11 @@ Sampleport/sampleboard compatibility adapter calls the same ROM bridge directly
 to preserve their established globals, overlay ABI and size. Both
 implementations live here: `spxf.c` has scripted-ROM host tests, and the
 compatibility adapter has an isolated assembly/link gate.
+
+`spxmount.c` is an optional native VFS extension for consumers that need to
+create XFS, HTTP(S) or TNFS mount bindings themselves. It is deliberately not
+part of the Sampleport compatibility seam and adds no code to consumers that do
+not select it.
 
 The compatibility adapter deliberately owns one live file-or-directory handle.
 Opening another closes the previous handle first. Absolute seek uses the
@@ -125,9 +130,11 @@ select a file. This is intentionally different from the esxDOS seam.
 `make adapter-check` assembles and links `spxn_rom.asm` with
 `adapters/sampleport_xfs.asm` as an isolated artifact, then checks the linked
 seek/open/close paths and its fixed memory symbols. `make z80-check` compiles
-and links every reusable target-only C/ASM surface with the real z88dk ABI.
-Plain `make` runs host tests, both gates, the normal TAP, and the two closed
-ACCEPT artifact gates before a consumer build sees a regression.
+and links the complete target surface and a separate DNS+UDP+SNTP composition
+with the real z88dk ABI; the latter rejects accidental TCP linkage. Plain
+`make` is deterministic and runs `test`, `adapter-check`, and `z80-check`.
+`make proof`, `accept-proof`, and `accept-data-proof` are explicit networked
+artifact builds; only they discover or consume a collector IP.
 `spxn_rom_dump()` and `spxn_rom_probe()` are compiled only into proof
 artifacts; target and product builds do not pay their code or BSS cost.
 ROM `STAT` is also absent from the default target surface because the jump-table
@@ -278,8 +285,9 @@ C uses `int16_t`. `0` is success except `detect`, `poll`, `send`, and
 | `SPXN_EPROTO` | `-7` | ROM returned a count outside the requested range |
 | `SPXN_ESENDSTALL` | `-8` | Bounded send-all made no progress |
 
-VFS uses `SPXF_EMAXOPEN=-10` and `SPXF_EBADF=-11`. Portable time uses
-`-20..-22`. UDP invalid arguments alias `SPXN_EINVAL`; no two distinct errors
+VFS uses `SPXF_EMAXOPEN=-10`, `SPXF_EBADF=-11`, and `SPXF_EOF=-12` for
+normal directory exhaustion. Portable time uses `-20..-22`.
+UDP invalid arguments alias `SPXN_EINVAL`; no two distinct errors
 share a number. `spxn_rom_error()` is updated by the common ASM trampoline, so
 the last carry byte is available after TCP, UDP, VFS, or clock calls. It is
 transient shared state: snapshot it before making another call through either
@@ -394,8 +402,8 @@ int16_t spxudp_recvfrom(struct spxudp_socket *socket, void *buf,
 void    spxudp_close(struct spxudp_socket *socket); /* fastcall */
 ```
 
-Portable clock consumers include `spxtime.c`, `spxudp.c`, `spxn.c`, and the
-shared `spxn_rom.asm` DNS/ROM seam; provide `spxtime_idle()` and call
+Portable clock consumers include `spxtime.c`, `spxudp.c`, `spxresolve.c`, and
+the shared `spxn_rom.asm` seam; provide `spxtime_idle()` and call
 `spxtime_sntp()` with their own server, buffer and timeout. They receive UTC
 and do not parse NTP or touch ROM registers.
 
@@ -421,31 +429,13 @@ negative `SPXN_*`.
 
 Do not link `libsocket` in v0. The body is an ASM jump-table shim.
 
-## Layout and source of truth
+## API compatibility and implementation
 
-```
-SpectraNext/
-  driver/
-    spxn.c spxn.h       network state machine and public API
-    spxn_stream.c/.h    optional bounded TCP send-all helper
-    spxudp.c spxudp.h   caller-owned UDP datagram API
-    spxtime.c spxtime.h reusable SNTP clock service
-    spxn_rom.asm        shared jump-table bridge
-    spxn_rom.h          ROM entry points and register block
-    spxf.c spxf.h       VFS backend (storage.md)
-    adapters/           driver-owned consumer compatibility seams
-    console.asm         proof console on port $043B
-    tests/              host tests with a scripted ROM
-    proof/main.c        standalone hardware proof
-```
-
-This tree is the single source. Consuming trees reference it with `SPXN_DIR`.
-The existing `adapters/sampleport_xfs.asm` lives and is linked independently
-here. No copy, no vendoring, no submodule, and no second exported definition
-of a driver-owned `spxn_*`, `spxudp_*` or `spxtime_*` symbol. Products provide
-only documented hooks such as `spxn_send_idle()` and `spxtime_idle()`.
-
-## Implementation (v0, 2026-08-19)
+`spxn.h` publishes `SPXN_API_VERSION_MAJOR`, `_MINOR`, `_PATCH`, and the packed
+`SPXN_API_VERSION` (`0xMMmmpp`). Major changes may break declarations or
+semantics; minor changes only add backward-compatible surface; patches preserve both. The
+current contract is **0.2.0**. Source files remain selectively linkable: DNS
+is `spxresolve.c`, not part of the TCP state machine.
 
 ```
 driver/
@@ -453,21 +443,28 @@ driver/
   spxn_rom.h      ROM entry points and the register block
   spxn_rom.asm    the only file that touches the jump table
   spxn.c          state machine, gating, rollback, port rules
+  spxresolve.c    DNS without TCP state or code
   spxn_stream.c   bounded TCP send completion
   spxudp.c        caller-owned UDP transport
   spxtime.c       reusable SNTP-to-UTC service
   spxf.h spxf.c   storage backend (docs/storage.md)
+  spxmount.c      optional mount/unmount API
+  spxmount_rom.asm  IX-argument MOUNT bridge, linked only with spxmount
   adapters/       compact compatibility seams owned by this driver
   console.asm     $043B console for the proof TAP
   tests/          host tests with a scripted ROM
   proof/main.c    the proof TAP
-  Makefile        make test (host), make adapter-check, make (all gates + TAP)
+  Makefile        make/check (deterministic gates), make proof (network TAP)
 ```
 
-The network and VFS surfaces share the two trampolines. Which one a ROM call
+The network and ordinary VFS surfaces share the two trampolines. Which one a ROM call
 uses is decided by whether it wants a pointer in HL: `HLCALL` needs HL for the
 entry point, so `OPEN`, `WRITE`, `STAT`, `CHMOD`, `UNLINK` and
 `GETHOSTBYNAME` go through `IXCALL`, and the rest through `HLCALL`.
+`MOUNT` alone wants its descriptor in IX, so optional `spxmount_rom.asm` pages
+the cart explicitly, calls the raw entry and pages out while preserving IX,
+IY, carry and zero. `tests/check_mount_artifact.py` binds that sequence in the
+linked target artifact.
 
 `con.asm` would be a better name for the console, but `CON` is a reserved
 device on Windows and git cannot open such a path.
@@ -482,8 +479,9 @@ pointer under `sdcc_iy`, IY is reserved by z88dk, and the ROM promises neither.
 That split leaves everything else as ordinary C, which runs on the host
 against a scripted ROM: `make test` checks state gating, rollback after a
 failed BIND or CONNECT, the poll-before-recv rule, one-poll-one-recv,
-short sends, closing twice, listen after close, and the refusal of ports
-22 and 443.
+short sends, closing twice, listen after close, the refusal of ports 22 and
+443, and the real SNTP→UDP→ROM composition including the 2047-byte receive
+cap.
 
 Extra beyond the contract: `uint8_t spxn_rom_error(void)` returns the byte the
 ROM left in A on the last carry from any shared trampoline user
@@ -591,56 +589,6 @@ the refusal check aims at, and it has to reach a closed socket so the host OS
 answers with a reset — a firewall that drops the SYN instead would stall
 the Spectrum inside the ROM's blocking CONNECT.
 
-### Emulator notes
-
-FuseX runs the TAP only if it can reach BASIC, and its cart boots into
-the resource index, which swallows the keyboard. Two ways round it, both
-found by driving the emulator with screenshots and injected keys
-(`tools/fusex_shot.ps1`, `tools/fusex_key.ps1`, `tools/fusex_click.ps1`):
-
-- `--spectranet-disable` boots straight to BASIC and the tape autoloads,
-  but the ROM is not paged, so anything past `detect` hangs. Useful only
-  to prove the program itself runs.
-- A `.sna` built with `-subtype=sna` and passed as `--snapshot` runs
-  immediately, but Fuse attaches no cart to a snapshot: `$033B` reads back
-  `FF00` instead of the inverted pattern, so `detect` correctly reports
-  no cartridge and every gated call refuses.
-
-Keyboard input only reaches the emulator after a mouse click in its
-window; raising the window is not enough. The cart's own NMI menu
-(Machine, then NMI) has the Spectranext settings, including the launcher
-and Spectranext boot toggles, and a snapshot manager that needs a mounted
-filesystem.
-
-BASIC **is** reachable with the cart attached, so a product TAP can be run
-under FuseX. The Launcher menu's last item is `48 BASIC`; navigate with
-Caps Shift + 6 and Enter. From BASIC, F7 opens a tape and `LOAD ""` runs
-it, which needs no `%tapein`.
-
-Getting to that menu is the awkward part. Boot lands in the Resource
-Index because the **Launcher** starts it: `ld hl,$DB00 / rst $28` at
-runtime `$F3C6` (ROM page `$D`, file offset `0x0D44D`) is the only
-invocation of module `$DB` in the whole ROM, and it is the menu's first
-item. Nothing in the Launcher, the NMI menu, or the flash config turns
-that off.
-
-Do **not** try the NMI menu's `Add and remove ROM modules`. Measured
-2026-08-19: deleting `[0B] SN Index` erased the whole 16 KB flash sector
-`$08000-$0BFFF`, taking the Snapshot manager, the esxDOS shim and the
-Spectranext module with it, and left page 0 altered — the module list
-truncates to `[08] -- data --`. That is the "it breaks the enumeration"
-failure, and it is a sector-granularity erase, not a page erase.
-
-A host-side edit of a **copy** of the flash image works and is
-reversible: at file offset `0x0D448` (runtime `$F3C1`, the first
-instruction of the Resource Index handler) write `$C9` over `$ED`, so
-the handler is a bare `ret`. The menu then stays up indefinitely on a
-cold boot, and the boot automount still mounts XFS on slot 0. Keep the
-stock image beside it and switch by copying; FuseX rewrites the file
-while it runs, so switch only with the emulator closed.
-
-So the ROM path is verified on hardware, not in the emulator.
-
 ## Closed proof set
 
 The standalone and one-shot TAPs have completed their purpose. Hardware
@@ -669,10 +617,11 @@ authorization for that tree:
 
 1. Add one public product target that selects the valid Spectranext network and
    XFS composition. Internal backend variables may remain for compatibility.
-2. Link `spxn.c`, `spxn_stream.c`, and `spxn_rom.asm` from `SPXN_DIR`; drop
+2. Link `spxn.c`, `spxresolve.c`, `spxn_stream.c`, and `spxn_rom.asm` from `SPXN_DIR`; drop
    `esp_at.c` and UART ASM for that target.
-3. Link `spxudp.c` and `spxtime.c` only where the product needs the portable
-   SNTP service; DNS remains supplied by the resident `spxn.c` seam.
+3. Link `spxudp.c` and `spxtime.c` where the product needs the portable SNTP
+   service. They use the resident `spxresolve.c`; a standalone time-only
+   consumer instead links all three without the TCP state machine.
 4. Use `spxf.c` for a native VFS seam, or a driver-owned compatibility adapter
    such as `adapters/sampleport_xfs.asm` for an established compact ABI.
 5. Reject both invalid network/storage half-selections at parse time.

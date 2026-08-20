@@ -81,16 +81,6 @@ int16_t spxn_status(struct spxn_status *out) SPXN_FASTCALL
     return SPXN_OK;
 }
 
-int16_t spxn_resolve(const char *name, uint8_t *ip4be) SPXN_CALLEE
-{
-    if (spxn_detect() != 1) return SPXN_ENOTSUP;
-
-    spxn_regs.hl = (uint16_t)(uintptr_t)name;
-    spxn_regs.de = (uint16_t)(uintptr_t)ip4be;
-    if (rom_failed(spxn_rom_ixcall(ROM_GETHOSTBYNAME))) return SPXN_EROM;
-    return SPXN_OK;
-}
-
 int16_t spxn_connect(const uint8_t *ip4be, uint16_t port) SPXN_CALLEE
 {
     uint8_t fd;
