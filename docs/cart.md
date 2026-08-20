@@ -71,6 +71,9 @@ issuing the command, which caps them: 128 bytes from `HL`, 128 from
 
 Op 7 is not vendor-documented; its shape is disassembly only. The
 Launcher uses it for the banner it prints as `FuseX: OK`.
+`driver/spxinfo.c` exposes it as an optional raw diagnostic surface: a status
+byte plus an opaque 128-byte NUL-terminated identity string. The driver does
+not parse or version-gate on the text.
 
 ### The controller mailbox
 

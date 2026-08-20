@@ -325,6 +325,20 @@ The proof owns only slot 3. Load `MOUNTP.tap`; success ends with `PASS` after
 `UNMOUNT S3`. FuseX exercises the same ROM-facing API; final acceptance is one
 run on stable physical firmware.
 
+### Controller-info proof
+
+The optional identity diagnostic has a smaller standalone artifact:
+
+```
+cd driver
+make info-proof
+cd ..
+tools/dev deploy driver/build/info-proof.tap --name INFOP.tap
+```
+
+It prints the raw operation-7 status and identity string, then `PASS`. It does
+not mount storage, open sockets or interpret the firmware banner.
+
 ## `spx` and GDB
 
 `spx` uses USB CDC on hardware and TCP against FuseX. Hardware USB is outside

@@ -26,6 +26,7 @@ SpectraNext/
     spxf.c         VFS backend
     spxmount.c     optional XFS/HTTP(S)/TNFS mount management
     spxmount_rom.asm  special IX-argument MOUNT bridge
+    spxinfo.c      optional controller identity/debug information
     adapters/      driver-owned compatibility seams
     proof/         hardware proof program
   tools/dev.py     Windows/Linux/macOS development entry point

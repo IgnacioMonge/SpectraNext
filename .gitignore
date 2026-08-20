@@ -8,6 +8,7 @@ serve/spxn-accept.bin
 serve/spxn-accept-return.bin
 serve/spxn-accept-data.bin
 serve/MOUNTP.tap
+serve/INFOP.tap
 serve/DEMOAPP1.DAT
 serve/DEMOAPP1.OVL
 serve/DEMOAPP1.tap

@@ -1,0 +1,21 @@
+/* Optional Spectranext controller identity/debug surface. */
+
+#ifndef SPXINFO_H
+#define SPXINFO_H
+
+#include <stdint.h>
+
+#include "spxn.h"
+
+#define SPXINFO_TEXT_SIZE 128u
+
+struct spxinfo {
+    uint8_t status;
+    char text[SPXINFO_TEXT_SIZE];
+};
+
+/* Read the controller's opaque identity string and status byte. The driver
+   guarantees text[127] == '\0' but deliberately does not parse the text. */
+int16_t spxinfo_read(struct spxinfo *out) SPXN_FASTCALL;
+
+#endif

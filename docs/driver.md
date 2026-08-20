@@ -434,7 +434,7 @@ Do not link `libsocket` in v0. The body is an ASM jump-table shim.
 `spxn.h` publishes `SPXN_API_VERSION_MAJOR`, `_MINOR`, `_PATCH`, and the packed
 `SPXN_API_VERSION` (`0xMMmmpp`). Major changes may break declarations or
 semantics; minor changes only add backward-compatible surface; patches preserve both. The
-current contract is **0.2.0**. Source files remain selectively linkable: DNS
+current contract is **0.3.0**. Source files remain selectively linkable: DNS
 is `spxresolve.c`, not part of the TCP state machine.
 
 ```
@@ -450,6 +450,7 @@ driver/
   spxf.h spxf.c   storage backend (docs/storage.md)
   spxmount.c      optional mount/unmount API
   spxmount_rom.asm  IX-argument MOUNT bridge, linked only with spxmount
+  spxinfo.c       optional raw controller identity/debug API
   adapters/       compact compatibility seams owned by this driver
   console.asm     $043B console for the proof TAP
   tests/          host tests with a scripted ROM
@@ -482,6 +483,12 @@ failed BIND or CONNECT, the poll-before-recv rule, one-poll-one-recv,
 short sends, closing twice, listen after close, the refusal of ports 22 and
 443, and the real SNTP→UDP→ROM composition including the 2047-byte receive
 cap.
+
+`spxinfo_read()` is deliberately diagnostic rather than policy. It requests
+SPECTRANEXT operation 7, returns the controller's status byte and opaque
+128-byte identity string, and guarantees a terminating NUL. Consumers may log
+that value but must not infer capabilities by parsing an undocumented banner.
+The module has no state and does not pull in the TCP state machine.
 
 Extra beyond the contract: `uint8_t spxn_rom_error(void)` returns the byte the
 ROM left in A on the last carry from any shared trampoline user

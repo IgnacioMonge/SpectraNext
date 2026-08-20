@@ -10,9 +10,10 @@
 #include "../spxtime.h"
 #include "../spxf.h"
 #include "../spxmount.h"
+#include "../spxinfo.h"
 
-#if SPXN_API_VERSION_MAJOR != 0u || SPXN_API_VERSION_MINOR != 2u || \
-    SPXN_API_VERSION_PATCH != 0u || SPXN_API_VERSION != 0x000200UL
+#if SPXN_API_VERSION_MAJOR != 0u || SPXN_API_VERSION_MINOR != 3u || \
+    SPXN_API_VERSION_PATCH != 0u || SPXN_API_VERSION != 0x000300UL
 #error unexpected public API version
 #endif
 
@@ -32,11 +33,13 @@ void spxtime_idle(void)
 int main(void)
 {
     int16_t result = spxn_send_all(0, 0u, 0u);
+    struct spxinfo info;
 
     result = (int16_t)(result + spxudp_open(0));
     result = (int16_t)(result + spxtime_sntp(0));
     result = (int16_t)(result + spxmount_mount(4u, &mount_spec));
     result = (int16_t)(result + spxmount_unmount(4u));
+    result = (int16_t)(result + spxinfo_read(&info));
     result = (int16_t)(result + spxn_rom_error());
     return (int)result;
 }
