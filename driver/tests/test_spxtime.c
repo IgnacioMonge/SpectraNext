@@ -129,6 +129,36 @@ static void test_parser_utc_and_leap_day(void)
     assert(out.fat_date == fat_date(2024u, 2u, 29u));
 }
 
+static void test_parser_exact_boundaries(void)
+{
+    static const struct {
+        uint32_t seconds;
+        uint16_t year;
+        uint8_t month;
+        uint8_t day;
+        uint8_t hour;
+        uint8_t minute;
+    } cases[] = {
+        { 0xDDF3F880u, 2018u, 1u, 1u, 0u, 0u },
+        { 0xDDF54A00u, 2018u, 1u, 2u, 0u, 0u },
+        { 0xDE1CD700u, 2018u, 2u, 1u, 0u, 0u },
+        { 0xDFD52C00u, 2019u, 1u, 1u, 0u, 0u },
+        { 0xDDF40690u, 2018u, 1u, 1u, 1u, 0u },
+        { 0xDDF3F8BCu, 2018u, 1u, 1u, 0u, 1u }
+    };
+    struct spxtime_result out;
+    uint8_t i;
+
+    for (i = 0u; i < (uint8_t)(sizeof cases / sizeof cases[0]); ++i) {
+        make_reply(cases[i].seconds);
+        assert(spxtime_parse_sntp(reply, sizeof reply, &out) == SPXN_OK);
+        assert(out.fat_date == fat_date(cases[i].year, cases[i].month,
+                                        cases[i].day));
+        assert(out.hour == cases[i].hour && out.minute == cases[i].minute &&
+               out.second == 0u);
+    }
+}
+
 static void test_ntp_era_zero_limit(void)
 {
     struct spxtime_result out;
@@ -178,6 +208,7 @@ static void test_service_success_and_timeout_close(void)
 int main(void)
 {
     test_parser_utc_and_leap_day();
+    test_parser_exact_boundaries();
     test_ntp_era_zero_limit();
     test_packet_validation();
     test_service_success_and_timeout_close();

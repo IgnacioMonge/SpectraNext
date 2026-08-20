@@ -15,22 +15,18 @@ static const uint8_t month_days_normal[12] = {
     31u, 28u, 31u, 30u, 31u, 30u, 31u, 31u, 30u, 31u, 30u, 31u
 };
 
-static uint8_t compare4(const uint8_t *left, const uint8_t *right)
+/* Subtract right from the big-endian left value only when left >= right. */
+static uint8_t consume4(uint8_t *left, const uint8_t *right)
 {
     uint8_t i;
+    uint8_t borrow = 0u;
 
     for (i = 0u; i < 4u; ++i) {
         if (left[i] < right[i]) return 0u;
-        if (left[i] > right[i]) return 2u;
+        if (left[i] > right[i]) break;
     }
-    return 1u;
-}
 
-static void subtract4(uint8_t *left, const uint8_t *right)
-{
-    uint8_t i = 4u;
-    uint8_t borrow = 0u;
-
+    i = 4u;
     while (i) {
         uint8_t a;
         uint8_t b;
@@ -41,6 +37,7 @@ static void subtract4(uint8_t *left, const uint8_t *right)
         left[i] = (uint8_t)(a - b - borrow);
         borrow = (uint8_t)(borrow ? a <= b : a < b);
     }
+    return 1u;
 }
 
 static uint8_t leap_year(uint8_t year2)
@@ -55,16 +52,6 @@ static uint8_t days_in_month(uint8_t year2, uint8_t month)
 
     if (month == 2u && leap_year(year2)) ++days;
     return days;
-}
-
-static uint8_t same_ip(const uint8_t *left, const uint8_t *right)
-{
-    uint8_t i;
-
-    for (i = 0u; i < 4u; ++i) {
-        if (left[i] != right[i]) return 0u;
-    }
-    return 1u;
 }
 
 int16_t spxtime_parse_sntp(const uint8_t *packet, uint16_t length,
@@ -88,38 +75,23 @@ int16_t spxtime_parse_sntp(const uint8_t *packet, uint16_t length,
     }
 
     for (i = 0u; i < 4u; ++i) seconds[i] = packet[NTP_TX_SECONDS + i];
-    if (compare4(seconds, epoch_2018) == 0u) return SPXTIME_EPACKET;
-    subtract4(seconds, epoch_2018);
+    if (!consume4(seconds, epoch_2018)) return SPXTIME_EPACKET;
 
     for (;;) {
         const uint8_t *span = leap_year(year2) ? year_leap : year_normal;
 
-        if (compare4(seconds, span) == 0u) break;
-        subtract4(seconds, span);
+        if (!consume4(seconds, span)) break;
         if (++year2 > 127u) return SPXTIME_EPACKET;
     }
-    while (month <= 12u) {
-        uint8_t count = days_in_month(year2, month);
-
-        for (i = 0u; i < count; ++i) {
-            if (compare4(seconds, day_seconds) == 0u) goto calendar_time;
-            subtract4(seconds, day_seconds);
-            ++day;
+    while (consume4(seconds, day_seconds)) {
+        if (++day > days_in_month(year2, month)) {
+            day = 1u;
+            if (++month > 12u) return SPXTIME_EPACKET;
         }
-        ++month;
-        day = 1u;
     }
-    return SPXTIME_EPACKET;
 
-calendar_time:
-    while (compare4(seconds, hour_seconds)) {
-        subtract4(seconds, hour_seconds);
-        ++hour;
-    }
-    while (compare4(seconds, minute_seconds)) {
-        subtract4(seconds, minute_seconds);
-        ++minute;
-    }
+    while (consume4(seconds, hour_seconds)) ++hour;
+    while (consume4(seconds, minute_seconds)) ++minute;
     if (seconds[0] || seconds[1] || seconds[2] || seconds[3] >= 60u ||
         hour >= 24u || minute >= 60u) {
         return SPXTIME_EPACKET;
@@ -183,7 +155,10 @@ int16_t spxtime_sntp(const struct spxtime_request *request) SPXN_FASTCALL
                                      &source);
             if (result < 0) break;
             if (source.port == SPXTIME_SNTP_PORT &&
-                same_ip(source.ip4be, destination.ip4be)) {
+                source.ip4be[0] == destination.ip4be[0] &&
+                source.ip4be[1] == destination.ip4be[1] &&
+                source.ip4be[2] == destination.ip4be[2] &&
+                source.ip4be[3] == destination.ip4be[3]) {
                 result = spxtime_parse_sntp(request->scratch,
                                             (uint16_t)result,
                                             request->out);
