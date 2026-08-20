@@ -34,8 +34,22 @@ def load_manifest(path: Path) -> dict[str, Any]:
         if field not in manifest:
             raise RuntimeError(f"manifest is missing {field!r}")
     if not all(isinstance(manifest[field], str) and manifest[field]
-               for field in ("resource", "version", "minimum_firmware")):
-        raise RuntimeError("resource, version and minimum_firmware must be strings")
+               for field in ("resource", "minimum_firmware")):
+        raise RuntimeError("resource and minimum_firmware must be strings")
+    version = manifest["version"]
+    if isinstance(version, dict) and set(version) == {"source"}:
+        source = version["source"]
+        if not isinstance(source, str) or not source:
+            raise RuntimeError("version source must be a non-empty string")
+        version_path = (path.resolve().parent / source).resolve()
+        try:
+            version = version_path.read_text(encoding="ascii").strip()
+        except OSError as error:
+            raise RuntimeError(f"cannot read version source {version_path}: {error}") \
+                from error
+        manifest["version"] = version
+    if not isinstance(version, str) or not version:
+        raise RuntimeError("version must be a string or a source object")
     if not isinstance(manifest["files"], list) or not manifest["files"]:
         raise RuntimeError("files must be a non-empty list")
     return manifest

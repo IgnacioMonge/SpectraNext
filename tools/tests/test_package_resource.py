@@ -68,6 +68,25 @@ class ResourcePackageTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "not empty"):
                 package_resource.stage(manifest, output)
 
+    def test_reads_version_from_canonical_source(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "VERSION").write_text("2.4\n", encoding="ascii")
+            (root / "entry.zx").write_bytes(b"ZX")
+            manifest = root / "resource.json"
+            manifest.write_text(json.dumps({
+                "resource": "Example",
+                "version": {"source": "VERSION"},
+                "minimum_firmware": "0.9-6fc153a3",
+                "files": [{"source": "entry.zx", "name": "boot.zx"}],
+            }), encoding="utf-8")
+
+            output = root / "public"
+            package_resource.stage(manifest, output)
+
+            public = json.loads((output / "package.json").read_text())
+            self.assertEqual(public["version"], "2.4")
+
     def test_rejects_unindexable_names(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

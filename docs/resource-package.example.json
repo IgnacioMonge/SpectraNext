@@ -1,6 +1,8 @@
 {
   "resource": "Example application",
-  "version": "1.0.0",
+  "version": {
+    "source": "../VERSION"
+  },
   "minimum_firmware": "0.9-6fc153a3",
   "files": [
     {

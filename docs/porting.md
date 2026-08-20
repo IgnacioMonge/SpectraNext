@@ -196,8 +196,9 @@ copy the local loader to `boot.zx`.
 local testing only.
 
 Stage that folder deterministically before uploading it. Copy
-`docs/resource-package.example.json` into the product tree, point each
-`source` at a tested release artifact and run:
+`docs/resource-package.example.json` into the product tree, point each file
+`source` at a tested release artifact and point `version.source` at the
+product's canonical version file, then run:
 
 ```
 python /path/to/SpectraNext/tools/package_resource.py resource-package.json public-resource
