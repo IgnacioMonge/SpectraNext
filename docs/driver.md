@@ -447,7 +447,7 @@ Do not link `libsocket` in v0. The body is an ASM jump-table shim.
 `spxn.h` publishes `SPXN_API_VERSION_MAJOR`, `_MINOR`, `_PATCH`, and the packed
 `SPXN_API_VERSION` (`0xMMmmpp`). Major changes may break declarations or
 semantics; minor changes only add backward-compatible surface; patches preserve both. The
-current contract is **0.5.0**. Source files remain selectively linkable: DNS
+current contract is **0.6.0**. Source files remain selectively linkable: DNS
 is `spxresolve.c`, not part of the TCP state machine.
 
 ```
@@ -469,6 +469,7 @@ driver/
   adapters/       compact compatibility seams owned by this driver
   console.asm     $043B console for the proof TAP
   tests/          host tests with a scripted ROM
+  vfs_proof/      bounded RMDIR target proof
   proof/main.c    the proof TAP
   Makefile        make/check (deterministic gates), make proof (network TAP)
 ```

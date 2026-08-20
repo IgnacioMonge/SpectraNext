@@ -35,8 +35,8 @@ Carry set = error, code in `A`. Invoke through `HLCALL` (`$3FFA`), or
 | `UNLINK` | `$3EB4` | `HL` = path | — |
 | `MKDIR` | `$3EB7` | `HL` = path | — |
 | `RMDIR` | `$3EBA` | `HL` = path | — |
-| `SIZE` | `$3EBD` | `A` = mount point | — |
-| `FREE` | `$3EC0` | `A` = mount point | — |
+| `SIZE` | `$3EBD` | `A` = mount point | unusable in stable XFS ROM; see below |
+| `FREE` | `$3EC0` | `A` = mount point | unusable in stable XFS ROM; see below |
 | `STAT` | `$3EC3` | `HL` = path, `DE` = result buffer | struct at `(DE)`; fixed fields end at offset 22 and strings follow |
 | `CHMOD` | `$3EC6` | `HL` = path, `DE` = file mode | — |
 | `READ` | `$3EC9` | `A` = fd, **`DE`** = buffer, `BC` = max | `BC` = bytes read |
@@ -48,13 +48,28 @@ Carry set = error, code in `A`. Invoke through `HLCALL` (`$3FFA`), or
 | `CLOSEDIR` | `$3EDB` | `A` = dir handle | — |
 | `CHDIR` | `$3EDE` | `HL` = path | — |
 | `GETCWD` | `$3EE1` | `DE` = buffer | NUL path at `(DE)` |
-| `RENAME` | `$3EE4` | — (**unverified**) | — |
+| `RENAME` | `$3EE4` | `HL` = source, `DE` = destination | unusable in stable XFS ROM; see below |
 | `SETMOUNTPOINT` | `$3EE7` | `A` = slot 0-3 | current slot stored in `$3F6F` |
 | `FREEMOUNTPOINT` | `$3EEA` | — (**unverified**) | — |
 | `RESALLOC` | `$3EED` | — (**unverified**) | — |
 
 `READ` takes the buffer in `DE`; `WRITE` takes it in `HL`. Not a typo.
 A shim that passes one pointer to both is wrong on one of them.
+
+`RMDIR` is bound by the canonical ROM wrapper and the XFS command
+implementation. The canonical `RENAME` ABI is also clear, and the controller
+implements command 15, but the stable XFS ROM image misbinds its module vector:
+public `$3EE4` reaches module vector `$205C`, which jumps to `$27B9`, the
+previous handler's epilogue. The actual command-15 marshalling body starts at
+`$27C9` and is unreachable through the public jump table. A FuseX proof therefore
+created, wrote and closed its source successfully, then received carry from
+`RENAME`. The portable driver does not expose `spxf_rename()` until the ROM
+vector is fixed; calling the private module address would couple applications to
+one ROM layout.
+
+`SIZE` and `FREE` are likewise unusable in that stable module, and the
+controller XFS command set has no matching operations. The public driver exposes
+neither call. Capacity diagnostics belong to `spxinfo_read()` instead.
 
 `LSEEK` uses `C=0/1/2` for `SEEK_SET`/`SEEK_CUR`/`SEEK_END`. Its
 32-bit signed input is `DEHL`, and the successful resulting position is
@@ -154,7 +169,8 @@ Read the flag from the SDK header rather than reusing `S_IFREG`.
 ## Ours
 
 `driver/spxf.c` implements this surface: slot selection, open, read, write,
-32-bit seek, close, unlink, mkdir, commit, stat and directory iteration, plus a
+32-bit seek, close, unlink, mkdir, rmdir, commit, stat and directory iteration,
+plus a
 combined file/dir handle count so a fifth open is refused here rather than by
 the ROM, and `spxf_close_all()` for a clean exit.
 Host tests assert on the registers, because a shim that passes the buffer
@@ -212,6 +228,10 @@ Build `driver/build/mount-proof.tap` with `make mount-proof`. Its bounded proof
 mounts the canonical HTTPS test tree in slot 3, reads one remote file, switches
 to the pre-existing local XFS in slot 0, iterates its root, unmounts slot 3 and
 restores slot 0. It never unmounts or rewrites slot 0.
+
+Build `driver/build/vfs-proof.tap` with `make vfs-proof`. It owns one temporary
+directory in slot 0, creates it, removes it through `RMDIR`, verifies that it is
+gone and restores slot 0.
 
 ## Not files
 

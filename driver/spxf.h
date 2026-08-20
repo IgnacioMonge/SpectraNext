@@ -66,6 +66,7 @@ int16_t spxf_seek(uint8_t fd, int32_t offset, uint8_t whence,
 int16_t spxf_close(uint8_t fd) SPXN_FASTCALL;
 int16_t spxf_unlink(const char *path) SPXN_FASTCALL;
 int16_t spxf_mkdir(const char *path) SPXN_FASTCALL;
+int16_t spxf_rmdir(const char *path) SPXN_FASTCALL;
 
 /* Moves a file from the RAM layer into flash. Only needed once: after
    that the path is flash-backed and a write goes there in place. The same

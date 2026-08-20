@@ -6,6 +6,7 @@
 #   make info-proof gates plus the controller-info proof TAP
 #   make tls-proof  gates plus the live HTTPS/TLS proof TAP
 #   make engine-proof gates plus the controller JSONPath proof TAP
+#   make vfs-proof  gates plus the RMDIR proof TAP
 #   make run        emulator diagnostic only: build it and launch FuseX.
 #                   The binding ROM proof still runs on hardware
 #                   (docs/driver.md).
@@ -21,6 +22,7 @@ MOUNT_TAP := $(BUILD)/mount-proof.tap
 INFO_TAP := $(BUILD)/info-proof.tap
 TLS_TAP := $(BUILD)/tls-proof.tap
 ENGINE_TAP := $(BUILD)/engine-proof.tap
+VFS_TAP := $(BUILD)/vfs-proof.tap
 ADAPTER_CHECK := $(BUILD)/adapter_check
 Z80_CHECK_BASE := $(BUILD)/z80-surface-check
 Z80_CHECK := $(Z80_CHECK_BASE)_CODE.bin
@@ -78,7 +80,7 @@ TEST_STREAM := $(BUILD)/test_spxn_stream.exe
 TEST_ACCEPT := $(BUILD)/test_accept_proof.exe
 TEST_ACCEPT_DATA := $(BUILD)/test_accept_data_proof.exe
 
-.PHONY: all check proof mount-proof info-proof tls-proof engine-proof adapter-check z80-check accept-proof accept-check accept-data-proof accept-data-check run test clean
+.PHONY: all check proof mount-proof info-proof tls-proof engine-proof vfs-proof adapter-check z80-check accept-proof accept-check accept-data-proof accept-data-check run test clean
 
 all: check
 
@@ -93,6 +95,8 @@ info-proof: check $(INFO_TAP)
 tls-proof: check $(TLS_TAP)
 
 engine-proof: check $(ENGINE_TAP)
+
+vfs-proof: check $(VFS_TAP)
 
 adapter-check: $(ADAPTER_CHECK)
 
@@ -156,6 +160,11 @@ $(ENGINE_TAP): spxengine.c spxf.c engine_proof/main.c spxn_rom.asm spxengine.h s
 	$(CC) $(CFLAGS) spxengine.c spxf.c engine_proof/main.c spxn_rom.asm -o $(BUILD)/engine-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/engine-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxengine_call' in t and '_spxn_connect' not in t, 'engine proof composition is not standalone'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ENGINE_TAP)'); print(p, p.stat().st_size, 'bytes')"
+
+$(VFS_TAP): spxf.c vfs_proof/main.c spxn_rom.asm spxf.h spxn.h spxn_rom.h | $(BUILD)
+	$(CC) $(CFLAGS) spxf.c vfs_proof/main.c spxn_rom.asm -o $(BUILD)/vfs-proof -create-app
+	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/vfs-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxf_rmdir' in t and '_spxn_connect' not in t, 'VFS proof composition is incomplete'"
+	@$(PYTHON) -c "from pathlib import Path; p=Path('$(VFS_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
 $(ACCEPT_TAP): $(ACCEPT_SRCS) $(ACCEPT_ASMS) spxn.h spxf.h spxn_rom.h accept_proof/accept_logic.h accept_proof/accept_probe.h | $(BUILD)
 	$(CC) $(ACCEPT_CFLAGS) $(ACCEPT_SRCS) $(ACCEPT_ASMS) -o $(BUILD)/accept-proof -create-app

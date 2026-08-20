@@ -181,6 +181,14 @@ int16_t spxf_mkdir(const char *path) SPXN_FASTCALL
     return SPXN_OK;
 }
 
+int16_t spxf_rmdir(const char *path) SPXN_FASTCALL
+{
+    if (!path) return SPXN_EINVAL;
+    spxn_regs.hl = (uint16_t)(uintptr_t)path;
+    if (rom_failed(spxn_rom_ixcall(ROM_RMDIR))) return SPXN_EROM;
+    return SPXN_OK;
+}
+
 int16_t spxf_commit(const char *path) SPXN_FASTCALL
 {
     if (!path) return SPXN_EINVAL;

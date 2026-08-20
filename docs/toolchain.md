@@ -343,6 +343,22 @@ tools/dev deploy driver/build/info-proof.tap --name INFOP.tap
 It prints the raw operation-7 status and identity string, then `PASS`. It does
 not mount storage, open sockets or interpret the firmware banner.
 
+### VFS directory-remove proof
+
+The native VFS additions have a bounded local-XFS artifact:
+
+```
+cd driver
+make vfs-proof
+cd ..
+tools/dev deploy driver/build/vfs-proof.tap --name VFSP.tap
+```
+
+Load `VFSP.tap` with slot 0 mounted as `xfs://ram/`. Success creates a temporary
+directory, removes it through `RMDIR`, verifies that it is gone and ends with
+`PASS`. `RENAME` is intentionally absent because the stable XFS ROM vector is
+misbound (`storage.md`). The proof leaves slot 0 selected.
+
 ### TLS/HTTPS proof
 
 The optional TLS client has one live Internet proof:

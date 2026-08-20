@@ -304,7 +304,7 @@ measurement or an SDK read, not a guess.
 
 | # | Question | Blocks |
 | --- | --- | --- |
-| 1 | `READDIR` entry layout, `RENAME`, `VPOLL` registers (`SETMOUNTPOINT` and `LSEEK` closed 2026-08-19) | File pickers, random access, save slots |
+| 1 | `VPOLL` registers. `RENAME` ABI is known, but the stable XFS ROM vector is misbound and the portable driver cannot expose it | Asynchronous file polling; atomic save publication |
 | 2 | Does `STAT` report a real `STAT_MTIME` on a file the cart just created? (probe: create on XFS RAM, `stat`, compare) | Whether wall-clock time is readable without a socket. **Answered so far:** no syscall, no `%` command, no port, no jump-table entry reports time; the portable fallback is `spxtime_sntp()` over UDP/123. TLS CA checking implies the controller itself has a clock |
 | 3 | `SEND` / `RECV` throughput, latency, and max bytes per call | Game loop budget, scroll rate, chunk sizes |
 | 4 | Does host `$7FFD` banking work after cart init? (`memory.md`) | Whether a port may exceed 48K |
