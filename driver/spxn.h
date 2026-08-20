@@ -17,10 +17,10 @@
 /* Public source/API contract. Increment MAJOR for incompatible declarations,
    MINOR for backward-compatible surface additions, PATCH for fixes. */
 #define SPXN_API_VERSION_MAJOR 0u
-#define SPXN_API_VERSION_MINOR 3u
+#define SPXN_API_VERSION_MINOR 4u
 #define SPXN_API_VERSION_PATCH 0u
 /* Packed as 0xMMmmpp: major, minor, patch. */
-#define SPXN_API_VERSION 0x000300UL
+#define SPXN_API_VERSION 0x000400UL
 
 #ifdef SPXN_HOST
 #define SPXN_CALLEE

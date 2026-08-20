@@ -62,8 +62,9 @@ rest are properties the tree must already satisfy.
    to BASIC. Close them.
 9. One driver-owned connection at a time. A listener plus its accepted
    connection are closed separately by the backend.
-10. Destination 22 is rejected; 443 is rejected until TLS is an
-    explicit entry.
+10. Destination 22 is rejected. Raw TCP also rejects 443; consumers that
+    explicitly need TLS use `spxtls_connect(hostname)` and the normal stream
+    calls after it succeeds.
 
 ## Storage migration recipe
 
@@ -272,7 +273,7 @@ A tree is ready for a Spectranext build when all of these are true:
       `/CFG/APP.CFG` during updates
 - [ ] No absolute-time requirement, or a fallback exists
 - [ ] No own NMI handler, no ISR-time network or file calls
-- [ ] Plaintext port on the peer side (or 443 TLS, once supported)
+- [ ] Plaintext port on the peer side, or explicit hostname-based TLS on 443
 
 ## Consumer-tree boundary
 

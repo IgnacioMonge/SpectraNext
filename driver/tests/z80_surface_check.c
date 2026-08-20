@@ -11,9 +11,10 @@
 #include "../spxf.h"
 #include "../spxmount.h"
 #include "../spxinfo.h"
+#include "../spxtls.h"
 
-#if SPXN_API_VERSION_MAJOR != 0u || SPXN_API_VERSION_MINOR != 3u || \
-    SPXN_API_VERSION_PATCH != 0u || SPXN_API_VERSION != 0x000300UL
+#if SPXN_API_VERSION_MAJOR != 0u || SPXN_API_VERSION_MINOR != 4u || \
+    SPXN_API_VERSION_PATCH != 0u || SPXN_API_VERSION != 0x000400UL
 #error unexpected public API version
 #endif
 
@@ -40,6 +41,7 @@ int main(void)
     result = (int16_t)(result + spxmount_mount(4u, &mount_spec));
     result = (int16_t)(result + spxmount_unmount(4u));
     result = (int16_t)(result + spxinfo_read(&info));
+    result = (int16_t)(result + spxtls_connect("example.com"));
     result = (int16_t)(result + spxn_rom_error());
     return (int)result;
 }

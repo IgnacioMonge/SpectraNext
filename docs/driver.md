@@ -112,6 +112,12 @@ create XFS, HTTP(S) or TNFS mount bindings themselves. It is deliberately not
 part of the Sampleport compatibility seam and adds no code to consumers that do
 not select it.
 
+`spxtls.c` is an optional client extension for the cartridge's transparent
+TLS 1.2 offload. Its hostname-only `spxtls_connect()` performs DNS immediately
+before the reserved port-443 connect so SNI and certificate validation use the
+same name. Successful connections reuse `spxn_poll/send/recv/close`; raw
+`spxn_connect()` continues to reject 443 and 22.
+
 The compatibility adapter deliberately owns one live file-or-directory handle.
 Opening another closes the previous handle first. Absolute seek uses the
 native ROM `LSEEK` ABI (`A=fd`, `C=SEEK_SET`, `DEHL=offset`) and therefore
@@ -333,7 +339,8 @@ state; successful `ACCEPT` does.
 `connect` is raw TCP. It rejects destination **22** always, and **443**
 on Spectranext (`SPXN_EPORT`).
 
-TLS on 443 is a later, explicit entry. SSH (22) is out.
+TLS on 443 is exposed explicitly by `spxtls_connect(hostname)`. SSH (22) is
+out.
 
 `listen` binds a local port. Offload is a **destination** feature;
 `listen` does not reject 22 or 443.
@@ -434,7 +441,7 @@ Do not link `libsocket` in v0. The body is an ASM jump-table shim.
 `spxn.h` publishes `SPXN_API_VERSION_MAJOR`, `_MINOR`, `_PATCH`, and the packed
 `SPXN_API_VERSION` (`0xMMmmpp`). Major changes may break declarations or
 semantics; minor changes only add backward-compatible surface; patches preserve both. The
-current contract is **0.3.0**. Source files remain selectively linkable: DNS
+current contract is **0.4.0**. Source files remain selectively linkable: DNS
 is `spxresolve.c`, not part of the TCP state machine.
 
 ```
@@ -451,6 +458,7 @@ driver/
   spxmount.c      optional mount/unmount API
   spxmount_rom.asm  IX-argument MOUNT bridge, linked only with spxmount
   spxinfo.c       optional raw controller identity/debug API
+  spxtls.c        optional hostname-safe TLS 1.2 client API
   adapters/       compact compatibility seams owned by this driver
   console.asm     $043B console for the proof TAP
   tests/          host tests with a scripted ROM

@@ -96,6 +96,11 @@ Op 5 IPv4 is host order. `CONNECT` wants big-endian. Prefer
 TLS is **only** destination port 443, client side. Port 8883 is not
 TLS. Port 1883 is plaintext TCP.
 
+SNI and certificate hostname validation depend on the controller's reverse
+DNS cache. Resolve the hostname with `GETHOSTBYNAME` immediately before
+`CONNECT` to the resulting address. `spxtls_connect()` owns that ordering and
+does not expose a TLS-by-IP shortcut.
+
 A comms layer that opens “a TCP socket” must not treat 443 or 22 as
 an ordinary stream unless the caller asked for those offloads.
 

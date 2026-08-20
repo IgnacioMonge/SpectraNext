@@ -301,6 +301,10 @@ folder is not discovered automatically.
 
 FuseX emulates real sockets, DNS, TLS on 443, XFS, HTTP(S) mounts, stdout, and
 the GDB link. Its Wi-Fi operations are stubs, and TNFS mounts are unsupported.
+The current FuseX controller `GETHOSTBYNAME` path does not populate the reverse
+DNS cache used by its TLS socket for SNI. SNI-dependent public servers can
+therefore reject a FuseX port-443 connection even when the same TAP passes on
+physical hardware. Hardware is the binding TLS proof.
 For this proof specifically, the cart boot consumes the keyboard and snapshots
 have no cart attached, so the complete ROM path runs on hardware only.
 
@@ -338,6 +342,23 @@ tools/dev deploy driver/build/info-proof.tap --name INFOP.tap
 
 It prints the raw operation-7 status and identity string, then `PASS`. It does
 not mount storage, open sockets or interpret the firmware banner.
+
+### TLS/HTTPS proof
+
+The optional TLS client has one live Internet proof:
+
+```
+cd driver
+make tls-proof
+cd ..
+tools/dev deploy driver/build/tls-proof.tap --name TLSP.tap
+```
+
+It resolves `example.org`, connects to destination port 443, sends a plaintext
+HTTP request through the controller's TLS 1.2 offload and requires a decrypted
+`HTTP/` response prefix. Success ends with `PASS`. The proof checks TLS, SNI,
+certificate validation, SEND/POLL/RECV and close as one bounded path; it does
+not weaken raw `spxn_connect()` or enable TLS on any other port.
 
 ## `spx` and GDB
 

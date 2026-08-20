@@ -8,6 +8,7 @@
  */
 
 #include "spxn.h"
+#include "spxn_internal.h"
 #include "spxn_rom.h"
 
 #define ST_CLOSED     0
@@ -63,6 +64,27 @@ static int16_t rom_socket(uint8_t *fd)
     return SPXN_OK;
 }
 
+static int16_t connect_stream(const uint8_t *ip4be, uint16_t port)
+{
+    uint8_t fd;
+    int16_t err = rom_socket(&fd);
+
+    if (err != SPXN_OK) return err;
+
+    spxn_regs.a = fd;
+    spxn_regs.de = (uint16_t)(uintptr_t)ip4be;
+    spxn_regs.bc = port;
+    if (rom_failed(spxn_rom_hlcall(ROM_CONNECT))) {
+        rom_close(fd);
+        return SPXN_EROM;
+    }
+
+    conn_fd = fd;
+    have_conn = 1;
+    state = ST_CONNECTED;
+    return SPXN_OK;
+}
+
 int16_t spxn_detect(void)
 {
     return spxn_rom_detect();
@@ -83,30 +105,27 @@ int16_t spxn_status(struct spxn_status *out) SPXN_FASTCALL
 
 int16_t spxn_connect(const uint8_t *ip4be, uint16_t port) SPXN_CALLEE
 {
-    uint8_t fd;
-    int16_t err;
-
     if (state != ST_CLOSED) return SPXN_EBADSTATE;
     if (spxn_detect() != 1) return SPXN_ENOTSUP;
     /* Destination 22 is the cart's SSH offload and 443 its TLS client;
        neither is the raw byte stream this call promises. */
     if (port == 22u || port == 443u) return SPXN_EPORT;
 
-    err = rom_socket(&fd);
-    if (err != SPXN_OK) return err;
+    return connect_stream(ip4be, port);
+}
 
-    spxn_regs.a = fd;
-    spxn_regs.de = (uint16_t)(uintptr_t)ip4be;
-    spxn_regs.bc = port;
-    if (rom_failed(spxn_rom_hlcall(ROM_CONNECT))) {
-        rom_close(fd);
-        return SPXN_EROM;
-    }
+int16_t spxn_internal_require_closed(void)
+{
+    return state == ST_CLOSED ? SPXN_OK : SPXN_EBADSTATE;
+}
 
-    conn_fd = fd;
-    have_conn = 1;
-    state = ST_CONNECTED;
-    return SPXN_OK;
+int16_t spxn_internal_connect_tls_ip(const uint8_t *ip4be) SPXN_FASTCALL
+{
+    if (state != ST_CLOSED) return SPXN_EBADSTATE;
+
+    /* spxtls_connect() has just completed the Spectranext-only resolver
+       call. Port 443 is the controller's explicit TLS client offload. */
+    return connect_stream(ip4be, 443u);
 }
 
 int16_t spxn_listen(uint16_t port) SPXN_FASTCALL

@@ -124,6 +124,21 @@ POLLFD / SEND / RECV
 CLOSE(fd)
 ```
 
+TLS 1.2 client connect is the same stream after a stricter setup sequence:
+
+```
+GETHOSTBYNAME(hostname, ip4_be)  ; populates controller DNS/SNI cache
+SOCKET(SOCK_STREAM) → fd
+CONNECT(fd, ip4_be, 443)        ; controller performs TLS + CA/SNI checks
+POLLFD / SEND / RECV            ; plaintext at the Z80 boundary
+CLOSE(fd)
+```
+
+Do not separate the resolve from the port-443 connect or substitute a raw IP:
+the hostname is required for SNI and certificate validation. The public
+wrapper is `spxtls_connect(hostname)`; it then shares the normal
+`spxn_poll/send/recv/close` state machine. TLS is client-only and fixed to 443.
+
 Sockets are not closed when the program returns to BASIC. Close them.
 
 Concurrent sockets are limited. One TCP connection is the intended
