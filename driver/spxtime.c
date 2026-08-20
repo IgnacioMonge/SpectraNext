@@ -26,7 +26,7 @@ static uint8_t compare4(const uint8_t *left, const uint8_t *right)
     return 1u;
 }
 
-static uint8_t subtract4(uint8_t *left, const uint8_t *right)
+static void subtract4(uint8_t *left, const uint8_t *right)
 {
     uint8_t i = 4u;
     uint8_t borrow = 0u;
@@ -41,7 +41,6 @@ static uint8_t subtract4(uint8_t *left, const uint8_t *right)
         left[i] = (uint8_t)(a - b - borrow);
         borrow = (uint8_t)(borrow ? a <= b : a < b);
     }
-    return borrow;
 }
 
 static uint8_t leap_year(uint8_t year2)
@@ -90,13 +89,13 @@ int16_t spxtime_parse_sntp(const uint8_t *packet, uint16_t length,
 
     for (i = 0u; i < 4u; ++i) seconds[i] = packet[NTP_TX_SECONDS + i];
     if (compare4(seconds, epoch_2018) == 0u) return SPXTIME_EPACKET;
-    (void)subtract4(seconds, epoch_2018);
+    subtract4(seconds, epoch_2018);
 
     for (;;) {
         const uint8_t *span = leap_year(year2) ? year_leap : year_normal;
 
         if (compare4(seconds, span) == 0u) break;
-        (void)subtract4(seconds, span);
+        subtract4(seconds, span);
         if (++year2 > 127u) return SPXTIME_EPACKET;
     }
     while (month <= 12u) {
@@ -104,7 +103,7 @@ int16_t spxtime_parse_sntp(const uint8_t *packet, uint16_t length,
 
         for (i = 0u; i < count; ++i) {
             if (compare4(seconds, day_seconds) == 0u) goto calendar_time;
-            (void)subtract4(seconds, day_seconds);
+            subtract4(seconds, day_seconds);
             ++day;
         }
         ++month;
@@ -114,11 +113,11 @@ int16_t spxtime_parse_sntp(const uint8_t *packet, uint16_t length,
 
 calendar_time:
     while (compare4(seconds, hour_seconds)) {
-        (void)subtract4(seconds, hour_seconds);
+        subtract4(seconds, hour_seconds);
         ++hour;
     }
     while (compare4(seconds, minute_seconds)) {
-        (void)subtract4(seconds, minute_seconds);
+        subtract4(seconds, minute_seconds);
         ++minute;
     }
     if (seconds[0] || seconds[1] || seconds[2] || seconds[3] >= 60u ||
