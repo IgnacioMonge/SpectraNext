@@ -14,6 +14,10 @@ The target is **Classic 48K on the cart**: `ORG $4000+`, z88dk newlib
 `zx`, jump-table comms (`sockets.md`), VFS storage (`storage.md`).
 Nothing else is a target.
 
+The target firmware is **`0.9-6fc153a3` or later**. Do not weaken the backend
+or add fallbacks for stable 0.8; package metadata and release notes state this
+minimum once for the whole platform.
+
 ## What does not survive
 
 | Existing dependency | On this cart | Cost |
@@ -191,6 +195,28 @@ copy the local loader to `boot.zx`.
 `spectranext.net/submit-resource.html`. HTTPS is required; plain HTTP is for
 local testing only.
 
+Stage that folder deterministically before uploading it. Copy
+`docs/resource-package.example.json` into the product tree, point each
+`source` at a tested release artifact and run:
+
+```
+python /path/to/SpectraNext/tools/package_resource.py resource-package.json public-resource
+```
+
+The output directory must be new or empty. The tool requires exactly the
+reserved remote entry name `boot.zx`, rejects names that cannot be represented
+by the HTTP filesystem's space-separated `index.txt` format, copies the payload
+without renaming its local product launcher, and generates:
+
+- `index.txt`, with official `type=file name=... size=...` entries;
+- `package.json`, with resource/version/minimum-firmware plus SHA-256 and size
+  for every payload file.
+
+Upload that directory byte-for-byte over HTTPS and verify `index.txt`,
+`boot.zx` and `package.json` in a desktop browser before submitting its root
+URL. The staging tool does not publish, overwrite an existing output directory
+or invent a product installer; those remain explicit release actions.
+
 The Index mounts that resource on slot 2 and leaves it selected (`$B420` in
 the Index module, `$D1E7` in the Launcher: `ld a,2 / MOUNT`, `ld a,2 /
 SETMOUNTPOINT`). The remote `boot.zx` therefore acts as an installer/launcher:
@@ -272,6 +298,10 @@ A tree is ready for a Spectranext build when all of these are true:
 - [ ] File I/O is behind one seam and the read-only / writable split
       is known
 - [ ] Published `boot.zx` remains remote; the slot-0 loader is product-named
+- [ ] Resource staging generates `index.txt` and a versioned, hashed
+      `package.json` from the exact hardware-tested artifacts
+- [ ] The published HTTPS root serves `boot.zx`, `index.txt` and
+      `package.json`, then is submitted through the official Resource Index form
 - [ ] Resource and USB installs produce the same slot-0 layout and preserve
       `/CFG/APP.CFG` during updates
 - [ ] No absolute-time requirement, or a fallback exists
@@ -304,7 +334,7 @@ measurement or an SDK read, not a guess.
 
 | # | Question | Blocks |
 | --- | --- | --- |
-| 1 | `VPOLL` registers. `RENAME` ABI is known, but the stable XFS ROM vector is misbound and the portable driver cannot expose it | Asynchronous file polling; atomic save publication |
+| 1 | `VPOLL` registers | Asynchronous file polling |
 | 2 | Does `STAT` report a real `STAT_MTIME` on a file the cart just created? (probe: create on XFS RAM, `stat`, compare) | Whether wall-clock time is readable without a socket. **Answered so far:** no syscall, no `%` command, no port, no jump-table entry reports time; the portable fallback is `spxtime_sntp()` over UDP/123. TLS CA checking implies the controller itself has a clock |
 | 3 | `SEND` / `RECV` throughput, latency, and max bytes per call | Game loop budget, scroll rate, chunk sizes |
 | 4 | Does host `$7FFD` banking work after cart init? (`memory.md`) | Whether a port may exceed 48K |
@@ -313,3 +343,7 @@ measurement or an SDK read, not a guess.
 | 7 | Closed 2026-08-19: `spectranext_enginecall()` is `$3EF0` op 6, `HL`/`DE` = input/output **paths**, `BC` = argv string (`cart.md`) | JSON work can move off the Z80, at the cost of a VFS round trip |
 | 8 | Closed: `OPEN` receives full flags in `DE` and mode in `BC` (`storage.md`) | Creating files is bound |
 | 9 | Does `CHMOD` with the XFS commit flag persist a directory created by `MKDIR`; if not, does committing a child persist its new parent? | Durable `/CFG` for packaged applications |
+
+`RENAME` is closed: `spxf_rename()` is public in driver 0.7.0 and passes on the
+platform-minimum firmware `0.9-6fc153a3`. Stable 0.8 is outside the support
+matrix rather than a compatibility branch.

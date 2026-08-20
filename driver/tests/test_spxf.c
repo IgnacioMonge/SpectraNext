@@ -299,6 +299,33 @@ static void test_rmdir_uses_path_in_hl(void)
     assert(fake_rom_drained());
 }
 
+static void test_rename_uses_both_paths(void)
+{
+    static const char destination[] = "/RENAMED.OVL";
+
+    reset();
+    {
+        struct rom_step s = { 0 };
+        s.addr = ROM_RENAME;
+        s.check_hl = 1;
+        s.want_hl = (uint16_t)(uintptr_t)path;
+        s.check_de = 1;
+        s.want_de = (uint16_t)(uintptr_t)destination;
+        fake_rom_expect(s);
+        assert(spxf_rename(path, destination) == SPXN_OK);
+    }
+    {
+        struct rom_step s = { 0 };
+        s.addr = ROM_RENAME;
+        s.carry = 1;
+        s.out_a = 0x02;
+        fake_rom_expect(s);
+        assert(spxf_rename(path, destination) == SPXN_EROM);
+        assert(spxn_rom_error() == 0x02u);
+    }
+    assert(fake_rom_drained());
+}
+
 static void test_directory_calls_use_directory_close(void)
 {
     char name[256];
@@ -456,6 +483,8 @@ static void test_argument_and_namespace_guards(void)
     assert(spxf_select_slot(4) == SPXN_EINVAL);
     assert(spxf_open(0, SPXF_RDONLY, 0) == SPXN_EINVAL);
     assert(spxf_rmdir(0) == SPXN_EINVAL);
+    assert(spxf_rename(0, path) == SPXN_EINVAL);
+    assert(spxf_rename(path, 0) == SPXN_EINVAL);
     assert(spxf_read(99, buf, 1) == SPXF_EBADF);
     assert(spxf_write(99, buf, 1) == SPXF_EBADF);
     assert(spxf_read(99, buf, 32768u) == SPXN_EINVAL);
@@ -502,6 +531,7 @@ int main(void)
     test_stat_decodes_size_and_mtime();
     test_mkdir_uses_path_in_hl();
     test_rmdir_uses_path_in_hl();
+    test_rename_uses_both_paths();
     test_commit_uses_the_flag();
     test_failed_open_takes_no_slot();
     test_directory_calls_use_directory_close();

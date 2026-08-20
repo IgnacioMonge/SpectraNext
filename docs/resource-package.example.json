@@ -1,0 +1,23 @@
+{
+  "resource": "Example application",
+  "version": "1.0.0",
+  "minimum_firmware": "0.9-6fc153a3",
+  "files": [
+    {
+      "source": "../release/RESOURCE.ZX",
+      "name": "boot.zx"
+    },
+    {
+      "source": "../release/APP.ZX",
+      "name": "APP.ZX"
+    },
+    {
+      "source": "../release/APP.tap",
+      "name": "APP.tap"
+    },
+    {
+      "source": "../release/APP.OVL",
+      "name": "APP.OVL"
+    }
+  ]
+}

@@ -32,6 +32,7 @@ SpectraNext/
     adapters/      driver-owned compatibility seams
     proof/         hardware proof program
   tools/dev.py     Windows/Linux/macOS development entry point
+  tools/package_resource.py  deterministic HTTPS resource staging
 ```
 
 Start with `tools/dev doctor` (`tools\dev doctor` on Windows). Full setup and

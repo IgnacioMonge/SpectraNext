@@ -48,7 +48,7 @@ Carry set = error, code in `A`. Invoke through `HLCALL` (`$3FFA`), or
 | `CLOSEDIR` | `$3EDB` | `A` = dir handle | — |
 | `CHDIR` | `$3EDE` | `HL` = path | — |
 | `GETCWD` | `$3EE1` | `DE` = buffer | NUL path at `(DE)` |
-| `RENAME` | `$3EE4` | `HL` = source, `DE` = destination | unusable in stable XFS ROM; see below |
+| `RENAME` | `$3EE4` | `HL` = source, `DE` = destination | needs fixed ROM/firmware; see below |
 | `SETMOUNTPOINT` | `$3EE7` | `A` = slot 0-3 | current slot stored in `$3F6F` |
 | `FREEMOUNTPOINT` | `$3EEA` | — (**unverified**) | — |
 | `RESALLOC` | `$3EED` | — (**unverified**) | — |
@@ -58,26 +58,29 @@ A shim that passes one pointer to both is wrong on one of them.
 
 `RMDIR` is bound by the canonical ROM wrapper and the XFS command
 implementation. The canonical `RENAME` ABI is also clear, and the controller
-implements command 15, but the stable XFS ROM image misbinds its module vector:
+implements command 15. Stable 0.8 nevertheless misbinds its module vector:
 public `$3EE4` reaches module vector `$205C`, which jumps to `$27B9`, the
 previous handler's epilogue. The actual command-15 marshalling body starts at
-`$27C9` and is unreachable through the public jump table. A FuseX proof therefore
+`$27C9` and is unreachable through the public jump table. A stable-0.8 FuseX proof therefore
 created, wrote and closed its source successfully, then received carry from
-`RENAME`. The portable driver does not expose `spxf_rename()` until the ROM
-vector is fixed; calling the private module address would couple applications to
-one ROM layout.
+`RENAME`. Platform-minimum firmware `0.9-6fc153a3` fixes the public path: the physical proof
+created a source, renamed it, verified the source absent and the destination
+present. The portable `spxf_rename()` always uses public `$3EE4`. Stable 0.8 is
+not a supported platform target; the driver never calls its private module
+address.
 
 `SIZE` and `FREE` are likewise unusable in that stable module, and the
 controller XFS command set has no matching operations. The public driver exposes
 neither call. Capacity diagnostics belong to `spxinfo_read()` instead.
 
 `LSEEK` uses `C=0/1/2` for `SEEK_SET`/`SEEK_CUR`/`SEEK_END`. Its
-32-bit signed input is `DEHL`, and the successful resulting position is
-returned in `DEHL`. This is bound by the canonical ROM source and by the
-stock ROM image used here: XFS module page `$0C` vectors `$2037` to `$24F1`,
+32-bit signed input is `DEHL`, and platform-minimum firmware `0.9-6fc153a3`
+returns the successful resulting position in `DEHL`; the hardware proof sought
+to byte 2, reported `0000:0002`, then read the expected `C`. The call is also
+bound by the canonical ROM image: XFS module page `$0C` vectors `$2037` to `$24F1`,
 whose handler marshals those registers into `XFS_CMD_LSEEK` (`$10`). The local
 XFS task/emulator implementation dispatches that command and implements all
-three origins. Physical-controller execution remains a product gate.
+three origins. Physical-controller execution is closed by the proof above.
 
 `$3EF0` (`SPECTRANEXT`, `cart.md`) is the slot after `RESALLOC`. Both
 tables come from the same jump table; nothing sits between them.
@@ -169,7 +172,7 @@ Read the flag from the SDK header rather than reusing `S_IFREG`.
 ## Ours
 
 `driver/spxf.c` implements this surface: slot selection, open, read, write,
-32-bit seek, close, unlink, mkdir, rmdir, commit, stat and directory iteration,
+32-bit seek, close, unlink, mkdir, rmdir, rename, commit, stat and directory iteration,
 plus a
 combined file/dir handle count so a fifth open is refused here rather than by
 the ROM, and `spxf_close_all()` for a clean exit.
@@ -232,6 +235,16 @@ restores slot 0. It never unmounts or rewrites slot 0.
 Build `driver/build/vfs-proof.tap` with `make vfs-proof`. It owns one temporary
 directory in slot 0, creates it, removes it through `RMDIR`, verifies that it is
 gone and restores slot 0.
+
+Build `driver/build/rename-proof.tap` with `make rename-proof`. It creates one
+temporary source in slot 0, calls public `RENAME`, verifies the source is gone
+and destination exists, then removes both names. `PASS` requires the
+platform-minimum firmware. Stable 0.8 is retained only as an unsupported
+negative historical control.
+
+Build `driver/build/seek-proof.tap` with `make seek-proof`. It reports the
+post-call `DEHL` value independently from the binding check: success requires
+that seeking to byte 2 makes the following one-byte read return `C`.
 
 ## Not files
 

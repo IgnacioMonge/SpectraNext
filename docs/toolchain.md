@@ -356,8 +356,33 @@ tools/dev deploy driver/build/vfs-proof.tap --name VFSP.tap
 
 Load `VFSP.tap` with slot 0 mounted as `xfs://ram/`. Success creates a temporary
 directory, removes it through `RMDIR`, verifies that it is gone and ends with
-`PASS`. `RENAME` is intentionally absent because the stable XFS ROM vector is
-misbound (`storage.md`). The proof leaves slot 0 selected.
+`PASS`. The proof leaves slot 0 selected.
+
+### LSEEK contract proof
+
+```
+cd driver
+make seek-proof
+cd ..
+tools/dev deploy driver/build/seek-proof.tap --name SEEKP.tap
+```
+
+The proof creates `ABCDE`, seeks to byte 2, prints the `DEHL` left by the ROM
+and independently requires the next read to return `C`. This separates the
+portable seek guarantee from firmware-specific output-register behaviour.
+
+### RENAME firmware proof
+
+```
+cd driver
+make rename-proof
+cd ..
+tools/dev deploy driver/build/rename-proof.tap --name RNP.tap
+```
+
+The proof creates a source, renames it, checks source absence and destination
+presence, and cleans up. Platform-minimum firmware `0.9-6fc153a3` is
+hardware-proven; stable 0.8 is an unsupported negative control.
 
 ### TLS/HTTPS proof
 
@@ -417,3 +442,18 @@ being electrically halted.
   success and a nonzero BC on failure.
 - Text stream: `%open #4,"file","r"`, not `%fopen`.
 - File browser: select slot 0 before `%browser`; `/sys/bin` is on local XFS.
+
+## Community resource staging
+
+The tested product artifacts become an official HTTPS resource with one
+deterministic command; see `porting.md` for the namespace and updater contract:
+
+```
+python tools/package_resource.py path/to/resource-package.json path/to/public-resource
+```
+
+The destination must be new or empty. Publish its generated `boot.zx`, payload,
+`package.json` and `index.txt` unchanged, verify all three metadata/entry URLs,
+then submit the HTTPS root at
+`https://spectranext.net/submit-resource.html`. A TAP remains media and is not
+directly `%load`-able: the remote `boot.zx` is the community-facing entry point.

@@ -68,6 +68,10 @@ int16_t spxf_unlink(const char *path) SPXN_FASTCALL;
 int16_t spxf_mkdir(const char *path) SPXN_FASTCALL;
 int16_t spxf_rmdir(const char *path) SPXN_FASTCALL;
 
+/* Public RENAME vector, hardware-proven on the platform minimum firmware
+   0.9-6fc153a3. */
+int16_t spxf_rename(const char *source, const char *destination) SPXN_CALLEE;
+
 /* Moves a file from the RAM layer into flash. Only needed once: after
    that the path is flash-backed and a write goes there in place. The same
    operation is used for a newly created directory. */

@@ -7,6 +7,8 @@
 #   make tls-proof  gates plus the live HTTPS/TLS proof TAP
 #   make engine-proof gates plus the controller JSONPath proof TAP
 #   make vfs-proof  gates plus the RMDIR proof TAP
+#   make seek-proof gates plus the LSEEK contract proof TAP
+#   make rename-proof gates plus the firmware-sensitive RENAME proof TAP
 #   make run        emulator diagnostic only: build it and launch FuseX.
 #                   The binding ROM proof still runs on hardware
 #                   (docs/driver.md).
@@ -23,6 +25,8 @@ INFO_TAP := $(BUILD)/info-proof.tap
 TLS_TAP := $(BUILD)/tls-proof.tap
 ENGINE_TAP := $(BUILD)/engine-proof.tap
 VFS_TAP := $(BUILD)/vfs-proof.tap
+SEEK_TAP := $(BUILD)/seek-proof.tap
+RENAME_TAP := $(BUILD)/rename-proof.tap
 ADAPTER_CHECK := $(BUILD)/adapter_check
 Z80_CHECK_BASE := $(BUILD)/z80-surface-check
 Z80_CHECK := $(Z80_CHECK_BASE)_CODE.bin
@@ -80,7 +84,7 @@ TEST_STREAM := $(BUILD)/test_spxn_stream.exe
 TEST_ACCEPT := $(BUILD)/test_accept_proof.exe
 TEST_ACCEPT_DATA := $(BUILD)/test_accept_data_proof.exe
 
-.PHONY: all check proof mount-proof info-proof tls-proof engine-proof vfs-proof adapter-check z80-check accept-proof accept-check accept-data-proof accept-data-check run test clean
+.PHONY: all check proof mount-proof info-proof tls-proof engine-proof vfs-proof seek-proof rename-proof adapter-check z80-check accept-proof accept-check accept-data-proof accept-data-check run test clean
 
 all: check
 
@@ -97,6 +101,10 @@ tls-proof: check $(TLS_TAP)
 engine-proof: check $(ENGINE_TAP)
 
 vfs-proof: check $(VFS_TAP)
+
+seek-proof: check $(SEEK_TAP)
+
+rename-proof: check $(RENAME_TAP)
 
 adapter-check: $(ADAPTER_CHECK)
 
@@ -166,6 +174,16 @@ $(VFS_TAP): spxf.c vfs_proof/main.c spxn_rom.asm spxf.h spxn.h spxn_rom.h | $(BU
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/vfs-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxf_rmdir' in t and '_spxn_connect' not in t, 'VFS proof composition is incomplete'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(VFS_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
+$(SEEK_TAP): spxf.c seek_proof/main.c spxn_rom.asm spxf.h spxn.h spxn_rom.h | $(BUILD)
+	$(CC) $(CFLAGS) spxf.c seek_proof/main.c spxn_rom.asm -o $(BUILD)/seek-proof -create-app
+	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/seek-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxf_seek' in t and '_spxn_connect' not in t, 'LSEEK proof composition is incomplete'"
+	@$(PYTHON) -c "from pathlib import Path; p=Path('$(SEEK_TAP)'); print(p, p.stat().st_size, 'bytes')"
+
+$(RENAME_TAP): spxf.c rename_proof/main.c spxn_rom.asm spxf.h spxn.h spxn_rom.h | $(BUILD)
+	$(CC) $(CFLAGS) spxf.c rename_proof/main.c spxn_rom.asm -o $(BUILD)/rename-proof -create-app
+	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/rename-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxf_rename' in t and '_spxn_connect' not in t, 'RENAME proof composition is incomplete'"
+	@$(PYTHON) -c "from pathlib import Path; p=Path('$(RENAME_TAP)'); print(p, p.stat().st_size, 'bytes')"
+
 $(ACCEPT_TAP): $(ACCEPT_SRCS) $(ACCEPT_ASMS) spxn.h spxf.h spxn_rom.h accept_proof/accept_logic.h accept_proof/accept_probe.h | $(BUILD)
 	$(CC) $(ACCEPT_CFLAGS) $(ACCEPT_SRCS) $(ACCEPT_ASMS) -o $(BUILD)/accept-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ACCEPT_TAP)'); print(p, p.stat().st_size, 'bytes')"
@@ -182,7 +200,7 @@ $(ADAPTER_CHECK): spxn_rom.asm adapters/sampleport_xfs.asm tests/check_adapter_a
 $(Z80_CHECK): Makefile spxn.c spxresolve.c spxn_stream.c spxudp.c spxtime.c spxf.c spxmount.c spxinfo.c spxtls.c spxengine.c spxn_rom.asm spxmount_rom.asm tests/z80_surface_check.c tests/check_mount_artifact.py spxn.h spxn_internal.h spxn_stream.h spxudp.h spxtime.h spxf.h spxmount.h spxmount_rom.h spxinfo.h spxtls.h spxengine.h spxn_rom.h | $(BUILD)
 	$(CC) $(CFLAGS) spxn.c spxresolve.c spxn_stream.c spxudp.c spxtime.c spxf.c spxmount.c spxinfo.c spxtls.c spxengine.c tests/z80_surface_check.c spxn_rom.asm spxmount_rom.asm -o $(Z80_CHECK_BASE)
 	@$(PYTHON) tests/check_mount_artifact.py --map $(Z80_CHECK_BASE).map --bin $(Z80_CHECK)
-	@$(PYTHON) -c "from pathlib import Path; t=Path('$(Z80_CHECK_BASE).map').read_text(encoding='utf-8', errors='replace'); assert '_spxn_rom_dump' not in t and '_spxn_rom_probe' not in t, 'proof ROM diagnostics leaked into product surface'"
+	@$(PYTHON) -c "from pathlib import Path; t=Path('$(Z80_CHECK_BASE).map').read_text(encoding='utf-8', errors='replace'); assert '_spxn_rom_dump' not in t and '_spxn_rom_probe' not in t, 'proof ROM diagnostics leaked into product surface'; assert '_spxf_rename' in t, 'RENAME missing from target surface'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(Z80_CHECK)'); print(p, p.stat().st_size, 'bytes')"
 
 $(Z80_TIME_CHECK): Makefile spxresolve.c spxudp.c spxtime.c spxn_rom.asm tests/z80_time_check.c spxn.h spxudp.h spxtime.h spxn_rom.h | $(BUILD)

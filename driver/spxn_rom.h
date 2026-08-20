@@ -46,6 +46,7 @@
 #define ROM_VCLOSE         0x3ED2  /* HLCALL: A fd */
 #define ROM_READDIR        0x3ED8  /* HLCALL: A dir, DE 256-byte name buf */
 #define ROM_CLOSEDIR       0x3EDB  /* HLCALL: A dir */
+#define ROM_RENAME         0x3EE4  /* IXCALL: HL source, DE destination */
 #define ROM_SETMOUNTPOINT  0x3EE7  /* HLCALL: A slot 0..3 */
 
 #define SOCK_STREAM        0x01    /* include/sockdefs.inc */

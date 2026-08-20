@@ -8,6 +8,10 @@ Status: inbound TCP, outbound TCP, and VFS are **hardware-proven**. A clean
 Windows proof recorded listener fd `$16`, accepted fd `$17`, then completed
 `POLLIN` → `RECV 'Q'` → `SEND 'R'`. See "Running the proof".
 
+Platform minimum: **firmware `0.9-6fc153a3`**. Stable 0.8 remains useful
+historical evidence but is not a supported target: its public `RENAME` vector
+is broken and its `LSEEK` output contract does not match the current platform.
+
 ## What this is
 
 A third network backend beside the two UART ones, plus the XFS storage backend
@@ -447,7 +451,7 @@ Do not link `libsocket` in v0. The body is an ASM jump-table shim.
 `spxn.h` publishes `SPXN_API_VERSION_MAJOR`, `_MINOR`, `_PATCH`, and the packed
 `SPXN_API_VERSION` (`0xMMmmpp`). Major changes may break declarations or
 semantics; minor changes only add backward-compatible surface; patches preserve both. The
-current contract is **0.6.0**. Source files remain selectively linkable: DNS
+current contract is **0.7.0**, for firmware `0.9-6fc153a3` or later. Source files remain selectively linkable: DNS
 is `spxresolve.c`, not part of the TCP state machine.
 
 ```
@@ -469,7 +473,7 @@ driver/
   adapters/       compact compatibility seams owned by this driver
   console.asm     $043B console for the proof TAP
   tests/          host tests with a scripted ROM
-  vfs_proof/      bounded RMDIR target proof
+  *_proof/        bounded feature and firmware target proofs
   proof/main.c    the proof TAP
   Makefile        make/check (deterministic gates), make proof (network TAP)
 ```
