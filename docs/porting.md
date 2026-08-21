@@ -304,11 +304,11 @@ invalid versioned `APP.CFG` falls back to application defaults. Commit a new
 configuration file once; later writes update the flash-backed path in place,
 because a second commit of an existing flash path is an error.
 
-The ROM binding for `MKDIR` is known, but the canon has not yet established
-whether `CHMOD` with the XFS commit flag accepts a directory, or whether
-committing a child also persists a newly created parent. That one power-cycle
-check is a release gate before `/CFG` may be claimed durable on hardware; see
-open question 9. FuseX's host directory surviving a restart is not that proof.
+Hardware proved both persistence paths on 2026-08-21. `CHMOD` with the XFS
+commit flag accepts and persists a directory created by `MKDIR`; independently,
+committing a new child also persists its newly created parent. The control,
+directory, parent and child payload all survived a physical power cycle.
+`/CFG` durability is therefore no longer a release gate; see `status.md`.
 
 #### Portable product configuration
 
@@ -389,7 +389,7 @@ measurement or an SDK read, not a guess.
 | 6 | Exact concurrent socket count | Listener + connection, or MQTT + direct |
 | 7 | Closed 2026-08-19: `spectranext_enginecall()` is `$3EF0` op 6, `HL`/`DE` = input/output **paths**, `BC` = argv string (`cart.md`) | JSON work can move off the Z80, at the cost of a VFS round trip |
 | 8 | Closed: `OPEN` receives full flags in `DE` and mode in `BC` (`storage.md`) | Creating files is bound |
-| 9 | Does `CHMOD` with the XFS commit flag persist a directory created by `MKDIR`; if not, does committing a child persist its new parent? | Durable `/CFG` for packaged applications |
+| 9 | Closed 2026-08-21: directory commit persists a directory created by `MKDIR`; committing a new child also persists its new parent | Durable `/CFG` for packaged applications is hardware-proven |
 
 `RENAME` is closed: `spxf_rename()` is public in driver 0.7.0 and passes on the
 platform-minimum firmware `0.9-6fc153a3`. Stable 0.8 is outside the support

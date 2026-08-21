@@ -9,6 +9,7 @@
 #   make vfs-proof  gates plus the RMDIR proof TAP
 #   make seek-proof gates plus the LSEEK contract proof TAP
 #   make rename-proof gates plus the firmware-sensitive RENAME proof TAP
+#   make commit-proof gates plus the two-run XFS directory commit proof TAP
 #   make run        emulator diagnostic only: build it and launch FuseX.
 #                   The binding ROM proof still runs on hardware
 #                   (docs/driver.md).
@@ -27,6 +28,7 @@ ENGINE_TAP := $(BUILD)/engine-proof.tap
 VFS_TAP := $(BUILD)/vfs-proof.tap
 SEEK_TAP := $(BUILD)/seek-proof.tap
 RENAME_TAP := $(BUILD)/rename-proof.tap
+COMMIT_TAP := $(BUILD)/commit-proof.tap
 ADAPTER_CHECK := $(BUILD)/adapter_check
 Z80_CHECK_BASE := $(BUILD)/z80-surface-check
 Z80_CHECK := $(Z80_CHECK_BASE)_CODE.bin
@@ -84,7 +86,7 @@ TEST_STREAM := $(BUILD)/test_spxn_stream.exe
 TEST_ACCEPT := $(BUILD)/test_accept_proof.exe
 TEST_ACCEPT_DATA := $(BUILD)/test_accept_data_proof.exe
 
-.PHONY: all check proof mount-proof info-proof tls-proof engine-proof vfs-proof seek-proof rename-proof adapter-check z80-check installer-check accept-proof accept-check accept-data-proof accept-data-check run test clean
+.PHONY: all check proof mount-proof info-proof tls-proof engine-proof vfs-proof seek-proof rename-proof commit-proof adapter-check z80-check installer-check accept-proof accept-check accept-data-proof accept-data-check run test clean
 
 all: check
 
@@ -105,6 +107,8 @@ vfs-proof: check $(VFS_TAP)
 seek-proof: check $(SEEK_TAP)
 
 rename-proof: check $(RENAME_TAP)
+
+commit-proof: check $(COMMIT_TAP)
 
 adapter-check: $(ADAPTER_CHECK)
 
@@ -187,6 +191,11 @@ $(RENAME_TAP): spxf.c rename_proof/main.c spxn_rom.asm spxf.h spxn.h spxn_rom.h 
 	$(CC) $(CFLAGS) spxf.c rename_proof/main.c spxn_rom.asm -o $(BUILD)/rename-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/rename-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxf_rename' in t and '_spxn_connect' not in t, 'RENAME proof composition is incomplete'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(RENAME_TAP)'); print(p, p.stat().st_size, 'bytes')"
+
+$(COMMIT_TAP): spxf.c commit_proof/main.c spxn_rom.asm spxf.h spxn.h spxn_rom.h | $(BUILD)
+	$(CC) $(CFLAGS) spxf.c commit_proof/main.c spxn_rom.asm -o $(BUILD)/commit-proof -create-app
+	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/commit-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxf_commit' in t and '_spxf_mkdir' in t and '_spxn_connect' not in t, 'commit proof composition is incomplete'"
+	@$(PYTHON) -c "from pathlib import Path; p=Path('$(COMMIT_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
 $(ACCEPT_TAP): $(ACCEPT_SRCS) $(ACCEPT_ASMS) spxn.h spxf.h spxn_rom.h accept_proof/accept_logic.h accept_proof/accept_probe.h | $(BUILD)
 	$(CC) $(ACCEPT_CFLAGS) $(ACCEPT_SRCS) $(ACCEPT_ASMS) -o $(BUILD)/accept-proof -create-app

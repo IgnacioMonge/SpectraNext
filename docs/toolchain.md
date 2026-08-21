@@ -372,6 +372,23 @@ The proof creates `ABCDE`, seeks to byte 2, prints the `DEHL` left by the ROM
 and independently requires the next read to return `C`. This separates the
 portable seek guarantee from firmware-specific output-register behaviour.
 
+### XFS directory commit proof
+
+```
+cd driver
+make commit-proof
+cd ..
+tools/dev deploy driver/build/commit-proof.tap --name Q9.tap
+```
+
+Run `Q9.tap` once with slot 0 mounted as local `xfs://ram/`. Stop only after it
+prints `ARMED`, then switch the Spectrum off normally. Power it on and run the
+same TAP again. Record the complete second screen, especially `DIR CHMOD`,
+`DIR PERSIST`, `CHILD CHMOD`, `PARENT PERSIST`, `CHILD PERSIST`, and
+`CFG DURABLE`. `PASS OBSERVED` validates the observation even when one of those
+results is `NO`. Do not rerun the setup with the same paths after deleting only
+the RAM view; the proof leaves its flash evidence intact.
+
 ### RENAME firmware proof
 
 ```

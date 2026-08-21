@@ -138,6 +138,12 @@ mask `S_IFMT` `0xF000`. Permission bits are the usual `S_IRUSR`
 `cart.md`. Commit is `CHMOD` with that bit; it is not a stat result.
 Read the flag from the SDK header rather than reusing `S_IFREG`.
 
+Hardware on 2026-08-21 proved both directory paths. `CHMOD` with the commit
+flag accepts and persists a directory created by `MKDIR`. Independently,
+committing a newly created child file also persists its newly created parent
+directory. Both cases and the child payload survived a physical power cycle;
+see `status.md`.
+
 ## Limits and rules
 
 - Before the first `spxf_*` call, the consumer must establish
@@ -248,6 +254,18 @@ negative historical control.
 Build `driver/build/seek-proof.tap` with `make seek-proof`. It reports the
 post-call `DEHL` value independently from the binding check: success requires
 that seeking to byte 2 makes the following one-byte read return `C`.
+
+Build `driver/build/commit-proof.tap` with `make commit-proof` for the two-run
+directory-persistence proof. Its first run creates three isolated slot-0 cases:
+a committed root control file, a directory committed directly, and a second
+directory whose child is committed without committing its parent. After a real
+power cycle, run the same TAP again. `PASS OBSERVED` means the control survived
+and the TAP reported `DIR PERSIST`, `PARENT PERSIST`, `CHILD PERSIST`, and the
+resulting `CFG DURABLE` decision. A reported `NO` is valid evidence, not a test
+failure. The proof deliberately leaves `/q9-control`, `/q9-dir`, and
+`/q9-parent/child` intact so the observation remains inspectable.
+The accepted hardware run reported `YES` for both commit calls and all three
+persistence checks, followed by `CFG DURABLE YES` and `PASS OBSERVED`.
 
 ## Not files
 
