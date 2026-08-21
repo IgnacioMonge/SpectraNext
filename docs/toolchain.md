@@ -36,6 +36,7 @@ first and falls back to `py -3`.
 | `doctor` | Detect OS, CPU, LAN IPv4, compiler, TNFS, SDK, FuseX and RAMFS. |
 | `bootstrap-tnfs` | Download the official native `tnfsd` into ignored `tools/tnfsd/`. |
 | `build` | Run host tests and build the proof TAP for this host's collector IP. |
+| `installer MANIFEST OUTPUT` | Compile a generic application installer, loading screen and publishable HTTPS resource. |
 | `build-accept` | Run host tests, both TAP builds, and static gates for the separate unsafe `ACCEPT` diagnostic. |
 | `build-accept-data` | Build and gate the bounded accepted-fd Q→R validation TAP. |
 | `deploy PATH` | Copy a build to `serve/app.tap` and to FuseX RAMFS when found. |

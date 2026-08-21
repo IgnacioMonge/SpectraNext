@@ -35,9 +35,7 @@ TNFSD_RELEASE = "https://github.com/FujiNetWIFI/tnfsd/releases/download"
 
 def host_system() -> str:
     value = platform.system().lower()
-    return {"darwin": "macos", "windows": "win", "linux": "linux"}.get(
-        value, value
-    )
+    return {"darwin": "macos", "windows": "win", "linux": "linux"}.get(value, value)
 
 
 def host_arch() -> str:
@@ -219,7 +217,9 @@ def install_tnfsd() -> Path:
             for member in bundle.infolist():
                 target = (destination / member.filename).resolve()
                 if target != base and base not in target.parents:
-                    raise RuntimeError(f"unsafe path in TNFS archive: {member.filename}")
+                    raise RuntimeError(
+                        f"unsafe path in TNFS archive: {member.filename}"
+                    )
             bundle.extractall(destination)
 
     binary = find_tnfsd()
@@ -268,7 +268,9 @@ def serve_http(root_value: Optional[str], port: int, ip_value: Optional[str]) ->
     print(f'%mount 3, "http://{ip}:{port}/"')
     print("%fs 3")
     print(firewall_hint(ip, port, "tcp"))
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(root))
+    handler = functools.partial(
+        http.server.SimpleHTTPRequestHandler, directory=str(root)
+    )
     server = http.server.ThreadingHTTPServer(("0.0.0.0", port), handler)
     try:
         server.serve_forever()
@@ -279,7 +281,10 @@ def serve_http(root_value: Optional[str], port: int, ip_value: Optional[str]) ->
 
 
 def serve_tnfs(
-    root_value: Optional[str], port: int, ip_value: Optional[str], exe_value: Optional[str]
+    root_value: Optional[str],
+    port: int,
+    ip_value: Optional[str],
+    exe_value: Optional[str],
 ) -> None:
     root = resolve_root(root_value)
     binary = find_tnfsd(exe_value)
@@ -405,9 +410,23 @@ def run_accept_data_collector(timeout: int) -> None:
 
 
 def run_tnfs_probe(host: str) -> None:
-    subprocess.run(
-        [sys.executable, str(TOOLS / "tnfs_probe.py"), host], check=True
+    subprocess.run([sys.executable, str(TOOLS / "tnfs_probe.py"), host], check=True)
+
+
+def build_installer_resource(
+    manifest: str, output: str, zx0: str, assembler: str, preview: Optional[str]
+) -> None:
+    from build_installer import build
+
+    written = build(
+        Path(manifest),
+        Path(output),
+        zx0=zx0,
+        assembler=assembler,
+        preview=Path(preview) if preview else None,
     )
+    for path in written:
+        print(f"{path.name}: {path.stat().st_size} bytes")
 
 
 def doctor() -> int:
@@ -440,6 +459,15 @@ def parser() -> argparse.ArgumentParser:
     build = commands.add_parser("build", help="build the proof TAP")
     build.add_argument("--test-only", action="store_true")
     build.add_argument("--collector", help="collector IPv4; defaults to this host")
+
+    installer = commands.add_parser(
+        "installer", help="compile a reusable application installer resource"
+    )
+    installer.add_argument("manifest")
+    installer.add_argument("output")
+    installer.add_argument("--zx0", default="z88dk-zx0")
+    installer.add_argument("--assembler", default="z88dk-z80asm")
+    installer.add_argument("--preview")
 
     accept_build = commands.add_parser(
         "build-accept", help="build the unsafe one-shot ROM ACCEPT diagnostic"
@@ -506,6 +534,10 @@ def main(argv: Optional[list[str]] = None) -> int:
             install_tnfsd()
         elif args.command == "build":
             run_build(args.test_only, args.collector)
+        elif args.command == "installer":
+            build_installer_resource(
+                args.manifest, args.output, args.zx0, args.assembler, args.preview
+            )
         elif args.command == "build-accept":
             run_accept_build(args.collector)
         elif args.command == "build-accept-data":

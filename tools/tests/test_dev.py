@@ -26,9 +26,7 @@ class PlatformTests(unittest.TestCase):
             dev.tnfs_asset("macos", "arm64"),
             "tnfsd-v24.0522.1_macos-arm64.zip",
         )
-        self.assertEqual(
-            dev.tnfs_asset("win", "x64"), "tnfsd-v24.0522.1_win-x64.zip"
-        )
+        self.assertEqual(dev.tnfs_asset("win", "x64"), "tnfsd-v24.0522.1_win-x64.zip")
         self.assertEqual(
             dev.tnfs_asset("linux", "x64"),
             "tnfsd-v24.0522.1_linux-x64.zip",
@@ -56,13 +54,9 @@ class PlatformTests(unittest.TestCase):
                 "New-NetFirewallRule", dev.firewall_hint("10.0.0.2", 8000, "tcp")
             )
         with mock.patch.object(dev, "host_system", return_value="linux"):
-            self.assertIn(
-                "ufw allow", dev.firewall_hint("10.0.0.2", 16384, "udp")
-            )
+            self.assertIn("ufw allow", dev.firewall_hint("10.0.0.2", 16384, "udp"))
         with mock.patch.object(dev, "host_system", return_value="macos"):
-            self.assertIn(
-                "macOS firewall", dev.firewall_hint("10.0.0.2", 16384, "udp")
-            )
+            self.assertIn("macOS firewall", dev.firewall_hint("10.0.0.2", 16384, "udp"))
 
     def test_build_passes_one_platform_neutral_collector_value(self) -> None:
         with mock.patch.object(dev, "lan_ip", return_value="10.2.3.4"):
@@ -80,6 +74,26 @@ class PlatformTests(unittest.TestCase):
         argv = run.call_args.args[0]
         self.assertNotIn("COLLECTOR=", " ".join(argv))
         self.assertEqual(argv[-1], "test")
+
+    def test_installer_command_routes_manifest_and_tools(self) -> None:
+        args = dev.parser().parse_args(
+            [
+                "installer",
+                "product.json",
+                "public",
+                "--zx0",
+                "zx0-tool",
+                "--assembler",
+                "asm-tool",
+                "--preview",
+                "preview.png",
+            ]
+        )
+        self.assertEqual(args.manifest, "product.json")
+        self.assertEqual(args.output, "public")
+        self.assertEqual(args.zx0, "zx0-tool")
+        self.assertEqual(args.assembler, "asm-tool")
+        self.assertEqual(args.preview, "preview.png")
 
     def test_accept_build_selects_explicit_unsafe_target(self) -> None:
         with mock.patch.object(dev, "lan_ip", return_value="10.2.3.4"):

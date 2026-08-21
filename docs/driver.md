@@ -476,6 +476,7 @@ driver/
   adapters/       compact compatibility seams owned by this driver
   console.asm     $043B console for the proof TAP
   tests/          host tests with a scripted ROM
+  installer/      generic table-driven SPXI resource installer runtime
   *_proof/        bounded feature and firmware target proofs
   proof/main.c    the proof TAP
   Makefile        make/check (deterministic gates), make proof (network TAP)

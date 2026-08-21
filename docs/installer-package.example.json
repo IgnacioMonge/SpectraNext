@@ -1,0 +1,36 @@
+{
+  "resource": "Example application",
+  "stem": "APP",
+  "version": {
+    "source": "../VERSION"
+  },
+  "minimum_firmware": "0.9-6fc153a3",
+  "screen": {
+    "source": "../assets/loading.png",
+    "progress": {
+      "x": 4,
+      "y": 21,
+      "width": 24
+    }
+  },
+  "launch": {
+    "tap": "APP.tap"
+  },
+  "files": [
+    {
+      "source": "../release/APP.tap",
+      "name": "APP.tap",
+      "role": "TAPE"
+    },
+    {
+      "source": "../release/APP.OVL",
+      "name": "APP.OVL",
+      "role": "OVLY"
+    },
+    {
+      "source": "../release/APP.DAT",
+      "name": "APP.DAT",
+      "role": "DATA"
+    }
+  ]
+}

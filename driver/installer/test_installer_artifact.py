@@ -1,0 +1,214 @@
+"""Static and assembler gate for the reusable SPXI installer runtime."""
+
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+REPOSITORY = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPOSITORY))
+from tools import installer_package  # noqa: E402
+
+
+ROOT = Path(__file__).resolve().parent
+SOURCE = ROOT / "spectranext_installer.asm"
+MODULES = tuple(ROOT.glob("installer_*.asm"))
+
+
+def map_symbol(text: str, name: str) -> int:
+    match = re.search(
+        rf"^{re.escape(name)}\s*=\s*\$([0-9A-Fa-f]+)\b", text, re.MULTILINE
+    )
+    if match is None:
+        raise SystemExit(f"validator vector is missing {name}")
+    return int(match.group(1), 16)
+
+
+def target_validator_gate(assembler: str) -> None:
+    package, _ = installer_package.build_package(
+        [
+            installer_package.InputEntry(
+                "LOAD",
+                "DEMO.ZX",
+                b"launcher" * 4,
+                installer_package.FLAG_LAUNCHER,
+            ),
+            installer_package.InputEntry("DATA", "DEMO.DAT", bytes(range(64))),
+            installer_package.InputEntry(
+                "VERS",
+                "DEMO.VER",
+                b"SPXV\x01\x02\x03",
+                installer_package.FLAG_VERSION,
+            ),
+        ],
+        (1, 2, 3),
+    )
+    mutations = {
+        "valid": (package, 0),
+        "magic": (b"X" + package[1:], 1),
+        "offset": (package[:20] + b"\x00\x00" + package[22:], 1),
+        "path": (package[:28] + b"/" + package[29:], 1),
+        "noncanonical-offset": (
+            package[:HEADER_SECOND_OFFSET]
+            + bytes((package[HEADER_SECOND_OFFSET] ^ 1,))
+            + package[HEADER_SECOND_OFFSET + 1 :],
+            1,
+        ),
+        "second-marker": (
+            package[:HEADER_SECOND_FLAGS]
+            + bytes((installer_package.FLAG_VERSION,))
+            + package[HEADER_SECOND_FLAGS + 1 :],
+            1,
+        ),
+    }
+    emulator = shutil.which("z88dk-ticks")
+    if emulator is None:
+        raise SystemExit("z88dk-ticks not found")
+    for label, (image, expected) in mutations.items():
+        with tempfile.TemporaryDirectory(prefix=f"spxi-{label}-") as raw_work:
+            work = Path(raw_work)
+            for module in (SOURCE,) + MODULES:
+                shutil.copy2(module, work / module.name)
+            (work / "installer_config.asm").write_text(
+                f"defc INSTALL_PACKAGE_SIZE = {len(image)}\n"
+                "defc INSTALL_PACKAGE_CRC = 0\n"
+                'INSTALL_PACKAGE_PATH: defm "DEMO.PKG", 0\n'
+                'INSTALL_TEMP_PATH: defm "DEMO.$$$", 0\n',
+                encoding="ascii",
+            )
+            (work / "package.bin").write_bytes(image)
+            (work / "validator.asm").write_text(
+                'INCLUDE "spectranext_installer.asm"\n'
+                "PUBLIC test_start\nPUBLIC test_done\nPUBLIC test_result\n"
+                "test_start:\n"
+                "    di\n    ld sp,$5FFF\n"
+                "    ld hl,test_package\n    ld de,COPY_BUFFER\n"
+                f"    ld bc,{len(image)}\n    ldir\n"
+                "    call validate_package\n    ld a,0\n    jr nc,test_store\n"
+                "    inc a\n"
+                "test_store:\n    ld (test_result),a\n"
+                "test_done:\n    nop\n"
+                "test_result: defb $FF\n"
+                'test_package: BINARY "package.bin"\n',
+                encoding="ascii",
+            )
+            result = subprocess.run(
+                [
+                    assembler,
+                    "-b",
+                    "-m",
+                    f"-O{work}",
+                    "-ovalidator",
+                    str(work / "validator.asm"),
+                ],
+                cwd=work,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if result.returncode:
+                raise SystemExit((result.stdout + result.stderr).strip())
+            map_text = (work / "validator.map").read_text(encoding="utf-8")
+            start = map_symbol(map_text, "test_start")
+            done = map_symbol(map_text, "test_done")
+            result_address = map_symbol(map_text, "test_result")
+            memory = work / "validator.ram"
+            executed = subprocess.run(
+                [
+                    emulator,
+                    "-mz80",
+                    "-l",
+                    "0x6000",
+                    "-pc",
+                    f"{start:04x}",
+                    "-end",
+                    f"{done:04x}",
+                    "-counter",
+                    "2000000",
+                    "-output",
+                    str(memory),
+                    str(work / "validator_code_user.bin"),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if executed.returncode:
+                raise SystemExit((executed.stdout + executed.stderr).strip())
+            ram = memory.read_bytes()
+            actual = ram[result_address] if len(ram) > result_address else None
+            if actual != expected:
+                raise SystemExit(
+                    f"target validator {label} returned {actual!r}, expected {expected}"
+                )
+
+
+HEADER_SECOND_FLAGS = installer_package.HEADER_SIZE + installer_package.ENTRY_SIZE + 14
+HEADER_SECOND_OFFSET = installer_package.HEADER_SIZE + installer_package.ENTRY_SIZE + 8
+
+
+def main() -> int:
+    text = "\n".join(path.read_text(encoding="ascii") for path in (SOURCE,) + MODULES)
+    required = (
+        'INCLUDE "installer_config.asm"',
+        "validate_package:",
+        "validate_entry_loop:",
+        "install_entry_loop:",
+        "dzx0_standard:",
+        "crc16_ccitt:",
+        "call HLCALL",
+        "call IXCALL",
+        "VCLOSE",
+        "XFS_COMMIT",
+        "PROGRESS_X",
+        "PROGRESS_Y",
+        "PROGRESS_WIDTH",
+        "PROGRESS_ATTR = $70",
+        "entry_bound_exact:",
+        "dec hl",
+    )
+    for marker in required:
+        if marker not in text:
+            raise SystemExit(f"missing installer contract marker: {marker}")
+    for forbidden in ("DEMOAPP1", "SJPK", "SJVR", "CLEAR42", "boot.zx", "/CFG"):
+        if forbidden in text:
+            raise SystemExit(f"product/full-screen/reserved string leaked: {forbidden}")
+    if text.count("install_entry_loop:") != 1:
+        raise SystemExit("entry installation is not a single table loop")
+    if "defc PROGRESS_X = 7" not in (ROOT / "installer_config.asm").read_text(
+        encoding="ascii"
+    ):
+        raise SystemExit("fixture does not exercise replaceable UI coordinates")
+    assembler = shutil.which("z88dk-z80asm")
+    if assembler is None:
+        raise SystemExit("z88dk-z80asm not found")
+    with tempfile.TemporaryDirectory(prefix="spxi-installer-") as work:
+        result = subprocess.run(
+            [assembler, "-b", "-m", "-s", f"-O{work}", "-oinstaller", str(SOURCE)],
+            cwd=work,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode:
+            raise SystemExit((result.stdout + result.stderr).strip())
+        binary = Path(work) / "installer_code_user.bin"
+        if not binary.is_file() or binary.stat().st_size < 256:
+            raise SystemExit("installer artifact is missing or implausibly small")
+        size = binary.stat().st_size
+        if size > 1900:
+            raise SystemExit(f"installer artifact exceeds 1900-byte bar: {size}")
+    target_validator_gate(assembler)
+    counts = ", ".join(
+        f"{path.name}={len(path.read_text(encoding='ascii').splitlines())} lines"
+        for path in (SOURCE,) + MODULES
+    )
+    print(f"SPXI installer static/artifact check: PASS ({size} bytes; {counts})")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

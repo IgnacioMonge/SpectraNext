@@ -218,6 +218,52 @@ Upload that directory byte-for-byte over HTTPS and verify `index.txt`,
 URL. The staging tool does not publish, overwrite an existing output directory
 or invent a product installer; those remain explicit release actions.
 
+#### Reusable installer compilation
+
+`tools/dev installer` builds that product installer from one declarative
+manifest. Copy `docs/installer-package.example.json` into the product tree,
+point it at the tested TAP/assets and provide either a native 6912-byte `.scr`
+or a 256x192 `.png` loading screen:
+
+```
+tools/dev installer packaging/spectranext/installer.json public-resource \
+  --preview build/installer-preview.png
+```
+
+On Windows PowerShell use `tools\dev.cmd`. The output is already the flat
+publishable resource: reserved remote `boot.zx`, product-named installer code,
+`SPXI v1` package, compiled `.SCR`, `package.json` and `index.txt`. The preview
+is a local review artifact and is not added to the resource.
+
+PNG conversion is deterministic and uses only the Python standard library. It
+accepts non-interlaced 8-bit RGB, RGBA, grayscale and indexed PNG, requires
+exactly 256x192 pixels, quantizes each 8x8 attribute cell to Spectrum colours,
+and never sets FLASH. It does not resize silently. Native `.scr` input is
+preserved byte-for-byte except for the manifest-owned progress cells, which are
+cleared for the generic runtime. Review the generated preview because colour
+loss inside one Spectrum attribute cell is inherent, not a converter error.
+
+The manifest owns only product data: an uppercase 1-8 character stem, version,
+minimum firmware, loading screen, progress-bar rectangle, launch TAP and the
+immutable files installed beside it. Installed names are flat ASCII names of
+at most 15 bytes. The compiler rejects duplicate names, `boot.zx`, paths,
+missing launch payloads, `/CFG` targets by construction, oversized 16-bit
+entries, unsafe in-place ZX0 deltas and packages larger than the 48K staging
+window. It generates the local product-named `.ZX` launcher and standardized
+seven-byte `SPXV` version marker automatically; older product-specific marker
+formats therefore force a clean update instead of comparing as a false newer
+release.
+
+`SPXI v1` keeps target parsing fixed and bounded: a 12-byte header followed by
+1-15 fixed 32-byte records, then independently decodable classic ZX0 streams.
+Each record carries a four-byte role, raw/packed sizes, absolute offset,
+CRC-16/CCITT, proven in-place delta, flags and a NUL-padded installed name. The
+host decodes every emitted stream and checks its CRC before assembling the
+resource. The current 1,817-byte generic Z80 runtime validates the whole
+package and table before the first XFS mutation, then follows the two-phase
+installation rule above. No product name or file count is compiled into its
+logic.
+
 The Index mounts that resource on slot 2 and leaves it selected (`$B420` in
 the Index module, `$D1E7` in the Launcher: `ld a,2 / MOUNT`, `ld a,2 /
 SETMOUNTPOINT`). The remote `boot.zx` therefore acts as an installer/launcher:

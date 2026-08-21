@@ -84,11 +84,11 @@ TEST_STREAM := $(BUILD)/test_spxn_stream.exe
 TEST_ACCEPT := $(BUILD)/test_accept_proof.exe
 TEST_ACCEPT_DATA := $(BUILD)/test_accept_data_proof.exe
 
-.PHONY: all check proof mount-proof info-proof tls-proof engine-proof vfs-proof seek-proof rename-proof adapter-check z80-check accept-proof accept-check accept-data-proof accept-data-check run test clean
+.PHONY: all check proof mount-proof info-proof tls-proof engine-proof vfs-proof seek-proof rename-proof adapter-check z80-check installer-check accept-proof accept-check accept-data-proof accept-data-check run test clean
 
 all: check
 
-check: test adapter-check z80-check
+check: test adapter-check z80-check installer-check
 
 proof: check $(TAP)
 
@@ -109,6 +109,10 @@ rename-proof: check $(RENAME_TAP)
 adapter-check: $(ADAPTER_CHECK)
 
 z80-check: $(Z80_CHECK) $(Z80_TIME_CHECK)
+
+installer-check:
+	@cd .. && $(PYTHON) -m unittest tools.tests.test_installer_package tools.tests.test_spectrum_screen tools.tests.test_build_installer
+	@$(PYTHON) installer/test_installer_artifact.py
 
 accept-proof: proof $(ACCEPT_TAP) accept-check
 

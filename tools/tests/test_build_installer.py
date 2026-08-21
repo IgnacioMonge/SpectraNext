@@ -1,0 +1,92 @@
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from tools import build_installer, installer_package
+
+
+class BuildInstallerTests(unittest.TestCase):
+    def fixture(self, root: Path) -> Path:
+        (root / "VERSION").write_text("1.2.3\n", encoding="ascii")
+        (root / "DEMO.tap").write_bytes(b"TAPE" * 32)
+        (root / "DEMO.DAT").write_bytes(bytes(range(128)))
+        (root / "loading.scr").write_bytes(bytes(6912))
+        manifest = root / "installer.json"
+        manifest.write_text(
+            json.dumps(
+                {
+                    "resource": "Demo application",
+                    "stem": "DEMO",
+                    "version": {"source": "VERSION"},
+                    "minimum_firmware": "0.9-6fc153a3",
+                    "screen": {
+                        "source": "loading.scr",
+                        "progress": {"x": 8, "y": 21, "width": 16},
+                    },
+                    "launch": {"tap": "DEMO.tap"},
+                    "files": [
+                        {"source": "DEMO.tap", "name": "DEMO.tap", "role": "TAPE"},
+                        {"source": "DEMO.DAT", "name": "DEMO.DAT", "role": "DATA"},
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        return manifest
+
+    def test_builds_complete_publishable_resource(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            output = root / "public"
+            preview = root / "preview.png"
+            written = build_installer.build(self.fixture(root), output, preview=preview)
+            self.assertEqual(
+                {path.name for path in written},
+                {
+                    "boot.zx",
+                    "DEMO.INS",
+                    "DEMO.PKG",
+                    "DEMO.SCR",
+                    "package.json",
+                    "index.txt",
+                },
+            )
+            package = (output / "DEMO.PKG").read_bytes()
+            records = installer_package.validate_package(package)
+            self.assertEqual(len(records), 4)
+            self.assertTrue((output / "boot.zx").read_bytes())
+            self.assertGreater((output / "DEMO.INS").stat().st_size, 1700)
+            self.assertEqual((output / "DEMO.SCR").stat().st_size, 6912)
+            self.assertTrue(preview.read_bytes().startswith(b"\x89PNG"))
+            public = json.loads((output / "package.json").read_text())
+            self.assertEqual(public["version"], "1.2.3")
+
+    def test_rejects_missing_launch_payload_and_unsafe_stem(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest = self.fixture(root)
+            data = json.loads(manifest.read_text())
+            data["launch"]["tap"] = "MISSING.tap"
+            manifest.write_text(json.dumps(data))
+            with self.assertRaisesRegex(build_installer.BuildError, "launch TAP"):
+                build_installer.build(manifest, root / "public")
+            data["stem"] = "bad-name"
+            manifest.write_text(json.dumps(data))
+            with self.assertRaisesRegex(build_installer.BuildError, "stem"):
+                build_installer.build(manifest, root / "public2")
+
+    def test_preview_cannot_leak_into_publishable_resource(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            output = root / "public"
+            with self.assertRaisesRegex(build_installer.BuildError, "preview"):
+                build_installer.build(
+                    self.fixture(root), output, preview=output / "preview.png"
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()
