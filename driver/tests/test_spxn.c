@@ -129,9 +129,6 @@ static void test_poll_idle_and_flags(void)
     expect(ROM_CONNECT, 0, 0, 0);
     assert(spxn_connect(ip, 6667) == SPXN_OK);
 
-    expect(ROM_POLLFD, 0, 0, SPXN_POLLIN);
-    assert(spxn_poll() == SPXN_POLLIN);
-
     struct rom_step idle = { 0 };
     idle.addr = ROM_POLLFD;
     idle.zero = 1;
@@ -139,32 +136,55 @@ static void test_poll_idle_and_flags(void)
     fake_rom_expect(idle);
     assert(spxn_poll() == 0);
 
-    char buf[4];
-    assert(spxn_recv(buf, sizeof buf) == SPXN_EPOLLIN);
-
-    expect(ROM_POLLFD, 0, 0, SPXN_POLLIN);
-    assert(spxn_poll() == SPXN_POLLIN);
-
-    struct rom_step failed = { 0 };
-    failed.addr = ROM_POLLFD;
-    failed.carry = 1;
-    failed.out_a = 0xFF;
-    fake_rom_expect(failed);
-    assert(spxn_poll() == SPXN_EROM);
-    assert(spxn_recv(buf, sizeof buf) == SPXN_EPOLLIN);
-
-    expect(ROM_POLLFD, 0, 0, SPXN_POLLIN);
-    assert(spxn_poll() == SPXN_POLLIN);
     expect(ROM_POLLFD, 0, 0, SPXN_POLLHUP);
     assert(spxn_poll() == SPXN_POLLHUP);
-    assert(spxn_recv(buf, sizeof buf) == SPXN_EPOLLIN);
-
-    /* Data and hangup together: drain first, then treat the hangup. */
     expect(ROM_POLLFD, 0, 0, SPXN_POLLIN | SPXN_POLLHUP);
     assert(spxn_poll() == (SPXN_POLLIN | SPXN_POLLHUP));
 
-    expect(ROM_RECV, 0, 0, 4);
-    assert(spxn_recv(buf, sizeof buf) == 4);
+    expect(ROM_CLOSE, 0, 0, 0);
+    spxn_close();
+    assert(fake_rom_drained());
+}
+
+static void test_poll_replaces_receive_grant(void)
+{
+    static const struct {
+        uint8_t zero;
+        uint8_t carry;
+        uint16_t flags;
+        int16_t poll_rc;
+        int16_t recv_rc;
+    } cases[] = {
+        { 1u, 0u, 0u,                         0, SPXN_EPOLLIN },
+        { 0u, 1u, 0u,                 SPXN_EROM, SPXN_EPOLLIN },
+        { 0u, 0u, SPXN_POLLHUP,     SPXN_POLLHUP, SPXN_EPOLLIN },
+        { 0u, 0u, SPXN_POLLIN,       SPXN_POLLIN,             1 },
+        { 0u, 0u, SPXN_POLLIN | SPXN_POLLHUP,
+                  SPXN_POLLIN | SPXN_POLLHUP,                 1 },
+    };
+    char byte;
+
+    driver_reset(1);
+    expect(ROM_SOCKET, 0, 3, 0);
+    expect(ROM_CONNECT, 0, 0, 0);
+    assert(spxn_connect(ip, 6667) == SPXN_OK);
+
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        expect(ROM_POLLFD, 0, 0, SPXN_POLLIN);
+        assert(spxn_poll() == SPXN_POLLIN);
+
+        struct rom_step poll = { 0 };
+        poll.addr = ROM_POLLFD;
+        poll.carry = cases[i].carry;
+        poll.zero = cases[i].zero;
+        poll.out_bc = cases[i].flags;
+        fake_rom_expect(poll);
+        assert(spxn_poll() == cases[i].poll_rc);
+        if (cases[i].recv_rc >= 0)
+            expect(ROM_RECV, 0, 0, (uint16_t)cases[i].recv_rc);
+        assert(spxn_recv(&byte, 1u) == cases[i].recv_rc);
+        assert(spxn_recv(&byte, 1u) == SPXN_EPOLLIN);
+    }
 
     expect(ROM_CLOSE, 0, 0, 0);
     spxn_close();
@@ -388,6 +408,7 @@ int main(void)
     test_controller_status();
     test_connect_and_stream();
     test_poll_idle_and_flags();
+    test_poll_replaces_receive_grant();
     test_failed_connect_leaks_nothing();
     test_failed_bind_closes_socket();
     test_listen_accept_and_stream();
