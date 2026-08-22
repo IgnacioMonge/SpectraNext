@@ -39,13 +39,15 @@ struct spxf_stat {
     uint32_t mtime;
 };
 
-/* Returns a file descriptor (0..255) or a negative error. Flags reach
-   the ROM in D and mode in E, so only their low bytes survive: O_CREAT
-   (0x0100) does not fit. Until that is settled on hardware, use
-   spxf_open_raw to try an encoding (docs/porting.md, question 8). */
+/* Returns a file descriptor (0..255) or a negative error. The proven ROM
+   encoding consumes DE as the complete 16-bit flags word, so O_CREAT,
+   O_TRUNC and O_EXCL are preserved. The public mode argument is retained
+   for API compatibility but is not represented by this ROM encoding; it is
+   currently ignored (callers must not rely on it). spxf_open_raw() exposes
+   the same DE word directly. */
 int16_t spxf_open(const char *path, uint16_t flags, uint16_t mode) SPXN_CALLEE;
 
-/* DE reaches the ROM exactly as given. */
+/* DE reaches the ROM exactly as given: a complete 16-bit flags word. */
 int16_t spxf_open_raw(const char *path, uint16_t de) SPXN_CALLEE;
 
 /* Both return the byte count, which may be short, or a negative error. */

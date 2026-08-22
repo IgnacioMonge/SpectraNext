@@ -59,12 +59,18 @@ static void test_connect_and_stream(void)
     expect(ROM_CONNECT, 0, 7, 0);
     assert(spxn_connect(ip, 1883) == SPXN_OK);
 
+    /* A successful byte count must never alias the negative error range. */
+    assert(spxn_send("x", 32768u) == SPXN_ECOUNT);
+
     /* recv before poll must not reach the ROM: RECV blocks. */
     char buf[8];
     assert(spxn_recv(buf, sizeof buf) == SPXN_EPOLLIN);
 
     expect(ROM_POLLFD, 0, 0, SPXN_POLLIN);
     assert(spxn_poll() == SPXN_POLLIN);
+
+    /* Rejecting an unrepresentable max does not consume POLLIN. */
+    assert(spxn_recv(buf, 32768u) == SPXN_ECOUNT);
 
     expect(ROM_RECV, 0, 0, 5);
     assert(spxn_recv(buf, sizeof buf) == 5);
@@ -88,6 +94,10 @@ static void test_poll_idle_and_flags(void)
     expect(ROM_CONNECT, 0, 0, 0);
     assert(spxn_connect(ip, 6667) == SPXN_OK);
 
+    /* POLLIN followed by idle revokes the one-shot receive permission. */
+    expect(ROM_POLLFD, 0, 0, SPXN_POLLIN);
+    assert(spxn_poll() == SPXN_POLLIN);
+
     struct rom_step idle = { 0 };
     idle.addr = ROM_POLLFD;
     idle.zero = 1;
@@ -95,11 +105,29 @@ static void test_poll_idle_and_flags(void)
     fake_rom_expect(idle);
     assert(spxn_poll() == 0);
 
+    char buf[4];
+    assert(spxn_recv(buf, sizeof buf) == SPXN_EPOLLIN);
+
+    /* POLLIN followed by HUP without POLLIN also revokes readiness; RECV
+       must not reach ROM. */
+    expect(ROM_POLLFD, 0, 0, SPXN_POLLIN);
+    assert(spxn_poll() == SPXN_POLLIN);
+    expect(ROM_POLLFD, 0, 0, SPXN_POLLHUP);
+    assert(spxn_poll() == SPXN_POLLHUP);
+    assert(spxn_recv(buf, sizeof buf) == SPXN_EPOLLIN);
+
+    /* A ROM poll error also revokes an earlier permission. */
+    expect(ROM_POLLFD, 0, 0, SPXN_POLLIN);
+    assert(spxn_poll() == SPXN_POLLIN);
+    expect(ROM_POLLFD, 1, 0xEE, 0);
+    assert(spxn_poll() == SPXN_EROM);
+    assert(spxn_rom_error() == 0xEE);
+    assert(spxn_recv(buf, sizeof buf) == SPXN_EPOLLIN);
+
     /* Data and hangup together: drain first, then treat the hangup. */
     expect(ROM_POLLFD, 0, 0, SPXN_POLLIN | SPXN_POLLHUP);
     assert(spxn_poll() == (SPXN_POLLIN | SPXN_POLLHUP));
 
-    char buf[4];
     expect(ROM_RECV, 0, 0, 4);
     assert(spxn_recv(buf, sizeof buf) == 4);
 

@@ -28,6 +28,7 @@
 #define SPXN_EPORT      -3  /* forbidden destination port */
 #define SPXN_ENOTSUP    -4  /* not a Spectranext, or not in v0 */
 #define SPXN_EPOLLIN    -5  /* recv without POLLIN */
+#define SPXN_ECOUNT     -6  /* byte count cannot fit a non-negative result */
 
 /* poll() flag bits, as the ROM reports them */
 #define SPXN_POLLCON     1  /* peer reached a listening socket */

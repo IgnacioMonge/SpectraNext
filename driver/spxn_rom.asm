@@ -32,7 +32,6 @@ defc REGPAGE = $40
 _spxn_rom_hlcall:
     push iy
     push ix
-    ld   (target), hl
 
     ld   ix, _spxn_regs
     ld   a, (ix+0)
@@ -41,7 +40,6 @@ _spxn_rom_hlcall:
     ld   e, (ix+3)
     ld   d, (ix+4)
 
-    ld   hl, (target)
     call HLCALL
     jr   store
 
@@ -101,6 +99,9 @@ no_zero:
 ; classic Spectranet it reads back as written; with no cartridge it does
 ; neither. The original byte is put back either way.
 _spxn_rom_detect:
+    ld   a, i               ; P/V is the caller's IFF2
+    di
+    push af
     ld   bc, CTRLREG
     in   a, (c)
     ld   d, a               ; original
@@ -126,19 +127,25 @@ _spxn_rom_detect:
     jr   z, follows         ; first readback was 0
     ld   a, h               ; first was 1: Spectranext if second is 0
     or   a
-    jr   nz, absent
+    jr   nz, detect_absent
     ld   hl, 1
-    ret
+    jr   detect_finish
 
 follows:
     ld   a, h               ; first 0, second 1: reads back as written
     or   a
-    jr   z, absent
+    jr   z, detect_absent
     ld   hl, 0
-    ret
+    jr   detect_finish
 
-absent:
+detect_absent:
     ld   hl, -1
+
+detect_finish:
+    pop  af
+    jp   po, detect_di
+    ei
+detect_di:
     ret
 
 ; void spxn_rom_dump(uint8_t *out) __z88dk_fastcall
@@ -197,21 +204,30 @@ dump_di:
 ; and second in H, masked to bit 7. Nothing depends on it.
 PUBLIC _spxn_rom_probe
 _spxn_rom_probe:
+    ld   a, i               ; P/V is the caller's IFF2
+    di
+    push af
     ld   bc, CTRLREG
     in   a, (c)
     ld   d, a
     and  $7F
     out  (c), a
     in   a, (c)
+    and  $80
     ld   e, a
     ld   a, d
     or   $80
     out  (c), a
     in   a, (c)
+    and  $80
     ld   h, a
     ld   a, d
     out  (c), a
     ld   l, e
+    pop  af
+    jp   po, probe_di
+    ei
+probe_di:
     ret
 
 SECTION bss_user

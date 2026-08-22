@@ -33,7 +33,7 @@
 #define ROM_READ           0x3EC9  /* HLCALL: A fd, DE buf, BC max */
 #define ROM_WRITE          0x3ECC  /* IXCALL: A fd, HL buf, BC len */
 #define ROM_VCLOSE         0x3ED2  /* HLCALL: A fd */
-#define ROM_OPEN           0x3EB1  /* IXCALL: HL path, D flags, E mode */
+#define ROM_OPEN           0x3EB1  /* IXCALL: HL path, DE 16-bit flags on target */
 #define ROM_UNLINK         0x3EB4  /* IXCALL: HL path */
 
 #define SOCK_STREAM        0x01    /* include/sockdefs.inc */
@@ -49,7 +49,16 @@ struct spxn_regs {
     uint16_t hl;
 };
 
+/* The assembly register block is seven packed bytes on the Z80 target.
+   Host C uses its native alignment, so keep this assertion target-only. */
+#ifndef SPXN_HOST
+typedef char spxn_regs_must_be_7_bytes[(sizeof(struct spxn_regs) == 7) ? 1 : -1];
+#endif
+
 extern struct spxn_regs spxn_regs;
+
+/* Internal diagnostic sink shared by the socket and VFS wrappers. */
+void spxn_rom_error_set(uint8_t error);
 
 /* Both page the cart in, call, and return with it paged out. IX and IY
    are preserved. A, BC, DE and HL are written back into spxn_regs. */

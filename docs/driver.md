@@ -211,6 +211,7 @@ C uses `int16_t`. `0` is success except `detect`, `poll`, `send`, and
 | `SPXN_EPORT` | `-3` | Forbidden destination port |
 | `SPXN_ENOTSUP` | `-4` | Not Spectranext, or API not in v0 |
 | `SPXN_EPOLLIN` | `-5` | `recv` without `POLLIN` |
+| `SPXN_ECOUNT` | `-6` | Requested byte count exceeds 32767 and cannot be returned as a non-negative `int16_t` |
 
 If `SOCKET` succeeds and a later `BIND`, `LISTEN`, or `CONNECT` fails,
 the driver `CLOSE`s that fd before returning. No leaked handle.
@@ -222,11 +223,13 @@ and must not be reused.
 
 ## Stream
 
-`send` may return `0 … len`. A short send is success, not an error. The
+`send` may return `0 … len` for `len <= 32767`. A short send is success, not an error. The
 adapter finishes the remainder.
 
 `recv` is called only when `poll` has `POLLIN`. Otherwise the driver
 returns `SPXN_EPOLLIN` and does **not** call `RECV` (which blocks).
+The permission describes the latest poll only: an idle result, a ROM poll
+error, or flags without `POLLIN` revoke an earlier permission.
 
 If `poll` returns `POLLIN|POLLHUP`, drain with `recv` first, then treat
 hangup. Do not `close` while unread data is flagged.
@@ -242,8 +245,8 @@ driver state.
 
 ## Ports
 
-`connect` is raw TCP. It rejects destination **22** always, and **443**
-on Spectranext (`SPXN_EPORT`).
+`connect` is raw TCP. It rejects destination **22** and **443**
+unconditionally, before the Spectranext detection gate (`SPXN_EPORT`).
 
 TLS on 443 is a later, explicit entry. SSH (22) is out.
 
@@ -280,7 +283,7 @@ titles). Public symbols are the usual SDCC `_name`.
 | IY | Preserved by every public function |
 | IX | Saved around every `IXCALL` |
 | Alternate set | Not used by the driver |
-| Interrupts | Unchanged by the public driver. The proof-only register dump disables them only while the cart window is mapped and restores the caller's IFF2 exactly |
+| Interrupts | CTRLREG probes and the proof-only dump disable interrupts around the unsafe window and restore the caller's observed IFF2. Like every Z80 `LD A,I` preservation idiom, an interrupt accepted during that instruction can make P/V report disabled |
 
 ASM next to the jump table may use carry / `A` as the ROM does. The C
 wrapper is the only public convention.
@@ -310,6 +313,8 @@ It polls the listener in `LISTENING` for diagnostics and the connection fd in
 do.
 
 `send` / `recv` return the byte count (`0…len`) or a negative `SPXN_*`.
+Counts above 32767 are rejected with `SPXN_ECOUNT` before ROM I/O so success
+can never alias the negative error range.
 
 Do not link `libsocket` in v0. The body is an ASM jump-table shim.
 
@@ -319,6 +324,7 @@ Do not link `libsocket` in v0. The body is an ASM jump-table shim.
 SpectraNext/
   driver/
     spxn.c spxn.h       network state machine and public API
+    spxn_error.c        ROM error byte shared by sockets and VFS
     spxn_rom.asm        shared jump-table bridge
     spxn_rom.h          ROM entry points and register block
     spxf.c spxf.h       VFS backend (storage.md)
@@ -340,6 +346,7 @@ driver/
   spxn_rom.h      ROM entry points and the register block
   spxn_rom.asm    the only file that touches the jump table
   spxn.c          state machine, gating, rollback, port rules
+  spxn_error.c    shared last-carry error byte
   spxf.h spxf.c   storage backend (docs/storage.md)
   console.asm     $043B console for the proof TAP
   tests/          host tests with a scripted ROM
@@ -364,13 +371,15 @@ frame pointer and the ROM does not promise to keep it.
 
 That split leaves everything else as ordinary C, which runs on the host
 against a scripted ROM: `make test` checks state gating, rollback after a
-failed BIND or CONNECT, the poll-before-recv rule, one-poll-one-recv,
-short sends, closing twice, listen after close, and the refusal of ports
-22 and 443.
+failed BIND or CONNECT, the poll-before-recv rule, revocation after a later
+idle/HUP/error poll, short sends, closing twice, listen after close, VFS
+register marshalling and the refusal of ports 22 and 443. The same target also
+runs the Python tool and dump-classifier suites through standard unittest
+discovery.
 
 Extra beyond the contract: `uint8_t spxn_rom_error(void)` returns the byte the
-ROM left in A on the last carry (`include/errno.inc`, e.g. `ECONNREFUSED`
-`$FA`). The proof-only `spxn_rom_dump` copies MR/CR/IR/SR for the four emulated
+ROM left in A on the last socket **or VFS** carry (`include/errno.inc`, e.g.
+`ECONNREFUSED` `$FA`). The proof-only `spxn_rom_dump` copies MR/CR/IR/SR for the four emulated
 hardware socket banks plus the five-byte fd map. It preserves IFF2, IX and IY
 and leaves the cart paged out.
 
@@ -383,13 +392,16 @@ The TAP has no console on hardware, so it reports over the network, which
 makes the report channel a test of the driver too. One connection at a
 time, because the driver serves one:
 
-| Phase | What happens |
+| Stage | What happens |
 | --- | --- |
-| A | The Spectrum connects to the collector host, sends its local results and the port it will listen on, closes |
-| B | The Spectrum records `PRE`, waits for one real inbound connection, records `LIVE` immediately without screen output, and writes both snapshots to `spxn-regdump.bin` through TNFS. It then stops without calling the inbound `CLOSE` or `ACCEPT` paths, both of which have blocked on this firmware |
+| A | The Spectrum connects to the collector host, sends its local results and a completion marker, then closes |
+| C | It proves failed-connect rollback, re-listen and VFS write/close/stat, reconnects outbound, sends the complete accumulated report, the phase-B port announcement and a distinct completion marker, then closes. Delaying the announcement prevents the peer from hitting a transient re-listen socket |
+| B (last) | It records `PRE`, waits for one real inbound connection, records `LIVE` immediately without screen output, and writes a 44-byte versioned dump through TNFS: the original two 21-byte snapshots plus version and outcome flags for positive `POLLCON` and safe `ACCEPT` refusal. It then stops without calling the inbound `CLOSE` or ROM `ACCEPT` paths |
 
-Interpret the `LIVE` snapshot by following the active fd-map byte (`$14` to
-`$17`) to its socket bank:
+Interpret the `LIVE` snapshot by using the fd-map page byte (`$14`–`$17`
+identify register-window banks S0–S3), then inspect that bank's `Sn_SR`. The
+state value itself is expected to change from `$14` (LISTEN) to `$17`
+(ESTABLISHED):
 
 | `LIVE` result | Meaning |
 | --- | --- |
@@ -411,10 +423,11 @@ tools/dev proof                          # on the collector host, first
 ```
 
 Build and deploy it as `app.tap`, then load it on the Spectrum as described in
-`toolchain.md`. The collector watches the served directory, decodes the two
-21-byte snapshots, and exits non-zero if an early `FAIL` arrived, the dump is
-missing, or the listener does not change from `SR=$14` to `$17` with `IR.CON`
-set.
+`toolchain.md`. The collector exits zero only after two distinct complete
+outbound report sessions with no `FAIL`, the exact successful network verdict
+`DONE all checks passed` in the complete C session, a version-1
+44-byte dump carrying both phase-B outcome flags, and a listener transition
+from `SR=$14` to `SR=$17` with `IR.CON`. A stale 42-byte dump is rejected.
 
 Open inbound TCP **2000-2001**. 2000 is the collector; 2001 is the port
 the refusal check aims at, and it has to reach a closed socket so the host OS
@@ -423,50 +436,50 @@ the Spectrum inside the ROM's blocking CONNECT.
 
 ### Emulator notes
 
-FuseX runs the TAP only if it can reach BASIC, and its cart boots into
-the resource index, which swallows the keyboard. Two ways round it, both
-found by driving the emulator with screenshots and injected keys
-(`tools/fusex_shot.ps1`, `tools/fusex_key.ps1`, `tools/fusex_click.ps1`):
+FuseX boots the attached cart into the Spectranext resource index. Select
+`48 BASIC`; if the NMI menu remains open, `[G] Exit` returns to BASIC without
+disabling the cart. `--spectranet-disable` is not a driver test because the ROM
+is no longer paged, and snapshots still have no attached cart.
 
-- `--spectranet-disable` boots straight to BASIC and the tape autoloads,
-  but the ROM is not paged, so anything past `detect` hangs. Useful only
-  to prove the program itself runs.
-- A `.sna` built with `-subtype=sna` and passed as `--snapshot` runs
-  immediately, but Fuse attaches no cart to a snapshot: `$033B` reads back
-  `FF00` instead of the inverted pattern, so `detect` correctly reports
-  no cartridge and every gated call refuses.
-
-Keyboard input only reaches the emulator after a mouse click in its
-window; raising the window is not enough. The cart's own NMI menu
-(Machine, then NMI) has the Spectranext settings, including the launcher
-and Spectranext boot toggles, and a snapshot manager that needs a mounted
-filesystem.
-
-So the ROM path is verified on hardware, not in the emulator.
+FuseX 1.8.0-fusex-0.7 on macOS mounted TNFS over loopback and ran the complete
+screen/VFS/register path. Use a guest listener such as 2002 because the guest
+and collector share the Mac's port namespace. Its raw W5100 model is partial:
+control-register reads return `FF` with alert dialogs, outbound `SEND` payloads
+did not reach the collector, and STAT returned `mtime=0`. The 44-byte dump was
+nevertheless written through TNFS and passed the listener-transition and
+phase-B flag classifier. Hardware remains the binding ROM proof.
 
 ## First proof
 
-Before any tree is touched, a standalone TAP in this workspace that
-exercises **both** guest and host, not one path:
+Before any tree is touched, the proof package exercises both deterministic
+host rules and the real guest/host path.
+
+The host suites cover:
+
+- state gating and rollback after failed `BIND` / `CONNECT`
+- short-send handling
+- one-poll-one-recv plus `POLLIN` revocation on idle, HUP-only and poll error
+- `POLLIN|POLLHUP` drain permission
+- close twice, listen-close-listen and the VFS handle budget/register ABI
+
+The hardware TAP covers:
 
 - `detect == 1`
 - `resolve` + `connect`
 - `listen` + real inbound handshake + `POLLCON`, with raw MR/CR/IR/SR and fd-map snapshots before and during the live peer
 - `accept` safely refused without entering the ROM
-- short `send` (caller retries the tail)
-- `POLLIN|POLLHUP` drain then close
-- failed `connect` / `listen` leaves `CLOSED` and no extra fd
+- failed outbound `connect` leaves `CLOSED`
 - `close` twice from `CLOSED`
 - `listen` → `close` → `listen` again
-- cart paged out after every API return
+- VFS `OPEN` with 16-bit flags, `WRITE`, `VCLOSE` and `STAT`
+- two complete outbound reports plus the versioned phase-B verdict
 - size and symbols from the `.map`
 
-Run the deterministic host tests first. FuseX can check the TAP's standalone
-startup and the no-cartridge path, but cannot execute this complete ROM proof
-with the emulated cart attached (see "Emulator notes"). The binding run is on
-hardware, loaded over TNFS with `%tapein "app.tap"` and `LOAD ""` as in
-`status.md`. `spx` remains a FuseX delivery option; loading a TAP there does
-not prove the driver.
+Run the deterministic host tests first. FuseX can exercise the attached-cart
+path with the limitations above, but cannot produce the collector's complete
+network verdict. The binding run is on hardware, loaded over TNFS with
+`%tapein "app.tap"` and `LOAD ""` as in `status.md`. `spx` remains a FuseX
+delivery option; loading a TAP there does not prove the driver.
 
 No game, no MQTT, no `link.h` in that TAP.
 

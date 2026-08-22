@@ -17,7 +17,18 @@ static uint8_t open_count;
 
 static uint8_t rom_failed(uint8_t flags)
 {
-    return (uint8_t)(flags & ROM_CARRY);
+    if (flags & ROM_CARRY) {
+        spxn_rom_error_set(spxn_regs.a);
+        return 1;
+    }
+    return 0;
+}
+
+static uint8_t spxf_supported(void)
+{
+    /* Keep the VFS test target independent of spxn.c; this is the same
+       low-level detect result exposed by spxn_detect(). */
+    return (uint8_t)(spxn_rom_detect() == 1);
 }
 
 static void remember(uint8_t fd)
@@ -44,7 +55,7 @@ uint8_t spxf_open_count(void)
     return open_count;
 }
 
-int16_t spxf_open_raw(const char *path, uint16_t de) SPXN_CALLEE
+static int16_t spxf_open_raw_impl(const char *path, uint16_t de)
 {
     uint8_t fd;
 
@@ -61,14 +72,26 @@ int16_t spxf_open_raw(const char *path, uint16_t de) SPXN_CALLEE
     return (int16_t)fd;
 }
 
+int16_t spxf_open_raw(const char *path, uint16_t de) SPXN_CALLEE
+{
+    if (!spxf_supported()) return SPXN_ENOTSUP;
+    return spxf_open_raw_impl(path, de);
+}
+
 int16_t spxf_open(const char *path, uint16_t flags, uint16_t mode) SPXN_CALLEE
 {
-    /* D is the flags byte and E the mode byte. */
-    return spxf_open_raw(path, (uint16_t)(((flags & 0xFFu) << 8) | (mode & 0xFFu)));
+    /* The proven ABI uses the whole DE word for flags. There is no separate
+       mode field in that encoding; retain the parameter for API compatibility
+       and make the loss explicit rather than silently dropping flag bits. */
+    (void)mode;
+    if (!spxf_supported()) return SPXN_ENOTSUP;
+    return spxf_open_raw_impl(path, flags);
 }
 
 int16_t spxf_read(uint8_t fd, void *buf, uint16_t max) SPXN_CALLEE
 {
+    if (!spxf_supported()) return SPXN_ENOTSUP;
+    if (max > 32767u) return SPXN_ECOUNT;
     spxn_regs.a = fd;
     spxn_regs.de = (uint16_t)(uintptr_t)buf;    /* READ takes DE */
     spxn_regs.bc = max;
@@ -78,6 +101,8 @@ int16_t spxf_read(uint8_t fd, void *buf, uint16_t max) SPXN_CALLEE
 
 int16_t spxf_write(uint8_t fd, const void *buf, uint16_t len) SPXN_CALLEE
 {
+    if (!spxf_supported()) return SPXN_ENOTSUP;
+    if (len > 32767u) return SPXN_ECOUNT;
     spxn_regs.a = fd;
     spxn_regs.hl = (uint16_t)(uintptr_t)buf;    /* WRITE takes HL, not DE */
     spxn_regs.bc = len;
@@ -87,8 +112,11 @@ int16_t spxf_write(uint8_t fd, const void *buf, uint16_t len) SPXN_CALLEE
 
 int16_t spxf_close(uint8_t fd) SPXN_FASTCALL
 {
-    int16_t known = forget(fd);
+    int16_t known;
 
+    if (!spxf_supported()) return SPXN_ENOTSUP;
+
+    known = forget(fd);
     spxn_regs.a = fd;
     /* A failed close still forgets the handle: it is unusable either way
        and reusing it would be worse than leaking it. */
@@ -98,6 +126,15 @@ int16_t spxf_close(uint8_t fd) SPXN_FASTCALL
 
 void spxf_close_all(void)
 {
+    if (!open_count) return;
+
+    /* If the cart disappeared, no ROM close is safe. Discard the software
+       ownership so a later session can start cleanly. */
+    if (!spxf_supported()) {
+        open_count = 0;
+        return;
+    }
+
     while (open_count) {
         uint8_t fd = open_fds[open_count - 1];
         open_count--;
@@ -108,6 +145,7 @@ void spxf_close_all(void)
 
 int16_t spxf_unlink(const char *path) SPXN_FASTCALL
 {
+    if (!spxf_supported()) return SPXN_ENOTSUP;
     spxn_regs.hl = (uint16_t)(uintptr_t)path;
     if (rom_failed(spxn_rom_ixcall(ROM_UNLINK))) return SPXN_EROM;
     return SPXN_OK;
@@ -115,6 +153,7 @@ int16_t spxf_unlink(const char *path) SPXN_FASTCALL
 
 int16_t spxf_commit(const char *path) SPXN_FASTCALL
 {
+    if (!spxf_supported()) return SPXN_ENOTSUP;
     spxn_regs.hl = (uint16_t)(uintptr_t)path;
     spxn_regs.de = SPXF_COMMIT;
     if (rom_failed(spxn_rom_ixcall(ROM_CHMOD))) return SPXN_EROM;
@@ -127,6 +166,8 @@ int16_t spxf_stat(const char *path, struct spxf_stat *out) SPXN_CALLEE
        mtime 14, ctime 18. Not static-hidden, so a host test can play the
        ROM's part and write into it. */
     uint8_t i;
+
+    if (!spxf_supported()) return SPXN_ENOTSUP;
 
     for (i = 0; i < sizeof spxf_stat_buf; i++) spxf_stat_buf[i] = 0;
 

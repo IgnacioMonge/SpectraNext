@@ -96,6 +96,9 @@ Build host tests and the standalone TAP:
 tools/dev build
 ```
 
+`make test` (also reached by `tools/dev build --test-only`) runs both C host
+binaries and every Python suite under `tools/tests/`.
+
 The command detects the current LAN address and compiles it into the proof as
 four numeric octets. If the collector will run on another machine:
 
@@ -109,8 +112,11 @@ Deploy any TAP under the stable served name `app.tap`:
 tools/dev deploy driver/build/proof.tap
 ```
 
-The deploy command verifies the copy, prints its SHA-256, and copies it to an
-existing FuseX RAMFS when one is detected. The Spectrum command never changes:
+The deploy command verifies the copy, prints its SHA-256, regenerates the HTTP
+mount's `index.txt` from the actual served files, and copies the TAP to an
+existing FuseX RAMFS when one is detected. Generated `app.tap` and `index.txt`
+are ignored; no versioned proof TAP can become stale. The Spectrum command
+never changes:
 
 ```
 %tapein "app.tap"
@@ -265,10 +271,28 @@ The launcher selects a 48K host, enables the Spectranext/Spectranet peripheral,
 and opens the GDB server on 1337. Set `FUSEX_RAMFS` if its `xfs://ram/` host
 folder is not discovered automatically.
 
-FuseX emulates real sockets, DNS, TLS on 443, XFS, HTTP(S) mounts, stdout, and
-the GDB link. Its Wi-Fi operations are stubs, and TNFS mounts are unsupported.
-For this proof specifically, the cart boot consumes the keyboard and snapshots
-have no cart attached, so the complete ROM path runs on hardware only.
+FuseX emulates sockets, DNS, TLS on 443, XFS, HTTP(S) mounts, stdout, and the
+GDB link. Its Wi-Fi operations are stubs. FuseX 1.8.0-fusex-0.7 on macOS was
+also observed mounting `tnfs://127.0.0.1/`, reading the TAP and writing the
+proof files back to the native TNFS daemon.
+
+For an attached-cart diagnostic on the same host, enter `48 BASIC` from the
+Spectranext resource index, build for loopback, and keep the guest listener
+off the collector's host port:
+
+```
+tools/dev build --collector 127.0.0.1 --listen-port 2002
+tools/dev deploy driver/build/proof.tap
+tools/dev tnfs
+tools/dev proof
+```
+
+Then mount `tnfs://127.0.0.1/` in FuseX. This remains diagnostic rather than
+binding evidence: this FuseX build accepted `SEND` calls but closed both host
+connections without delivering their report bytes, returns `FF` and opens a
+dialog for unsupported raw W5100 control-register reads, and reports no VFS
+mtime. The useful listener state did transition from `SR=$14` to `$17` with
+`IR.CON`, and the complete 44-byte dump passed the classifier.
 
 The Windows-only unattended runner and UI injection helpers
 (`fusex_run.ps1`, `fusex_key.ps1`, `fusex_click.ps1`, and

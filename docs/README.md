@@ -20,6 +20,7 @@ page disagrees with those sources, this canon wins.
 | [driver.md](driver.md) | **Ours:** comms backend contract, seam, and build variables. Not vendor text. |
 | [porting.md](porting.md) | **Ours:** what a consumer tree must give up and satisfy. |
 | [status.md](status.md) | Last hardware session. |
+| [audits/2026-08-22-backend-remediation.md](audits/2026-08-22-backend-remediation.md) | Audited baseline, remediation decisions, host evidence and residual risks. |
 
 Sockets and files are both 8-bit handles in `A`, in different
 namespaces. If a session touches either, it reads both `sockets.md` and

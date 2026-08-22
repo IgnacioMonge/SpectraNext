@@ -65,6 +65,14 @@ class PlatformTests(unittest.TestCase):
                 dev.run_build(False)
         argv = run.call_args.args[0]
         self.assertIn("COLLECTOR=10.2.3.4", argv)
+        self.assertIn("PROOF_LISTEN_PORT=2000", argv)
+
+    def test_build_can_separate_fusex_listener_from_collector(self) -> None:
+        with mock.patch.object(dev.subprocess, "run") as run:
+            dev.run_build(False, "127.0.0.1", 2002)
+        argv = run.call_args.args[0]
+        self.assertIn("COLLECTOR=127.0.0.1", argv)
+        self.assertIn("PROOF_LISTEN_PORT=2002", argv)
 
     def test_tnfs_discovery_does_not_reuse_another_platform_binary(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -98,6 +106,25 @@ class DeployTests(unittest.TestCase):
                 dev.deploy(str(source), "app.tap", str(ramfs))
             self.assertEqual((serve / "app.tap").read_bytes(), b"tap-data")
             self.assertEqual((ramfs / "app.tap").read_bytes(), b"tap-data")
+            self.assertEqual(
+                (serve / "index.txt").read_text(encoding="ascii"),
+                "type=file name=app.tap size=8\n",
+            )
+
+    def test_http_index_is_regenerated_from_current_files(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            (root / "z.tap").write_bytes(b"123")
+            (root / "a.txt").write_bytes(b"x")
+            (root / "index.txt").write_text("stale", encoding="ascii")
+
+            dev.write_http_index(root)
+
+            self.assertEqual(
+                (root / "index.txt").read_text(encoding="ascii"),
+                "type=file name=a.txt size=1\n"
+                "type=file name=z.tap size=3\n",
+            )
 
 
 if __name__ == "__main__":

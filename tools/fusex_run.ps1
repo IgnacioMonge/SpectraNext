@@ -9,7 +9,7 @@
 #
 # This is an emulator diagnostic, not the binding proof: current FuseX cannot
 # both reach this TAP and keep the emulated cart attached (docs/driver.md).
-# Exit code is 0 if a run printed DONE, 1 otherwise.
+# Exit code is 0 only if a run printed the explicit success verdict.
 
 param(
     [Parameter(Mandatory = $true)][string]$Tap,
@@ -53,4 +53,9 @@ Remove-Item $out, $err -Force
 if ($text) { Write-Output $text.TrimEnd() }
 if ($errText) { Write-Output "--- stderr ---"; Write-Output $errText.TrimEnd() }
 
-if ($text -match 'DONE') { exit 0 } else { Write-Warning "no DONE line"; exit 1 }
+if ($text -match 'DONE all checks passed') {
+    exit 0
+} else {
+    Write-Warning "no successful DONE verdict"
+    exit 1
+}

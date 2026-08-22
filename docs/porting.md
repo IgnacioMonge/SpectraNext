@@ -162,6 +162,11 @@ question. During one real handshake, the listener's bank changed from
 child socket in that run. ROM `ACCEPT` remains unsupported because the earlier
 hard lock is now narrowed to that path and has no safe production timeout.
 
+The same hardware session closed the `OPEN` encoding question: Spectranext
+accepts the complete 16-bit flag word in `DE`, so `O_CREAT`, `O_TRUNC` and
+`O_EXCL` reach the ROM. The public wrapper ignores its retained `mode`
+parameter because the working encoding has no separate mode byte.
+
 ## Open questions
 
 Close these before a port depends on them. Each one is a hardware
@@ -176,4 +181,3 @@ measurement or an SDK read, not a guess.
 | 5 | What Magic / NMI restores on return (registers, screen, paging) | Whether a paused app resumes correctly |
 | 6 | Exact concurrent socket count | Listener + connection, or MQTT + direct |
 | 7 | `spectranext_enginecall()` op code and registers (`cart.md`) | Whether JSON work can move off the Z80 |
-| 8 | Does `O_CREAT` (`0x0100`) reach an 8-bit `D`? (`storage.md`) | Creating files from assembly |

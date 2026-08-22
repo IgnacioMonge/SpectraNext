@@ -1,3 +1,0 @@
-type=file name=hello.txt size=40
-type=file name=index.txt size=32
-type=file name=ok.tap size=43

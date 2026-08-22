@@ -3,7 +3,11 @@
 #
 #   .\tools\fusex_shot.ps1 -Out shot.png
 
-param([string]$Out = "$env:TEMP\fusex.png", [string]$Process = 'fuse')
+param(
+    [string]$Out = "$env:TEMP\fusex.png",
+    [string]$Process = 'fuse',
+    [switch]$Raw
+)
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing

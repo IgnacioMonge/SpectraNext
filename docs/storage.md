@@ -29,7 +29,7 @@ Carry set = error, code in `A`. Invoke through `HLCALL` (`$3FFA`), or
 | `MOUNT` | `$3EA8` | `IX` → 10-byte mount struct, `A` = slot 0–3 | Z and C reset. Z set, C reset = protocol unknown |
 | `UMOUNT` | `$3EAB` | `A` = slot | — |
 | `OPENDIR` | `$3EAE` | `HL` = path | `A` = dir handle |
-| `OPEN` | `$3EB1` | `HL` = path, `D` = flags, `E` = mode | `A` = file fd |
+| `OPEN` | `$3EB1` | `HL` = path; on Spectranext, `DE` = complete 16-bit flags word (see below) | `A` = file fd |
 | `UNLINK` | `$3EB4` | `HL` = path | — |
 | `MKDIR` | `$3EB7` | `HL` = path | — |
 | `RMDIR` | `$3EBA` | `HL` = path | — |
@@ -59,8 +59,8 @@ tables come from the same jump table; nothing sits between them.
 
 ## `OPEN` flags and modes
 
-`D` = flags, `E` = mode, POSIX-shaped (`fcntl.inc`). Values are 16-bit
-in the include; only the low byte of each reaches `D` / `E`.
+The original `vfsinterface.txt` describes `D` = flags and `E` = mode, while
+`fcntl.inc` defines POSIX-shaped flags wider than eight bits:
 
 ```
 O_RDONLY  0x0001    O_EXEC    0x0004    O_CREAT  0x0100
@@ -68,9 +68,13 @@ O_WRONLY  0x0002    O_APPEND  0x0008    O_TRUNC  0x0200
 O_RDWR    0x0003    O_ACCMODE 0x0003    O_EXCL   0x0400
 ```
 
-`O_CREAT` / `O_TRUNC` / `O_EXCL` are above bit 7. Confirm on hardware
-how a 16-bit flag reaches an 8-bit `D` before relying on them from
-assembly; the C wrapper is the safe path for creating files.
+The 2026-08-18 Spectranext hardware run resolved the ambiguity for this
+target: creation/truncation works when the complete 16-bit flags word is
+passed in `DE`. The discarded encoding (`D` = low flags byte, `E` = mode)
+did not create the file. There is therefore no separate mode value in the
+working Spectranext encoding. `spxf_open(path, flags, mode)` preserves its
+public signature but ignores `mode` and passes all 16 flag bits in `DE`;
+assembly and `spxf_open_raw()` must do the same.
 
 ## `STAT` buffer and file mode
 
@@ -120,6 +124,10 @@ Read the flag from the SDK header rather than reusing `S_IFREG`.
   buffers: Spectrum RAM, `$4000+`, never the cart window
   `$0000–$3FFF` (`driver.md`).
 - Foreground only. Not from an ISR, not from NMI.
+- `READ` / `WRITE` wrapper counts are limited to 32767; larger requests return
+  `SPXN_ECOUNT` before ROM I/O because the public result is `int16_t`.
+- Every public VFS operation first requires `detect == 1`; without the cart
+  it returns `SPXN_ENOTSUP` without entering the jump table.
 
 ## Ours
 
@@ -129,9 +137,9 @@ here rather than by the ROM, and `spxf_close_all()` for a clean exit.
 Host tests assert on the registers, because a shim that passes the buffer
 in DE to `WRITE` compiles and looks right.
 
-`spxf_open_raw()` exists while the flag encoding is unverified: it hands
-DE to the ROM untouched, so the proof TAP can try both readings and
-report which one the cart accepts.
+`spxf_open_raw()` hands the proven 16-bit flags word in `DE` untouched. ROM
+carry errors from VFS update the same `spxn_rom_error()` diagnostic byte as
+socket errors.
 
 ## Not files
 

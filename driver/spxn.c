@@ -24,18 +24,11 @@ static uint8_t have_conn;
    once and then read blindly for ever. */
 static uint8_t poll_in;
 
-static uint8_t last_error;
-
-uint8_t spxn_rom_error(void)
-{
-    return last_error;
-}
-
 /* Returns non-zero if the ROM set carry, and remembers its error byte. */
 static uint8_t rom_failed(uint8_t flags)
 {
     if (flags & ROM_CARRY) {
-        last_error = spxn_regs.a;
+        spxn_rom_error_set(spxn_regs.a);
         return 1;
     }
     return 0;
@@ -155,17 +148,30 @@ int16_t spxn_poll(void)
 
     spxn_regs.a = fd;
     flags = spxn_rom_hlcall(ROM_POLLFD);
-    if (rom_failed(flags)) return SPXN_EROM;
-    if (flags & ROM_ZERO) return 0;      /* nothing ready */
+    if (rom_failed(flags)) {
+        /* A failed poll did not establish readiness either. */
+        if (state == ST_CONNECTED) poll_in = 0;
+        return SPXN_EROM;
+    }
+    if (flags & ROM_ZERO) {
+        /* An idle poll invalidates an earlier readiness result: RECV may
+           block if the peer consumed the data in the meantime. */
+        poll_in = 0;
+        return 0;
+    }
 
     bits = (uint8_t)(spxn_regs.bc & 0xFFu);
-    if (state == ST_CONNECTED && (bits & SPXN_POLLIN)) poll_in = 1;
+    if (state == ST_CONNECTED) {
+        /* HUP/POLLNVAL without POLLIN is not permission to enter RECV. */
+        poll_in = (uint8_t)((bits & SPXN_POLLIN) != 0);
+    }
     return (int16_t)bits;
 }
 
 int16_t spxn_send(const void *buf, uint16_t len) SPXN_CALLEE
 {
     if (state != ST_CONNECTED) return SPXN_EBADSTATE;
+    if (len > 32767u) return SPXN_ECOUNT;
 
     spxn_regs.a = conn_fd;
     spxn_regs.de = (uint16_t)(uintptr_t)buf;
@@ -182,6 +188,7 @@ int16_t spxn_recv(void *buf, uint16_t max) SPXN_CALLEE
     /* RECV blocks until data arrives, so it is only safe once poll has
        said there is some. */
     if (!poll_in) return SPXN_EPOLLIN;
+    if (max > 32767u) return SPXN_ECOUNT;
     poll_in = 0;
 
     spxn_regs.a = conn_fd;

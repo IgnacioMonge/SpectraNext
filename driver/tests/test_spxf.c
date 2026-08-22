@@ -1,8 +1,8 @@
 /* Host tests for the storage backend (docs/storage.md).
  *
  * The interesting part is that the register conventions are not uniform:
- * READ takes its buffer in DE, WRITE in HL, and OPEN packs flags and
- * mode into D and E. A shim that gets one of those wrong still compiles
+ * READ takes its buffer in DE, WRITE in HL, and OPEN takes the complete
+ * 16-bit flags word in DE. A shim that gets one of those wrong still compiles
  * and still looks right, so these tests assert on the registers.
  */
 
@@ -31,21 +31,21 @@ static void reset(void)
     fake_rom_reset(1);
 }
 
-static void test_open_packs_flags_and_mode(void)
+static void test_open_passes_full_flags_word(void)
 {
     reset();
     /* Handles come back in A; the path goes in HL because OPEN is an
-       IXCALL. Flags land in D and mode in E. */
+       IXCALL. The proven ABI passes all 16 flag bits in DE. */
     struct rom_step s = { 0 };
     s.addr = ROM_OPEN;
     s.check_hl = 1;
     s.want_hl = (uint16_t)(uintptr_t)path;
     s.check_de = 1;
-    s.want_de = (SPXF_RDONLY << 8) | 0x00;
+    s.want_de = SPXF_WRONLY | SPXF_CREAT | SPXF_TRUNC;
     s.out_a = 3;
     fake_rom_expect(s);
 
-    assert(spxf_open(path, SPXF_RDONLY, 0) == 3);
+    assert(spxf_open(path, SPXF_WRONLY | SPXF_CREAT | SPXF_TRUNC, 0xB6) == 3);
     assert(spxf_open_count() == 1);
     assert(fake_rom_drained());
 }
@@ -60,6 +60,9 @@ static void test_read_uses_de_and_write_uses_hl(void)
     o.out_a = 5;
     fake_rom_expect(o);
     assert(spxf_open(path, SPXF_RDWR, 0) == 5);
+
+    assert(spxf_read(5, buf, 32768u) == SPXN_ECOUNT);
+    assert(spxf_write(5, buf, 32768u) == SPXN_ECOUNT);
 
     struct rom_step r = { 0 };
     r.addr = ROM_READ;
@@ -223,13 +226,48 @@ static void test_failed_open_takes_no_slot(void)
     fake_rom_expect(s);
 
     assert(spxf_open(path, SPXF_RDONLY, 0) == SPXN_EROM);
+    assert(spxn_rom_error() == 0xFE);
     assert(spxf_open_count() == 0);
     assert(fake_rom_drained());
 }
 
+static void test_vfs_operations_are_gated_and_close_all_recovers(void)
+{
+    struct spxf_stat st;
+    char buf[4];
+
+    reset();
+    struct rom_step o = { 0 };
+    o.addr = ROM_OPEN;
+    o.out_a = 42;
+    fake_rom_expect(o);
+    assert(spxf_open(path, SPXF_RDONLY, 0) == 42);
+    assert(spxf_open_count() == 1);
+    assert(fake_rom_drained());
+
+    /* A classic cartridge must not receive any VFS jump-table call. A
+       failed close leaves ownership tracked until close_all can recover it. */
+    fake_rom_reset(0);
+    assert(spxf_open(path, SPXF_RDONLY, 0) == SPXN_ENOTSUP);
+    assert(spxf_open_raw(path, SPXF_RDONLY) == SPXN_ENOTSUP);
+    assert(spxf_read(42, buf, sizeof buf) == SPXN_ENOTSUP);
+    assert(spxf_write(42, buf, sizeof buf) == SPXN_ENOTSUP);
+    assert(spxf_close(42) == SPXN_ENOTSUP);
+    assert(spxf_open_count() == 1);
+    assert(spxf_unlink(path) == SPXN_ENOTSUP);
+    assert(spxf_commit(path) == SPXN_ENOTSUP);
+    assert(spxf_stat(path, &st) == SPXN_ENOTSUP);
+    assert(fake_rom_position() == 0);
+
+    spxf_close_all();
+    assert(spxf_open_count() == 0);
+    assert(fake_rom_position() == 0);
+    fake_rom_reset(1);
+}
+
 int main(void)
 {
-    test_open_packs_flags_and_mode();
+    test_open_passes_full_flags_word();
     test_read_uses_de_and_write_uses_hl();
     test_short_write_is_reported();
     test_handle_budget();
@@ -237,6 +275,7 @@ int main(void)
     test_stat_decodes_size_and_mtime();
     test_commit_uses_the_flag();
     test_failed_open_takes_no_slot();
+    test_vfs_operations_are_gated_and_close_all_recovers();
 
     printf("all storage rules hold\n");
     return 0;
