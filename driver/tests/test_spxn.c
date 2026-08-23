@@ -262,6 +262,26 @@ static void test_listen_close_listen(void)
     assert(fake_rom_drained());
 }
 
+static void test_close_failure_updates_diagnostic(void)
+{
+    driver_reset(1);
+    expect(ROM_SOCKET, 0, 12, 0);
+    expect(ROM_CONNECT, 0, 0, 0);
+    assert(spxn_connect(ip, 1883) == SPXN_OK);
+
+    struct rom_step close_it = { 0 };
+    close_it.addr = ROM_CLOSE;
+    close_it.carry = 1;
+    close_it.out_a = 0xEE;
+    close_it.check_a = 1;
+    close_it.want_a = 12;
+    fake_rom_expect(close_it);
+
+    spxn_close();
+    assert(spxn_rom_error() == 0xEE);
+    assert(fake_rom_drained());
+}
+
 static void test_resolve(void)
 {
     driver_reset(1);
@@ -295,6 +315,7 @@ int main(void)
     test_state_gating();
     test_offloaded_ports_refused();
     test_listen_close_listen();
+    test_close_failure_updates_diagnostic();
     test_resolve();
 
     printf("all driver rules hold\n");

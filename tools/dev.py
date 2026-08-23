@@ -21,7 +21,7 @@ import sys
 import tempfile
 import urllib.request
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Iterable, Optional
 
 
@@ -240,17 +240,67 @@ def write_http_index(root: Path) -> Path:
         if path.is_file() and path.name != "index.txt":
             entries.append(f"type=file name={path.name} size={path.stat().st_size}")
     index = root / "index.txt"
-    index.write_text("\n".join(entries) + "\n", encoding="ascii")
+    with tempfile.NamedTemporaryFile(
+        mode="w",
+        encoding="ascii",
+        prefix=".spxn-index-",
+        dir=str(root),
+        delete=False,
+    ) as stream:
+        temporary = Path(stream.name)
+        stream.write("\n".join(entries) + "\n")
+    try:
+        temporary.replace(index)
+    finally:
+        try:
+            temporary.unlink()
+        except FileNotFoundError:
+            pass
     return index
+
+
+def safe_deploy_name(value: str) -> str:
+    """Accept one portable filename, never a path outside a served root."""
+    posix = PurePosixPath(value)
+    windows = PureWindowsPath(value)
+    if (
+        not value
+        or value in (".", "..")
+        or posix.is_absolute()
+        or windows.is_absolute()
+        or windows.drive
+        or len(posix.parts) != 1
+        or len(windows.parts) != 1
+    ):
+        raise RuntimeError(f"deployment name must be a single filename: {value!r}")
+    return value
+
+
+def copy_deployment(source: Path, root: Path, name: str) -> Path:
+    """Atomically replace one file inside root without following a target link."""
+    root.mkdir(parents=True, exist_ok=True)
+    destination = root / name
+    with tempfile.NamedTemporaryFile(
+        prefix=".spxn-deploy-", dir=str(root), delete=False
+    ) as stream:
+        temporary = Path(stream.name)
+    try:
+        shutil.copy2(source, temporary)
+        temporary.replace(destination)
+    finally:
+        try:
+            temporary.unlink()
+        except FileNotFoundError:
+            pass
+    return destination
 
 
 def deploy(source_value: str, name: str, ramfs_value: Optional[str] = None) -> None:
     source = Path(source_value).expanduser().resolve()
     if not source.is_file():
         raise RuntimeError(f"build does not exist: {source}")
-    SERVE.mkdir(parents=True, exist_ok=True)
-    destination = SERVE / name
-    shutil.copy2(source, destination)
+    name = safe_deploy_name(name)
+    destination = copy_deployment(source, SERVE, name)
     if source.stat().st_size != destination.stat().st_size:
         raise RuntimeError(f"short copy to {destination}")
     index = write_http_index(SERVE)
@@ -261,9 +311,7 @@ def deploy(source_value: str, name: str, ramfs_value: Optional[str] = None) -> N
 
     ramfs = find_ramfs(ramfs_value)
     if ramfs:
-        ramfs.mkdir(parents=True, exist_ok=True)
-        fuse_destination = ramfs / name
-        shutil.copy2(source, fuse_destination)
+        fuse_destination = copy_deployment(source, ramfs, name)
         print(f"FuseX    : {fuse_destination} (xfs://ram/)")
     else:
         print("FuseX    : RAMFS not found; set FUSEX_RAMFS to enable that copy")
@@ -345,21 +393,27 @@ def launch_fusex(
     subprocess.Popen(argv)
 
 
-def run_proof_collector(timeout: int) -> None:
-    ip = lan_ip()
-    print(firewall_hint(ip, 2000, "tcp"), flush=True)
-    print(firewall_hint(ip, 2001, "tcp"), flush=True)
-    subprocess.run(
-        [
-            sys.executable,
-            str(TOOLS / "proof_collector.py"),
-            "--port",
-            "2000",
-            "--timeout",
-            str(timeout),
-        ],
-        check=True,
-    )
+def run_proof_collector(timeout: int, peer: Optional[str] = None) -> None:
+    if peer:
+        print(
+            f"FuseX diagnostic: collector TCP 2000; final peer {peer}",
+            flush=True,
+        )
+    else:
+        ip = lan_ip()
+        print(firewall_hint(ip, 2000, "tcp"), flush=True)
+        print(firewall_hint(ip, 2001, "tcp"), flush=True)
+    argv = [
+        sys.executable,
+        str(TOOLS / "proof_collector.py"),
+        "--port",
+        "2000",
+        "--timeout",
+        str(timeout),
+    ]
+    if peer:
+        argv.extend(("--peer", peer))
+    subprocess.run(argv, check=True)
 
 
 def run_tnfs_probe(host: str) -> None:
@@ -429,6 +483,11 @@ def parser() -> argparse.ArgumentParser:
 
     proof = commands.add_parser("proof", help="run the hardware proof collector")
     proof.add_argument("--timeout", type=int, default=300)
+    proof.add_argument(
+        "--peer",
+        metavar="HOST:PORT",
+        help="FuseX diagnostic peer; judges the dump without outbound reports",
+    )
     return ap
 
 
@@ -455,7 +514,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         elif args.command == "fusex":
             launch_fusex(args.tap, args.machine, args.gdb_port, args.exe)
         elif args.command == "proof":
-            run_proof_collector(args.timeout)
+            run_proof_collector(args.timeout, args.peer)
         return 0
     except KeyboardInterrupt:
         print("\nstopped", file=sys.stderr)

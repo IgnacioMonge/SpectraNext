@@ -283,7 +283,7 @@ titles). Public symbols are the usual SDCC `_name`.
 | IY | Preserved by every public function |
 | IX | Saved around every `IXCALL` |
 | Alternate set | Not used by the driver |
-| Interrupts | CTRLREG probes and the proof-only dump disable interrupts around the unsafe window and restore the caller's observed IFF2. Like every Z80 `LD A,I` preservation idiom, an interrupt accepted during that instruction can make P/V report disabled |
+| Interrupts | CTRLREG probes and the proof-only dump disable interrupts around the unsafe window and restore the caller's exact state. They use z88dk's NMOS-safe `asm_z80_push_di` / `asm_z80_pop_ei` pair, which implements Zilog's stack-sentinel workaround for an interrupt accepted during `LD A,I` |
 
 ASM next to the jump table may use carry / `A` as the ROM does. The C
 wrapper is the only public convention.
@@ -379,7 +379,9 @@ discovery.
 
 Extra beyond the contract: `uint8_t spxn_rom_error(void)` returns the byte the
 ROM left in A on the last socket **or VFS** carry (`include/errno.inc`, e.g.
-`ECONNREFUSED` `$FA`). The proof-only `spxn_rom_dump` copies MR/CR/IR/SR for the four emulated
+`ECONNREFUSED` `$FA`). This includes cleanup `CLOSE` / `VCLOSE` failures even
+though cleanup still discards the unusable local handle. The proof-only
+`spxn_rom_dump` copies MR/CR/IR/SR for the four emulated
 hardware socket banks plus the five-byte fd map. It preserves IFF2, IX and IY
 and leaves the cart paged out.
 
@@ -396,7 +398,7 @@ time, because the driver serves one:
 | --- | --- |
 | A | The Spectrum connects to the collector host, sends its local results and a completion marker, then closes |
 | C | It proves failed-connect rollback, re-listen and VFS write/close/stat, reconnects outbound, sends the complete accumulated report, the phase-B port announcement and a distinct completion marker, then closes. Delaying the announcement prevents the peer from hitting a transient re-listen socket |
-| B (last) | It records `PRE`, waits for one real inbound connection, records `LIVE` immediately without screen output, and writes a 44-byte versioned dump through TNFS: the original two 21-byte snapshots plus version and outcome flags for positive `POLLCON` and safe `ACCEPT` refusal. It then stops without calling the inbound `CLOSE` or ROM `ACCEPT` paths |
+| B (last) | It records `PRE`, waits for one real inbound connection, records `LIVE` immediately without screen output, and writes a 44-byte versioned dump through TNFS: the original two 21-byte snapshots plus version and outcome flags for positive `POLLCON`, safe `ACCEPT` refusal and all preceding checks passing. It then prints the terminal FuseX verdict and stops without calling the inbound `CLOSE` or ROM `ACCEPT` paths |
 
 Interpret the `LIVE` snapshot by using the fd-map page byte (`$14`–`$17`
 identify register-window banks S0–S3), then inspect that bank's `Sn_SR`. The
@@ -425,9 +427,10 @@ tools/dev proof                          # on the collector host, first
 Build and deploy it as `app.tap`, then load it on the Spectrum as described in
 `toolchain.md`. The collector exits zero only after two distinct complete
 outbound report sessions with no `FAIL`, the exact successful network verdict
-`DONE all checks passed` in the complete C session, a version-1
-44-byte dump carrying both phase-B outcome flags, and a listener transition
-from `SR=$14` to `SR=$17` with `IR.CON`. A stale 42-byte dump is rejected.
+`DONE all checks passed` in the complete C session, a version-2
+44-byte dump carrying all three outcome flags (`07`), and a listener transition
+from `SR=$14` to `SR=$17` with `IR.CON`. Stale 42-byte and version-1 dumps are
+rejected.
 
 Open inbound TCP **2000-2001**. 2000 is the collector; 2001 is the port
 the refusal check aims at, and it has to reach a closed socket so the host OS
@@ -447,7 +450,12 @@ and collector share the Mac's port namespace. Its raw W5100 model is partial:
 control-register reads return `FF` with alert dialogs, outbound `SEND` payloads
 did not reach the collector, and STAT returned `mtime=0`. The 44-byte dump was
 nevertheless written through TNFS and passed the listener-transition and
-phase-B flag classifier. Hardware remains the binding ROM proof.
+phase-B flag classifier. For current runs, start
+`tools/dev proof --peer 127.0.0.1:2002` before loading the TAP; this diagnostic
+mode arms its peer after FuseX's two empty outbound sessions and judges the
+version-2 dump without pretending that missing report bytes passed. The
+Windows runner requires the terminal `FUSEX PASS diagnostic complete` line and
+the absence of any `FAIL`. Hardware remains the binding ROM proof.
 
 ## First proof
 

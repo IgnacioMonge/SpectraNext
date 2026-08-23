@@ -139,7 +139,8 @@ in DE to `WRITE` compiles and looks right.
 
 `spxf_open_raw()` hands the proven 16-bit flags word in `DE` untouched. ROM
 carry errors from VFS update the same `spxn_rom_error()` diagnostic byte as
-socket errors.
+socket errors, including cleanup failures observed by `spxf_close_all()` even
+though it still releases local ownership of every handle.
 
 ## Not files
 

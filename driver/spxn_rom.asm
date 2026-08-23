@@ -15,6 +15,12 @@ PUBLIC _spxn_rom_detect
 PUBLIC _spxn_rom_dump
 PUBLIC _spxn_regs
 
+; z88dk's NMOS-safe pair uses Zilog's stack sentinel workaround for the
+; LD A,I interrupt-acceptance erratum. push_di leaves the saved state on the
+; stack; pop_ei consumes it and restores exactly that state.
+EXTERN asm_z80_push_di
+EXTERN asm_z80_pop_ei
+
 defc HLCALL  = $3FFA
 defc IXCALL  = $3FFD
 defc PAGEIN  = $3FF9
@@ -99,9 +105,7 @@ no_zero:
 ; classic Spectranet it reads back as written; with no cartridge it does
 ; neither. The original byte is put back either way.
 _spxn_rom_detect:
-    ld   a, i               ; P/V is the caller's IFF2
-    di
-    push af
+    call asm_z80_push_di
     ld   bc, CTRLREG
     in   a, (c)
     ld   d, a               ; original
@@ -142,10 +146,7 @@ detect_absent:
     ld   hl, -1
 
 detect_finish:
-    pop  af
-    jp   po, detect_di
-    ei
-detect_di:
+    call asm_z80_pop_ei
     ret
 
 ; void spxn_rom_dump(uint8_t *out) __z88dk_fastcall
@@ -162,9 +163,7 @@ _spxn_rom_dump:
     push ix
     ld   (dumpbuf), hl
 
-    ld   a, i               ; P/V is the caller's IFF2
-    di
-    push af
+    call asm_z80_push_di
 
     call PAGEIN
     ld   a, REGPAGE
@@ -190,10 +189,7 @@ dump_bank:
     call POPPAGEA
     call PAGEOUT
 
-    pop  af
-    jp   po, dump_di
-    ei
-dump_di:
+    call asm_z80_pop_ei
     pop  ix
     pop  iy
     ret
@@ -204,9 +200,7 @@ dump_di:
 ; and second in H, masked to bit 7. Nothing depends on it.
 PUBLIC _spxn_rom_probe
 _spxn_rom_probe:
-    ld   a, i               ; P/V is the caller's IFF2
-    di
-    push af
+    call asm_z80_push_di
     ld   bc, CTRLREG
     in   a, (c)
     ld   d, a
@@ -224,10 +218,7 @@ _spxn_rom_probe:
     ld   a, d
     out  (c), a
     ld   l, e
-    pop  af
-    jp   po, probe_di
-    ei
-probe_di:
+    call asm_z80_pop_ei
     ret
 
 SECTION bss_user

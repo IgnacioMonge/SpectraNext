@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import argparse
 import os
+import socket
 import sys
 import tempfile
 import threading
@@ -24,20 +26,20 @@ RAW_SNAPSHOTS = bytes.fromhex(
 class ProofCollectorTests(unittest.TestCase):
     def test_versioned_dump_requires_phase_b_outcome_flags(self) -> None:
         valid, diagnosis = proof_collector.classify_register_dump(
-            RAW_SNAPSHOTS + bytes((1, 3))
+            RAW_SNAPSHOTS + bytes((2, 7))
         )
         self.assertTrue(valid)
-        self.assertIn("flags 03", diagnosis)
+        self.assertIn("flags 07", diagnosis)
 
         valid, diagnosis = proof_collector.classify_register_dump(
-            RAW_SNAPSHOTS + bytes((1, 1))
+            RAW_SNAPSHOTS + bytes((2, 3))
         )
         self.assertFalse(valid)
-        self.assertIn("lack POLLCON/refusal", diagnosis)
+        self.assertIn("all-checks", diagnosis)
 
     def test_version_and_length_are_machine_checked(self) -> None:
         valid, diagnosis = proof_collector.classify_register_dump(
-            RAW_SNAPSHOTS + bytes((2, 3))
+            RAW_SNAPSHOTS + bytes((1, 7))
         )
         self.assertFalse(valid)
         self.assertIn("unsupported dump version", diagnosis)
@@ -53,13 +55,13 @@ class ProofCollectorTests(unittest.TestCase):
             valid = threading.Event()
             worker = threading.Thread(
                 target=proof_collector.watch_register_dump,
-                args=(path, 2, received, valid),
+                args=(path, time.monotonic() + 2, received, valid),
             )
             worker.start()
             path.write_bytes(RAW_SNAPSHOTS)
             time.sleep(0.35)
             self.assertFalse(valid.is_set())
-            path.write_bytes(RAW_SNAPSHOTS + bytes((1, 3)))
+            path.write_bytes(RAW_SNAPSHOTS + bytes((2, 7)))
             worker.join(1.5)
             self.assertTrue(received.is_set())
             self.assertTrue(valid.is_set())
@@ -68,19 +70,121 @@ class ProofCollectorTests(unittest.TestCase):
     def test_dump_watcher_recovers_tnfs_owner_permissions(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "spxn-regdump.bin"
-            path.write_bytes(RAW_SNAPSHOTS + bytes((1, 3)))
+            path.write_bytes(RAW_SNAPSHOTS + bytes((2, 7)))
             path.chmod(0o005)
             received = threading.Event()
             valid = threading.Event()
             worker = threading.Thread(
                 target=proof_collector.watch_register_dump,
-                args=(path, 2, received, valid),
+                args=(path, time.monotonic() + 2, received, valid),
             )
             worker.start()
             worker.join(1.5)
             self.assertTrue(received.is_set())
             self.assertTrue(valid.is_set())
             self.assertTrue(path.stat().st_mode & 0o600)
+
+    def test_slow_peer_cannot_extend_receive_deadline(self) -> None:
+        receiver, sender = socket.socketpair()
+        stop = threading.Event()
+
+        def drip() -> None:
+            while not stop.is_set():
+                try:
+                    sender.sendall(b"x")
+                except OSError:
+                    return
+                time.sleep(0.02)
+
+        worker = threading.Thread(target=drip, daemon=True)
+        worker.start()
+        started = time.monotonic()
+        deadline = started + 0.15
+        received = 0
+        try:
+            with self.assertRaises(TimeoutError):
+                while True:
+                    received += len(
+                        proof_collector.recv_before_deadline(receiver, 1, deadline)
+                    )
+        finally:
+            stop.set()
+            receiver.close()
+            sender.close()
+            worker.join(0.5)
+
+        self.assertGreater(received, 1)
+        self.assertLess(time.monotonic() - started, 0.5)
+
+    def test_explicit_peer_parser(self) -> None:
+        self.assertEqual(
+            proof_collector.parse_peer("127.0.0.1:2002"),
+            ("127.0.0.1", 2002),
+        )
+        for value in ("127.0.0.1", ":2002", "host:nope", "host:0"):
+            with self.subTest(value=value):
+                with self.assertRaises(argparse.ArgumentTypeError):
+                    proof_collector.parse_peer(value)
+
+    def test_fusex_mode_arms_peer_after_two_empty_sessions(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            dump_path = Path(directory) / "spxn-regdump.bin"
+            with socket.socket() as collector_reservation:
+                collector_reservation.bind(("127.0.0.1", 0))
+                collector_port = collector_reservation.getsockname()[1]
+
+            peer_server = socket.socket()
+            peer_server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            peer_server.bind(("127.0.0.1", 0))
+            peer_server.listen(1)
+            peer_port = peer_server.getsockname()[1]
+            peer_connected = threading.Event()
+
+            def accept_peer() -> None:
+                try:
+                    conn, _ = peer_server.accept()
+                    with conn:
+                        conn.recv(16)
+                        peer_connected.set()
+                finally:
+                    peer_server.close()
+
+            peer_worker = threading.Thread(target=accept_peer, daemon=True)
+            peer_worker.start()
+
+            options = argparse.Namespace(
+                port=collector_port,
+                timeout=3,
+                peer=("127.0.0.1", peer_port),
+                dump_path=dump_path,
+            )
+            result: list[int] = []
+            collector_worker = threading.Thread(
+                target=lambda: result.append(proof_collector.run(options)),
+                daemon=True,
+            )
+            collector_worker.start()
+
+            deadline = time.monotonic() + 1.0
+            while True:
+                try:
+                    with socket.create_connection(
+                        ("127.0.0.1", collector_port), timeout=0.1
+                    ):
+                        break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        self.fail("collector did not start")
+                    time.sleep(0.01)
+
+            self.assertFalse(peer_connected.wait(0.15))
+            with socket.create_connection(("127.0.0.1", collector_port), timeout=0.5):
+                pass
+            self.assertTrue(peer_connected.wait(1.0))
+
+            dump_path.write_bytes(RAW_SNAPSHOTS + bytes((2, 7)))
+            collector_worker.join(2.0)
+            self.assertEqual(result, [0])
 
 
 if __name__ == "__main__":

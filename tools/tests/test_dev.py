@@ -74,6 +74,15 @@ class PlatformTests(unittest.TestCase):
         self.assertIn("COLLECTOR=127.0.0.1", argv)
         self.assertIn("PROOF_LISTEN_PORT=2002", argv)
 
+    def test_proof_can_start_an_explicit_fusex_peer(self) -> None:
+        with mock.patch.object(dev, "lan_ip") as lan_ip:
+            with mock.patch.object(dev.subprocess, "run") as run:
+                dev.run_proof_collector(12, "127.0.0.1:2002")
+        argv = run.call_args.args[0]
+        self.assertIn("--peer", argv)
+        self.assertIn("127.0.0.1:2002", argv)
+        lan_ip.assert_not_called()
+
     def test_tnfs_discovery_does_not_reuse_another_platform_binary(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             tools = Path(temp_dir)
@@ -110,6 +119,56 @@ class DeployTests(unittest.TestCase):
                 (serve / "index.txt").read_text(encoding="ascii"),
                 "type=file name=app.tap size=8\n",
             )
+
+    def test_deploy_rejects_paths_and_preserves_outside_files(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            base = Path(temp_dir)
+            source = base / "proof.tap"
+            serve = base / "serve"
+            victim = base / "victim.tap"
+            source.write_bytes(b"new-data")
+            victim.write_bytes(b"keep-me")
+
+            unsafe_names = (
+                "../victim.tap",
+                str(victim),
+                "nested/app.tap",
+                r"nested\app.tap",
+                r"C:\escape.tap",
+            )
+            with mock.patch.object(dev, "SERVE", serve):
+                for name in unsafe_names:
+                    with self.subTest(name=name):
+                        with self.assertRaisesRegex(RuntimeError, "single filename"):
+                            dev.deploy(str(source), name)
+
+            self.assertEqual(victim.read_bytes(), b"keep-me")
+            self.assertFalse(serve.exists())
+
+    @unittest.skipIf(os.name == "nt", "symlink creation may require privileges")
+    def test_deploy_replaces_target_symlink_without_following_it(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            base = Path(temp_dir)
+            source = base / "proof.tap"
+            serve = base / "serve"
+            victim = base / "victim.tap"
+            index_victim = base / "index-victim.txt"
+            source.write_bytes(b"new-data")
+            victim.write_bytes(b"keep-me")
+            index_victim.write_text("keep-index", encoding="ascii")
+            serve.mkdir()
+            (serve / "app.tap").symlink_to(victim)
+            (serve / "index.txt").symlink_to(index_victim)
+
+            with mock.patch.object(dev, "SERVE", serve):
+                with mock.patch.object(dev, "find_ramfs", return_value=None):
+                    dev.deploy(str(source), "app.tap")
+
+            self.assertEqual(victim.read_bytes(), b"keep-me")
+            self.assertEqual(index_victim.read_text(encoding="ascii"), "keep-index")
+            self.assertFalse((serve / "app.tap").is_symlink())
+            self.assertFalse((serve / "index.txt").is_symlink())
+            self.assertEqual((serve / "app.tap").read_bytes(), b"new-data")
 
     def test_http_index_is_regenerated_from_current_files(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

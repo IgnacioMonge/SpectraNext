@@ -139,7 +139,7 @@ void spxf_close_all(void)
         uint8_t fd = open_fds[open_count - 1];
         open_count--;
         spxn_regs.a = fd;
-        (void)spxn_rom_hlcall(ROM_VCLOSE);
+        (void)rom_failed(spxn_rom_hlcall(ROM_VCLOSE));
     }
 }
 

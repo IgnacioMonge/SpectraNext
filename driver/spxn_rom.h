@@ -66,12 +66,14 @@ uint8_t spxn_rom_hlcall(uint16_t addr) SPXN_FASTCALL;
 uint8_t spxn_rom_ixcall(uint16_t addr) SPXN_FASTCALL;
 
 /* Cartridge probe on CTRLREG $033B (docs/cart.md): 1 Spectranext,
-   0 classic Spectranet, -1 nothing. Restores the register. */
+   0 classic Spectranet, -1 nothing. Restores the register and the caller's
+   interrupt state using z88dk's NMOS-safe push_di/pop_ei pair. */
 int16_t spxn_rom_detect(void);
 uint16_t spxn_rom_probe(void);
 
 /* Proof-only register snapshot: four sets of MR/CR/IR/SR followed by the
-   five-byte fd map. Preserves the caller's interrupt state. */
+   five-byte fd map. Preserves the caller's interrupt state with the same
+   NMOS-safe pair. */
 void spxn_rom_dump(uint8_t *out) SPXN_FASTCALL;
 
 #endif

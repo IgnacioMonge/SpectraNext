@@ -19,9 +19,10 @@ from pathlib import Path
 from proof_dump import classify_dump
 
 REGDUMP_SIZE = 44
-REGDUMP_VERSION = 1
+REGDUMP_VERSION = 2
 REGDUMP_POLLCON = 0x01
 REGDUMP_ACCEPT_REFUSED = 0x02
+REGDUMP_ALL_CHECKS_PASSED = 0x04
 REPORT_A = "REPORT A COMPLETE"
 REPORT_C = "REPORT C COMPLETE"
 SUCCESS_DONE = "DONE all checks passed"
@@ -40,9 +41,14 @@ def classify_register_dump(raw: bytes) -> tuple[bool, str]:
         return False, f"unsupported dump version {raw[42]} (expected {REGDUMP_VERSION})"
 
     flags = raw[43]
-    required = REGDUMP_POLLCON | REGDUMP_ACCEPT_REFUSED
+    required = (
+        REGDUMP_POLLCON | REGDUMP_ACCEPT_REFUSED | REGDUMP_ALL_CHECKS_PASSED
+    )
     if flags & required != required:
-        return False, f"phase-B flags {flags:02X} lack POLLCON/refusal (need {required:02X})"
+        return False, (
+            f"outcome flags {flags:02X} lack POLLCON/refusal/all-checks "
+            f"(need {required:02X})"
+        )
 
     valid, diagnosis = classify_dump(raw[:42])
     if not valid:
@@ -65,14 +71,13 @@ def _log_snapshots(raw: bytes) -> None:
 
 def watch_register_dump(
     dump_path: Path,
-    timeout: int,
+    deadline: float,
     dump_received: threading.Event,
     dump_valid: threading.Event,
 ) -> None:
     """Watch until a complete valid dump; never stop merely on network DONE."""
-    deadline = time.time() + timeout
     last_raw: bytes | None = None
-    while time.time() < deadline and not dump_valid.is_set():
+    while time.monotonic() < deadline and not dump_valid.is_set():
         try:
             raw = dump_path.read_bytes()
         except PermissionError:
@@ -104,25 +109,62 @@ def watch_register_dump(
         time.sleep(0.25)
 
 
-def connect_back(ip: str, port: int) -> None:
+def connect_back(
+    ip: str, port: int, deadline: float, initial_delay: float = 10.0
+) -> None:
     """Hold a phase-B peer while the Spectrum snapshots registers."""
     # C announces only after every transient listener has been closed. Leave
     # enough time for that report connection to close and B to record PRE.
-    time.sleep(10.0)
-    for attempt in range(1, 6):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        note("phase B: deadline expired before connecting back")
+        return
+    if initial_delay:
+        time.sleep(min(initial_delay, remaining))
+
+    attempt = 0
+    while time.monotonic() < deadline:
+        attempt += 1
         try:
-            with socket.create_connection((ip, port), timeout=5) as sock:
+            remaining = deadline - time.monotonic()
+            with socket.create_connection((ip, port), timeout=min(5.0, remaining)) as sock:
                 note(f"phase B: connected to {ip}:{port}")
                 sock.sendall(b"PING\n")
                 # Keep the peer live long enough for LIVE, without relying on
                 # ACCEPT or CLOSE returning on the known firmware path.
-                time.sleep(20.0)
+                time.sleep(min(20.0, max(0.0, deadline - time.monotonic())))
                 note("phase B: closing held diagnostic peer")
             return
         except OSError as exc:
             note(f"phase B: attempt {attempt} failed ({exc})")
-            time.sleep(1.5)
+            time.sleep(min(1.5, max(0.0, deadline - time.monotonic())))
     note("phase B: gave up connecting back")
+
+
+def recv_before_deadline(conn: socket.socket, size: int, deadline: float) -> bytes:
+    """Receive once without allowing socket activity to extend the run."""
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("collector deadline expired")
+    conn.settimeout(min(30.0, remaining))
+    try:
+        return conn.recv(size)
+    except socket.timeout as exc:
+        raise TimeoutError("report receive deadline expired") from exc
+
+
+def parse_peer(value: str) -> tuple[str, int]:
+    """Parse HOST:PORT for the explicit FuseX diagnostic peer."""
+    host, separator, port_text = value.rpartition(":")
+    if not separator or not host:
+        raise argparse.ArgumentTypeError("peer must be HOST:PORT")
+    try:
+        port = int(port_text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("peer port must be an integer") from exc
+    if not 1 <= port <= 65535:
+        raise argparse.ArgumentTypeError("peer port must be between 1 and 65535")
+    return host, port
 
 
 def run(options: argparse.Namespace) -> int:
@@ -131,27 +173,39 @@ def run(options: argparse.Namespace) -> int:
     report_sessions: list[set[str]] = []
     dump_received = threading.Event()
     dump_valid = threading.Event()
-    dump_path = Path(__file__).resolve().parents[1] / "serve" / "spxn-regdump.bin"
+    diagnostic_peer = getattr(options, "peer", None)
+    dump_path = getattr(options, "dump_path", None)
+    if dump_path is None:
+        dump_path = Path(__file__).resolve().parents[1] / "serve" / "spxn-regdump.bin"
 
     try:
         dump_path.unlink()
     except FileNotFoundError:
         pass
 
+    deadline = time.monotonic() + options.timeout
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind(("0.0.0.0", options.port))
     srv.listen(4)
     srv.settimeout(1.0)
     note(f"listening on 0.0.0.0:{options.port}")
-    threading.Thread(
+    dump_worker = threading.Thread(
         target=watch_register_dump,
-        args=(dump_path, options.timeout, dump_received, dump_valid),
+        args=(dump_path, deadline, dump_received, dump_valid),
         daemon=True,
-    ).start()
+    )
+    dump_worker.start()
 
-    deadline = time.time() + options.timeout
     network_done = False
+    diagnostic_sessions = 0
+
+    if diagnostic_peer is not None:
+        peer_host, peer_port = diagnostic_peer
+        note(
+            "FuseX diagnostic mode: the peer will be armed after the two "
+            f"outbound TAP sessions, then connect to {peer_host}:{peer_port}"
+        )
 
     def outbound_complete() -> bool:
         """Require A and C markers from distinct complete report sessions."""
@@ -162,9 +216,17 @@ def run(options: argparse.Namespace) -> int:
     try:
         # Network DONE does not end this loop: the dump is written afterward
         # (or concurrently) through TNFS and is part of the verdict.
-        while time.time() < deadline:
-            if dump_valid.is_set() and network_done and outbound_complete():
+        while time.monotonic() < deadline:
+            if diagnostic_peer is not None and dump_valid.is_set():
                 break
+            if (
+                diagnostic_peer is None
+                and dump_valid.is_set()
+                and network_done
+                and outbound_complete()
+            ):
+                break
+            srv.settimeout(min(1.0, max(0.001, deadline - time.monotonic())))
             try:
                 conn, addr = srv.accept()
             except socket.timeout:
@@ -176,12 +238,11 @@ def run(options: argparse.Namespace) -> int:
             session_success_done = False
             buf = b""
             session_complete = True
-            conn.settimeout(30)
             with conn:
                 while True:
                     try:
-                        chunk = conn.recv(256)
-                    except socket.timeout:
+                        chunk = recv_before_deadline(conn, 256, deadline)
+                    except TimeoutError:
                         session_complete = False
                         break
                     if not chunk:
@@ -208,15 +269,32 @@ def run(options: argparse.Namespace) -> int:
             if session_complete:
                 report_sessions.append(session_markers)
                 report_markers.update(session_markers)
+                if diagnostic_peer is not None:
+                    diagnostic_sessions += 1
+                    note(
+                        f"FuseX diagnostic: complete outbound session "
+                        f"{diagnostic_sessions}/2"
+                    )
+                    if diagnostic_sessions == 2:
+                        peer_host, peer_port = diagnostic_peer
+                        threading.Thread(
+                            target=connect_back,
+                            args=(peer_host, peer_port, deadline, 0.0),
+                            daemon=True,
+                        ).start()
                 if REPORT_C in session_markers and session_success_done:
                     network_done = True
                 # Only a complete C report may arm the inbound diagnostic.
                 # This prevents an old/partial A report from connecting to a
                 # transient re-listen socket that the TAP must close safely.
-                if REPORT_C in session_markers and announced_port is not None:
+                if (
+                    diagnostic_peer is None
+                    and REPORT_C in session_markers
+                    and announced_port is not None
+                ):
                     threading.Thread(
                         target=connect_back,
-                        args=(peer_ip, announced_port),
+                        args=(peer_ip, announced_port, deadline),
                         daemon=True,
                     ).start()
             else:
@@ -227,6 +305,17 @@ def run(options: argparse.Namespace) -> int:
 
     fails = [line for line in lines if line.startswith("FAIL")]
     passes = [line for line in lines if line.startswith("PASS")]
+    if diagnostic_peer is not None:
+        note(f"FuseX diagnostic summary: {len(passes)} network pass, {len(fails)} fail")
+        if dump_valid.is_set() and not fails:
+            note("FuseX diagnostic: PASS (emulator evidence, not binding hardware proof)")
+            return 0
+        if not lines and not dump_received.is_set():
+            note("FuseX diagnostic: nothing received and no dump written")
+            return 2
+        note("FuseX diagnostic: FAIL")
+        return 1
+
     reports_complete = outbound_complete()
     note(f"summary: {len(passes)} pass, {len(fails)} fail")
     for failure in fails:
@@ -246,6 +335,15 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=2000)
     parser.add_argument("--timeout", type=int, default=300, help="give up after N seconds")
+    parser.add_argument(
+        "--peer",
+        type=parse_peer,
+        metavar="HOST:PORT",
+        help=(
+            "FuseX diagnostic mode: connect directly to the announced guest "
+            "listener and judge the versioned dump without network reports"
+        ),
+    )
     return run(parser.parse_args())
 
 

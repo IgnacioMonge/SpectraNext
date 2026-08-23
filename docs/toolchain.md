@@ -35,7 +35,7 @@ On Windows use the same logical launcher with native separators,
 | `tnfs` | Serve `serve/` read-write over UDP 16384. |
 | `probe` | Mount, list, write and delete against a running TNFS daemon. |
 | `http` | Serve `serve/` read-only over TCP 8000. |
-| `proof` | Run the TCP 2000 hardware proof collector. |
+| `proof` | Run the hardware collector; `--peer HOST:PORT` selects the FuseX diagnostic verdict. |
 | `fusex` | Launch FuseX with the cart and GDB server enabled. |
 
 Run this first on every checkout:
@@ -124,7 +124,9 @@ LOAD ""
 ```
 
 If a network mount ever returns a cached file, deploy once with `--name` and
-use that new name instead of adding cache logic to the server.
+use that new name instead of adding cache logic to the server. `--name` accepts
+one filename, not a relative or absolute path; deployment cannot escape the
+served and RAMFS roots.
 
 ## TNFS: normal hardware transport
 
@@ -162,7 +164,9 @@ The Spectrum uses the address printed by `tnfs`:
 %cat
 ```
 
-TNFS is not supported by FuseX; it is the real-cart development transport.
+TNFS is the real-cart development transport. FuseX 1.8.0-fusex-0.7 on macOS
+was also observed using a loopback TNFS mount successfully; treat that as an
+emulator-version capability, not as a substitute for the hardware path.
 
 ## HTTP fallback
 
@@ -284,19 +288,32 @@ off the collector's host port:
 tools/dev build --collector 127.0.0.1 --listen-port 2002
 tools/dev deploy driver/build/proof.tap
 tools/dev tnfs
-tools/dev proof
 ```
 
-Then mount `tnfs://127.0.0.1/` in FuseX. This remains diagnostic rather than
-binding evidence: this FuseX build accepted `SEND` calls but closed both host
-connections without delivering their report bytes, returns `FF` and opens a
-dialog for unsupported raw W5100 control-register reads, and reports no VFS
-mtime. The useful listener state did transition from `SR=$14` to `$17` with
-`IR.CON`, and the complete 44-byte dump passed the classifier.
+In a second terminal, before loading the TAP, run:
 
-The Windows-only unattended runner and UI injection helpers
+```
+tools/dev proof --peer 127.0.0.1:2002
+```
+
+Then mount `tnfs://127.0.0.1/` in FuseX and load `app.tap`. Diagnostic mode
+keeps TCP 2000 open for the TAP, counts FuseX's two complete outbound sessions
+even when their payloads are empty, and only then connects to the final guest
+listener. It exits zero only for a valid version-2 44-byte dump with positive
+`POLLCON`, safe `ACCEPT` refusal, the all-checks bit and the expected register
+transition. It does not require the report bytes that this FuseX build drops.
+
+This remains diagnostic rather than binding evidence: the tested FuseX build
+accepted `SEND` calls but closed both host connections without delivering their
+report bytes, returns `FF` and opens a dialog for unsupported raw W5100
+control-register reads, and reports no VFS mtime. The listener state did
+transition from `SR=$14` to `$17` with `IR.CON`.
+
+The Windows-only runner and UI injection helpers
 (`fusex_run.ps1`, `fusex_key.ps1`, `fusex_click.ps1`, and
 `fusex_shot.ps1`) remain diagnostic utilities, not part of the portable loop.
+The runner succeeds only after the terminal phase-B line
+`FUSEX PASS diagnostic complete` and with no `FAIL` line anywhere in stdout.
 
 ## `spx` and GDB
 

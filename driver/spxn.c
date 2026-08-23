@@ -39,7 +39,7 @@ static void rom_close(uint8_t fd)
     spxn_regs.a = fd;
     /* A failed CLOSE still forgets the handle: it is unusable either
        way, and reusing it would be worse than leaking it. */
-    (void)spxn_rom_hlcall(ROM_CLOSE);
+    (void)rom_failed(spxn_rom_hlcall(ROM_CLOSE));
 }
 
 /* SOCKET(SOCK_STREAM). Returns 0 on success and leaves the fd in *fd. */

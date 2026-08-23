@@ -2,14 +2,16 @@
 #
 # The emulated cart forwards port $043B to the emulator's own stdout
 # (peripherals/nic/spectranext_stdout.c), so a test TAP can report its
-# results without anyone watching the screen. That is what makes an
-# unattended build-run-check loop possible.
+# results without anyone watching the screen. Run the explicit diagnostic
+# peer from docs/toolchain.md as well; this script only owns FuseX and stdout.
 #
 #   .\tools\fusex_run.ps1 -Tap driver\build\proof.tap
 #
-# This is an emulator diagnostic, not the binding proof: current FuseX cannot
-# both reach this TAP and keep the emulated cart attached (docs/driver.md).
-# Exit code is 0 only if a run printed the explicit success verdict.
+# This is an emulator diagnostic, not the binding proof. Attached-cart FuseX
+# can run the TAP, but its socket/report model is not binding hardware evidence
+# (docs/driver.md).
+# Exit code is 0 only if phase B printed its terminal diagnostic verdict and
+# no check failed anywhere in the run.
 
 param(
     [Parameter(Mandatory = $true)][string]$Tap,
@@ -53,9 +55,10 @@ Remove-Item $out, $err -Force
 if ($text) { Write-Output $text.TrimEnd() }
 if ($errText) { Write-Output "--- stderr ---"; Write-Output $errText.TrimEnd() }
 
-if ($text -match 'DONE all checks passed') {
+if (($text -match '(?m)^FUSEX PASS diagnostic complete\r?$') -and
+    ($text -notmatch '(?m)^FAIL ')) {
     exit 0
 } else {
-    Write-Warning "no successful DONE verdict"
+    Write-Warning "no clean terminal FuseX diagnostic verdict"
     exit 1
 }

@@ -160,10 +160,15 @@ static void test_close_all_and_unknown_handle(void)
     for (int i = 0; i < 3; i++) {
         struct rom_step x = { 0 };
         x.addr = ROM_VCLOSE;
+        if (i == 1) {
+            x.carry = 1;
+            x.out_a = 0xED;
+        }
         fake_rom_expect(x);
     }
     spxf_close_all();
     assert(spxf_open_count() == 0);
+    assert(spxn_rom_error() == 0xED);
     assert(fake_rom_drained());
 }
 

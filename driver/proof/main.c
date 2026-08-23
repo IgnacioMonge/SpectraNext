@@ -46,9 +46,10 @@
 /* Versioned trailer for the two 21-byte register snapshots. Keep the
    original 42-byte layout intact so existing dump diagnostics still decode
    it, then record outcomes that cannot be inferred from registers alone. */
-#define REGDUMP_VERSION 1
+#define REGDUMP_VERSION 2
 #define REGDUMP_POLLCON 0x01
 #define REGDUMP_ACCEPT_REFUSED 0x02
+#define REGDUMP_ALL_CHECKS_PASSED 0x04
 
 extern void con_putc(uint8_t c) __z88dk_fastcall;
 static uint8_t ip4[4];
@@ -262,6 +263,11 @@ static void phase_b(void)
        on an inbound socket, so this diagnostic deliberately never enters it. */
     if (flags > 0 && (flags & SPXN_POLLCON)) phase_flags |= REGDUMP_POLLCON;
     if (accept_result == SPXN_ENOTSUP) phase_flags |= REGDUMP_ACCEPT_REFUSED;
+    if (failures == 0 &&
+        (phase_flags & (REGDUMP_POLLCON | REGDUMP_ACCEPT_REFUSED)) ==
+            (REGDUMP_POLLCON | REGDUMP_ACCEPT_REFUSED)) {
+        phase_flags |= REGDUMP_ALL_CHECKS_PASSED;
+    }
     saved = save_register_dump(pre, live, phase_flags);
 
     check(1, "listen for register probe");
@@ -272,6 +278,8 @@ static void phase_b(void)
     check(accept_result == SPXN_ENOTSUP, "unsafe accept refused");
     check(saved, "register dump saved to TNFS");
     say(saved ? "DONE register dump saved" : "DONE register dump failed");
+    say(failures ? "FUSEX FAIL diagnostic incomplete" :
+                   "FUSEX PASS diagnostic complete");
 
     /* The host collector reads the file and terminates. Keep this diagnostic
        image away from every known-blocking inbound CLOSE/ACCEPT path. */
@@ -333,7 +341,7 @@ static void phase_c(void)
     char line[40];
 
     if (spxn_connect(ip4, COLLECTOR_PORT) != SPXN_OK) {
-        say("FAIL final connect");
+        check(0, "final connect");
         return;
     }
 
