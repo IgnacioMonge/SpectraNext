@@ -302,9 +302,9 @@ tools/dev fusex
 tools/dev fusex --tap driver/build/proof.tap
 ```
 
-The launcher selects a 48K host, enables the Spectranext/Spectranet peripheral,
-and opens the GDB server on 1337. Set `FUSEX_RAMFS` if its `xfs://ram/` host
-folder is not discovered automatically.
+The launcher selects a 48K host at 100% speed, enables the
+Spectranext/Spectranet peripheral, and opens the GDB server on 1337. Set
+`FUSEX_RAMFS` if its `xfs://ram/` host folder is not discovered automatically.
 
 FuseX emulates real sockets, DNS, TLS on 443, XFS, HTTP(S) mounts, stdout, and
 the GDB link. Its Wi-Fi operations are stubs, and TNFS mounts are unsupported.

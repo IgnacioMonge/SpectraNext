@@ -108,6 +108,7 @@ srv.settimeout(1.0)
 note(f"listening on 0.0.0.0:{args.port}")
 
 try:
+    dump_path.chmod(0o666)
     dump_path.unlink()
 except FileNotFoundError:
     pass

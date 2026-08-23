@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -48,6 +49,14 @@ class PlatformTests(unittest.TestCase):
             path = dev.find_ramfs(temp_dir)
             self.assertEqual(path, Path(temp_dir).resolve())
 
+    def test_fusex_launcher_pins_realtime_speed(self) -> None:
+        with mock.patch.object(dev, "find_fusex", return_value=Path("fusex")):
+            with mock.patch.object(dev, "find_ramfs", return_value=None):
+                with mock.patch.object(dev.subprocess, "Popen") as popen:
+                    dev.launch_fusex(None, "48", 1337, None)
+        argv = popen.call_args.args[0]
+        self.assertEqual(argv[argv.index("--speed") + 1], "100")
+
     def test_firewall_guidance_is_selected_by_platform(self) -> None:
         with mock.patch.object(dev, "host_system", return_value="win"):
             self.assertIn(
@@ -63,6 +72,7 @@ class PlatformTests(unittest.TestCase):
             with mock.patch.object(dev.subprocess, "run") as run:
                 dev.run_build(False)
         argv = run.call_args.args[0]
+        self.assertIn(dev.MAKE_PYTHON, argv)
         self.assertIn("COLLECTOR=10.2.3.4", argv)
         self.assertIn("PROOF_LISTEN_PORT=2000", argv)
         self.assertEqual(argv[-1], "proof")
@@ -112,6 +122,7 @@ class PlatformTests(unittest.TestCase):
             with mock.patch.object(dev.subprocess, "run") as run:
                 dev.run_accept_build()
         argv = run.call_args.args[0]
+        self.assertIn(dev.MAKE_PYTHON, argv)
         self.assertIn("COLLECTOR=10.2.3.4", argv)
         self.assertEqual(argv[-1], "accept-proof")
 
@@ -124,8 +135,25 @@ class PlatformTests(unittest.TestCase):
             with mock.patch.object(dev.subprocess, "run") as run:
                 dev.run_accept_data_build()
         argv = run.call_args.args[0]
+        self.assertIn(dev.MAKE_PYTHON, argv)
         self.assertIn("COLLECTOR=10.2.3.4", argv)
         self.assertEqual(argv[-1], "accept-data-proof")
+
+    @unittest.skipUnless(os.name == "nt", "Windows launcher only")
+    def test_windows_launcher_propagates_failure(self) -> None:
+        result = subprocess.run(
+            [
+                "cmd.exe",
+                "/d",
+                "/c",
+                str(MODULE_PATH.with_suffix(".cmd")),
+                "definitely-not-a-command",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 2)
 
     def test_accept_data_collector_waits_for_operator(self) -> None:
         args = dev.parser().parse_args(["accept-data-proof"])

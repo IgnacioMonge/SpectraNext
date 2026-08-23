@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bind the special MOUNT paging/IX ABI in a linked Z80 artifact."""
+"""Bind the shared ROM and special MOUNT ABI in a linked Z80 artifact."""
 
 import argparse
 from pathlib import Path
@@ -33,6 +33,18 @@ def main():
     map_text = Path(args.map).read_text(encoding="utf-8", errors="replace")
     image = Path(args.bin).read_bytes()
     image_head = symbol(map_text, "__CODE_head")
+
+    probe_start = symbol(map_text, "spxn_ctrlreg_probe_locked") - image_head
+    probe_end = symbol(map_text, "_spxn_rom_detect") - image_head
+    require(0 <= probe_start < probe_end <= len(image), "CTRLREG probe range invalid")
+    probe = image[probe_start:probe_end]
+    require(probe.count(b"\xe6\x08") == 2,
+            "Spectranext CTRLREG probe must preserve only bit 3")
+    require(b"\x7a\xe6\x08\xf6\x80\xed\x79" in probe,
+            "Spectranext CTRLREG probe must emit the fixed SDK final write")
+    require(b"\xb7\xc8" in probe,
+            "Spectranext CTRLREG match must return without restoring readback")
+
     start = symbol(map_text, "_spxmount_rom_mount") - image_head
     end = symbol(map_text, "__code_user_tail") - image_head
     require(0 <= start < end <= len(image), "mount bridge range invalid")

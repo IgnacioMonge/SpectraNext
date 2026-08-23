@@ -29,6 +29,7 @@ ROOT = Path(__file__).resolve().parent.parent
 TOOLS = ROOT / "tools"
 SERVE = ROOT / "serve"
 DRIVER = ROOT / "driver"
+MAKE_PYTHON = f'PYTHON="{Path(sys.executable).resolve().as_posix()}"'
 TNFSD_VERSION = "v24.0522.1"
 TNFSD_RELEASE = "https://github.com/FujiNetWIFI/tnfsd/releases/download"
 
@@ -373,7 +374,9 @@ def run_build(
             raise RuntimeError("listen port must be between 1 and 65535")
         variables.append(f"COLLECTOR={lan_ip(collector)}")
         variables.append(f"PROOF_LISTEN_PORT={listen_port}")
-    subprocess.run(["make", "-C", str(DRIVER), *variables, *target], check=True)
+    subprocess.run(
+        ["make", "-C", str(DRIVER), MAKE_PYTHON, *variables, *target], check=True
+    )
 
 
 def run_accept_build(collector: Optional[str] = None) -> None:
@@ -382,6 +385,7 @@ def run_accept_build(collector: Optional[str] = None) -> None:
             "make",
             "-C",
             str(DRIVER),
+            MAKE_PYTHON,
             f"COLLECTOR={lan_ip(collector)}",
             "accept-proof",
         ],
@@ -395,6 +399,7 @@ def run_accept_data_build(collector: Optional[str] = None) -> None:
             "make",
             "-C",
             str(DRIVER),
+            MAKE_PYTHON,
             f"COLLECTOR={lan_ip(collector)}",
             "accept-data-proof",
         ],
@@ -412,6 +417,8 @@ def launch_fusex(
         str(binary),
         "--machine",
         machine,
+        "--speed",
+        "100",
         "--spectranet",
         "--gdbserver-enable",
         "--gdbserver-port",

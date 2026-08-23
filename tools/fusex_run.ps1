@@ -16,7 +16,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Tap,
     [int]$Seconds = 15,
-    [int]$Speed = 1000,
+    [int]$Speed = 100,
     [ValidateSet('48', '128', 'plus2', 'plus2a', 'plus3')][string]$Machine = '48',
     [string]$Exe = 'C:\Program Files (x86)\FuseX\fuse.exe'
 )

@@ -105,28 +105,38 @@ _spxn_rom_error:
 
 ; CTRLREG readback primitive shared with the proof-only diagnostics.
 ; Interrupts must already be disabled. Returns the two readbacks, masked to
-; bit 7, in L then H, and restores the original byte before returning.
+; bit 7, in L then H. The Spectranext path mirrors the fixed SDK detector:
+; preserve only bit 3 while probing and leave the final bit-7 write in place.
+; Restoring the original CTRLREG byte on that path pages the cartridge in.
 spxn_ctrlreg_probe_locked:
     ld   bc, CTRLREG
     in   a, (c)
     ld   d, a               ; original
 
-    and  $7F                ; write bit 7 = 0
+    and  $08                ; preserve only control bit 3
     out  (c), a
     in   a, (c)
     and  $80
     ld   e, a
 
     ld   a, d
-    or   $80                ; write bit 7 = 1
+    and  $08
+    or   $80                ; fixed SDK's final Spectranext state
     out  (c), a
     in   a, (c)
     and  $80
     ld   h, a
 
-    ld   a, d               ; restore before deciding
-    out  (c), a
     ld   l, e
+    ld   a, e
+    or   a
+    jr   z, ctrlreg_restore
+    ld   a, h
+    or   a
+    ret  z                  ; inverted pair: keep final write, as the SDK does
+ctrlreg_restore:
+    ld   a, d
+    out  (c), a
     ret
 
 ; int16_t spxn_rom_detect(void)
