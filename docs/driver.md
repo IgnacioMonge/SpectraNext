@@ -318,41 +318,28 @@ can never alias the negative error range.
 
 Do not link `libsocket` in v0. The body is an ASM jump-table shim.
 
-## Layout and source of truth
+## Layout, source of truth, and implementation
 
 ```
 SpectraNext/
   driver/
     spxn.c spxn.h       network state machine and public API
     spxn_error.c        ROM error byte shared by sockets and VFS
-    spxn_rom.asm        shared jump-table bridge
+    spxn_rom.asm        jump-table bridge and cartridge detection
     spxn_rom.h          ROM entry points and register block
     spxf.c spxf.h       VFS backend (storage.md)
     console.asm         proof console on port $043B
     tests/              host tests with a scripted ROM
-    proof/main.c        standalone hardware proof
+    proof/
+      main.c            standalone hardware proof
+      rom_diag.asm .h   proof-only cartridge diagnostics
+    Makefile            make test (host), make (TAP)
 ```
 
 This tree is the single source. Consuming trees reference it with
 `SPXN_DIR`. The future `adapters/<family>_link.c` files also live here.
 No copy, no vendoring, no submodule, no second definition of `spxn_*`
 anywhere.
-
-## Implementation (v0, 2026-08-18)
-
-```
-driver/
-  spxn.h          comms API and error codes
-  spxn_rom.h      ROM entry points and the register block
-  spxn_rom.asm    the only file that touches the jump table
-  spxn.c          state machine, gating, rollback, port rules
-  spxn_error.c    shared last-carry error byte
-  spxf.h spxf.c   storage backend (docs/storage.md)
-  console.asm     $043B console for the proof TAP
-  tests/          host tests with a scripted ROM
-  proof/main.c    the proof TAP
-  Makefile        make test (host), make (TAP)
-```
 
 Both backends share the two trampolines. Which one a ROM call uses is
 decided by whether it wants a pointer in HL: `HLCALL` needs HL for the

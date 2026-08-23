@@ -10,7 +10,11 @@ uint8_t spxn_rom_error(void)
     return last_error;
 }
 
-void spxn_rom_error_set(uint8_t error)
+uint8_t spxn_rom_failed(uint8_t flags)
 {
-    last_error = error;
+    if (flags & ROM_CARRY) {
+        last_error = spxn_regs.a;
+        return 1;
+    }
+    return 0;
 }

@@ -43,7 +43,7 @@ CFLAGS    = -vn $(TARGET) -clib=$(CLIB) -compiler=sdcc -SO3 --opt-code-size \
             -DSPXN_LISTEN_PORT=$(PROOF_LISTEN_PORT) -m -I.
 
 SRCS     := spxn.c spxn_error.c spxf.c proof/main.c
-ASMS     := spxn_rom.asm console.asm
+ASMS     := spxn_rom.asm console.asm proof/rom_diag.asm
 
 HOSTCC   := gcc
 HOSTFLAGS := -std=c99 -Wall -Wextra -Wno-unused-parameter -DSPXN_HOST -g
@@ -69,7 +69,7 @@ check-collector:
 $(TEST): spxn.c spxn_error.c tests/test_spxn.c tests/fake_rom.c spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxn.c spxn_error.c tests/test_spxn.c tests/fake_rom.c -o $@
 
-$(TAP): check-collector $(SRCS) $(ASMS) spxn.h spxf.h | $(BUILD)
+$(TAP): check-collector $(SRCS) $(ASMS) spxn.h spxf.h proof/rom_diag.h | $(BUILD)
 	$(CC) $(CFLAGS) $(SRCS) $(ASMS) -o $(BUILD)/proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(TAP)'); print(p, p.stat().st_size, 'bytes')"
 

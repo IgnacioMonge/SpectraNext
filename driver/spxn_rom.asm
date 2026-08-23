@@ -12,8 +12,8 @@ SECTION code_user
 PUBLIC _spxn_rom_hlcall
 PUBLIC _spxn_rom_ixcall
 PUBLIC _spxn_rom_detect
-PUBLIC _spxn_rom_dump
 PUBLIC _spxn_regs
+PUBLIC spxn_ctrlreg_probe_locked
 
 ; z88dk's NMOS-safe pair uses Zilog's stack sentinel workaround for the
 ; LD A,I interrupt-acceptance erratum. push_di leaves the saved state on the
@@ -23,12 +23,7 @@ EXTERN asm_z80_pop_ei
 
 defc HLCALL  = $3FFA
 defc IXCALL  = $3FFD
-defc PAGEIN  = $3FF9
-defc PAGEOUT = $007C
-defc PUSHPAGEA = $3E81
-defc POPPAGEA  = $3E84
 defc CTRLREG = $033B
-defc REGPAGE = $40
 
 ; uint8_t spxn_rom_hlcall(uint16_t addr) __z88dk_fastcall   ; HL = entry
 ;
@@ -99,13 +94,10 @@ no_zero:
     pop  iy
     ret
 
-; int16_t spxn_rom_detect(void)
-;
-; docs/cart.md: on Spectranext bit 7 of CTRLREG reads back inverted; on a
-; classic Spectranet it reads back as written; with no cartridge it does
-; neither. The original byte is put back either way.
-_spxn_rom_detect:
-    call asm_z80_push_di
+; Read both CTRLREG bit-7 responses and restore the original byte. The caller
+; owns interrupt masking: this routine is also used by the proof diagnostic.
+; Returns the first response in L and the second in H, both masked to bit 7.
+spxn_ctrlreg_probe_locked:
     ld   bc, CTRLREG
     in   a, (c)
     ld   d, a               ; original
@@ -125,8 +117,19 @@ _spxn_rom_detect:
 
     ld   a, d               ; restore before deciding
     out  (c), a
+    ld   l, e
+    ret
 
-    ld   a, e
+; int16_t spxn_rom_detect(void)
+;
+; docs/cart.md: on Spectranext bit 7 of CTRLREG reads back inverted; on a
+; classic Spectranet it reads back as written; with no cartridge it does
+; neither.
+_spxn_rom_detect:
+    call asm_z80_push_di
+    call spxn_ctrlreg_probe_locked
+
+    ld   a, l
     or   a
     jr   z, follows         ; first readback was 0
     ld   a, h               ; first was 1: Spectranext if second is 0
@@ -149,83 +152,9 @@ detect_finish:
     call asm_z80_pop_ei
     ret
 
-; void spxn_rom_dump(uint8_t *out) __z88dk_fastcall
-;
-; Proof-only diagnostic. Writes 21 bytes:
-;   0..15  MR, CR, IR, SR for hardware socket banks 0..3
-;   16..20 fd-to-hardware-socket map at $3F14..$3F18
-;
-; The cart must remain paged while its register window is visible. Preserve
-; the caller's interrupt state rather than unconditionally enabling IM1 on
-; return; an interrupt below $4000 while the cart is in would run cart ROM.
-_spxn_rom_dump:
-    push iy
-    push ix
-    ld   (dumpbuf), hl
-
-    call asm_z80_push_di
-
-    call PAGEIN
-    ld   a, REGPAGE
-    call PUSHPAGEA
-
-    ld   de, (dumpbuf)
-    ld   hl, $1400          ; socket bank 0: MR, CR, IR, SR
-    ld   b, 4
-dump_bank:
-    push hl
-    push bc
-    ld   bc, 4
-    ldir
-    pop  bc
-    pop  hl
-    inc  h                  ; $1500, $1600, $1700
-    djnz dump_bank
-
-    ld   hl, $3F14          ; five public fd map entries
-    ld   bc, 5
-    ldir
-
-    call POPPAGEA
-    call PAGEOUT
-
-    call asm_z80_pop_ei
-    pop  ix
-    pop  iy
-    ret
-
-; uint16_t spxn_rom_probe(void)
-;
-; Diagnostics for detect: returns the two CTRLREG readbacks, first in L
-; and second in H, masked to bit 7. Nothing depends on it.
-PUBLIC _spxn_rom_probe
-_spxn_rom_probe:
-    call asm_z80_push_di
-    ld   bc, CTRLREG
-    in   a, (c)
-    ld   d, a
-    and  $7F
-    out  (c), a
-    in   a, (c)
-    and  $80
-    ld   e, a
-    ld   a, d
-    or   $80
-    out  (c), a
-    in   a, (c)
-    and  $80
-    ld   h, a
-    ld   a, d
-    out  (c), a
-    ld   l, e
-    call asm_z80_pop_ei
-    ret
-
 SECTION bss_user
 
 _spxn_regs:
     defs 7                  ; a, bc, de, hl
 target:
-    defs 2
-dumpbuf:
     defs 2

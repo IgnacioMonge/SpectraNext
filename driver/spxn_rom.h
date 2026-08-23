@@ -1,4 +1,4 @@
-/* The only part of the backend that touches the ROM jump table.
+/* Internal interface to the production ROM jump-table bridge.
  *
  * Everything above this line is ordinary C, so the driver's state
  * machine can be tested on a PC against a scripted ROM (tests/).
@@ -18,7 +18,6 @@
 #define ROM_SOCKET         0x3E00
 #define ROM_CLOSE          0x3E03
 #define ROM_LISTEN         0x3E06
-#define ROM_ACCEPT         0x3E09
 #define ROM_BIND           0x3E0C
 #define ROM_CONNECT        0x3E0F
 #define ROM_SEND           0x3E12
@@ -57,8 +56,9 @@ typedef char spxn_regs_must_be_7_bytes[(sizeof(struct spxn_regs) == 7) ? 1 : -1]
 
 extern struct spxn_regs spxn_regs;
 
-/* Internal diagnostic sink shared by the socket and VFS wrappers. */
-void spxn_rom_error_set(uint8_t error);
+/* Shared carry handling for the socket and VFS wrappers. Returns non-zero
+   after recording the ROM error byte from A. */
+uint8_t spxn_rom_failed(uint8_t flags);
 
 /* Both page the cart in, call, and return with it paged out. IX and IY
    are preserved. A, BC, DE and HL are written back into spxn_regs. */
@@ -69,11 +69,5 @@ uint8_t spxn_rom_ixcall(uint16_t addr) SPXN_FASTCALL;
    0 classic Spectranet, -1 nothing. Restores the register and the caller's
    interrupt state using z88dk's NMOS-safe push_di/pop_ei pair. */
 int16_t spxn_rom_detect(void);
-uint16_t spxn_rom_probe(void);
-
-/* Proof-only register snapshot: four sets of MR/CR/IR/SR followed by the
-   five-byte fd map. Preserves the caller's interrupt state with the same
-   NMOS-safe pair. */
-void spxn_rom_dump(uint8_t *out) SPXN_FASTCALL;
 
 #endif

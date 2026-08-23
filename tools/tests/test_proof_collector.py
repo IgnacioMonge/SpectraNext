@@ -9,6 +9,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 TOOLS = Path(__file__).resolve().parents[1]
 if str(TOOLS) not in sys.path:
@@ -24,6 +25,56 @@ RAW_SNAPSHOTS = bytes.fromhex(
 
 
 class ProofCollectorTests(unittest.TestCase):
+    def test_report_session_parses_fragmented_protocol_lines(self) -> None:
+        chunks = (
+            b"REPORT A",
+            b" COMPLETE\nLISTEN 20",
+            b"02\nDONE all checks passed\n",
+            b"",
+        )
+        with mock.patch.object(
+            proof_collector, "recv_before_deadline", side_effect=chunks
+        ):
+            session = proof_collector.receive_report_session(
+                mock.Mock(), time.monotonic() + 1
+            )
+
+        self.assertTrue(session.complete)
+        self.assertEqual(session.markers, {proof_collector.REPORT_A})
+        self.assertEqual(session.announced_port, 2002)
+        self.assertTrue(session.success_done)
+        self.assertEqual(
+            session.lines,
+            [proof_collector.REPORT_A, "LISTEN 2002", proof_collector.SUCCESS_DONE],
+        )
+
+    def test_report_session_preserves_partial_lines_on_timeout(self) -> None:
+        with mock.patch.object(
+            proof_collector,
+            "recv_before_deadline",
+            side_effect=(b"FAIL partial\n", TimeoutError()),
+        ):
+            session = proof_collector.receive_report_session(
+                mock.Mock(), time.monotonic() + 1
+            )
+
+        self.assertFalse(session.complete)
+        self.assertEqual(session.lines, ["FAIL partial"])
+
+    def test_outbound_markers_must_come_from_distinct_sessions(self) -> None:
+        both = proof_collector.ReportSession(
+            [], {proof_collector.REPORT_A, proof_collector.REPORT_C}, None, True, True
+        )
+        only_a = proof_collector.ReportSession(
+            [], {proof_collector.REPORT_A}, None, False, True
+        )
+        only_c = proof_collector.ReportSession(
+            [], {proof_collector.REPORT_C}, None, True, True
+        )
+
+        self.assertFalse(proof_collector.outbound_complete([both]))
+        self.assertTrue(proof_collector.outbound_complete([only_a, only_c]))
+
     def test_versioned_dump_requires_phase_b_outcome_flags(self) -> None:
         valid, diagnosis = proof_collector.classify_register_dump(
             RAW_SNAPSHOTS + bytes((2, 7))

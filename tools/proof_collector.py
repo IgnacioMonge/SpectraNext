@@ -14,6 +14,7 @@ import stat
 import sys
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from proof_dump import classify_dump
@@ -26,6 +27,15 @@ REGDUMP_ALL_CHECKS_PASSED = 0x04
 REPORT_A = "REPORT A COMPLETE"
 REPORT_C = "REPORT C COMPLETE"
 SUCCESS_DONE = "DONE all checks passed"
+
+
+@dataclass
+class ReportSession:
+    lines: list[str]
+    markers: set[str]
+    announced_port: int | None
+    success_done: bool
+    complete: bool
 
 
 def note(text: str) -> None:
@@ -153,6 +163,51 @@ def recv_before_deadline(conn: socket.socket, size: int, deadline: float) -> byt
         raise TimeoutError("report receive deadline expired") from exc
 
 
+def receive_report_session(conn: socket.socket, deadline: float) -> ReportSession:
+    """Read and classify one outbound TAP report connection."""
+    lines: list[str] = []
+    markers: set[str] = set()
+    announced_port: int | None = None
+    success_done = False
+    buf = b""
+    complete = True
+
+    while True:
+        try:
+            chunk = recv_before_deadline(conn, 256, deadline)
+        except TimeoutError:
+            complete = False
+            break
+        if not chunk:
+            break
+        buf += chunk
+        while b"\n" in buf:
+            raw_line, buf = buf.split(b"\n", 1)
+            line = raw_line.decode("latin-1").strip()
+            if not line:
+                continue
+            lines.append(line)
+            note(f"  {line}")
+            if line in (REPORT_A, REPORT_C):
+                markers.add(line)
+            if line.startswith("LISTEN "):
+                try:
+                    announced_port = int(line.split()[1])
+                except (IndexError, ValueError):
+                    note(f"invalid LISTEN announcement: {line}")
+            if line == SUCCESS_DONE:
+                success_done = True
+
+    return ReportSession(lines, markers, announced_port, success_done, complete)
+
+
+def outbound_complete(sessions: list[ReportSession]) -> bool:
+    """Require A and C markers from distinct complete report sessions."""
+    a_sessions = [i for i, session in enumerate(sessions) if REPORT_A in session.markers]
+    c_sessions = [i for i, session in enumerate(sessions) if REPORT_C in session.markers]
+    return any(a != c for a in a_sessions for c in c_sessions)
+
+
 def parse_peer(value: str) -> tuple[str, int]:
     """Parse HOST:PORT for the explicit FuseX diagnostic peer."""
     host, separator, port_text = value.rpartition(":")
@@ -169,8 +224,7 @@ def parse_peer(value: str) -> tuple[str, int]:
 
 def run(options: argparse.Namespace) -> int:
     lines: list[str] = []
-    report_markers: set[str] = set()
-    report_sessions: list[set[str]] = []
+    report_sessions: list[ReportSession] = []
     dump_received = threading.Event()
     dump_valid = threading.Event()
     diagnostic_peer = getattr(options, "peer", None)
@@ -190,12 +244,11 @@ def run(options: argparse.Namespace) -> int:
     srv.listen(4)
     srv.settimeout(1.0)
     note(f"listening on 0.0.0.0:{options.port}")
-    dump_worker = threading.Thread(
+    threading.Thread(
         target=watch_register_dump,
         args=(dump_path, deadline, dump_received, dump_valid),
         daemon=True,
-    )
-    dump_worker.start()
+    ).start()
 
     network_done = False
     diagnostic_sessions = 0
@@ -207,12 +260,6 @@ def run(options: argparse.Namespace) -> int:
             f"outbound TAP sessions, then connect to {peer_host}:{peer_port}"
         )
 
-    def outbound_complete() -> bool:
-        """Require A and C markers from distinct complete report sessions."""
-        a_sessions = [i for i, markers in enumerate(report_sessions) if REPORT_A in markers]
-        c_sessions = [i for i, markers in enumerate(report_sessions) if REPORT_C in markers]
-        return any(a != c for a in a_sessions for c in c_sessions)
-
     try:
         # Network DONE does not end this loop: the dump is written afterward
         # (or concurrently) through TNFS and is part of the verdict.
@@ -223,7 +270,7 @@ def run(options: argparse.Namespace) -> int:
                 diagnostic_peer is None
                 and dump_valid.is_set()
                 and network_done
-                and outbound_complete()
+                and outbound_complete(report_sessions)
             ):
                 break
             srv.settimeout(min(1.0, max(0.001, deadline - time.monotonic())))
@@ -233,42 +280,11 @@ def run(options: argparse.Namespace) -> int:
                 continue
             peer_ip = addr[0]
             note(f"connection from {addr[0]}:{addr[1]}")
-            session_markers: set[str] = set()
-            announced_port: int | None = None
-            session_success_done = False
-            buf = b""
-            session_complete = True
             with conn:
-                while True:
-                    try:
-                        chunk = recv_before_deadline(conn, 256, deadline)
-                    except TimeoutError:
-                        session_complete = False
-                        break
-                    if not chunk:
-                        break
-                    buf += chunk
-                    while b"\n" in buf:
-                        raw_line, buf = buf.split(b"\n", 1)
-                        line = raw_line.decode("latin-1").strip()
-                        if not line:
-                            continue
-                        lines.append(line)
-                        note(f"  {line}")
-                        if line in (REPORT_A, REPORT_C):
-                            session_markers.add(line)
-                        if line.startswith("LISTEN "):
-                            try:
-                                announced_port = int(line.split()[1])
-                            except (IndexError, ValueError):
-                                note(f"invalid LISTEN announcement: {line}")
-                        if line == SUCCESS_DONE:
-                            # Validate it only after this complete session is
-                            # known to be C; never stop dump watching here.
-                            session_success_done = True
-            if session_complete:
-                report_sessions.append(session_markers)
-                report_markers.update(session_markers)
+                session = receive_report_session(conn, deadline)
+            lines.extend(session.lines)
+            if session.complete:
+                report_sessions.append(session)
                 if diagnostic_peer is not None:
                     diagnostic_sessions += 1
                     note(
@@ -282,19 +298,19 @@ def run(options: argparse.Namespace) -> int:
                             args=(peer_host, peer_port, deadline, 0.0),
                             daemon=True,
                         ).start()
-                if REPORT_C in session_markers and session_success_done:
+                if REPORT_C in session.markers and session.success_done:
                     network_done = True
                 # Only a complete C report may arm the inbound diagnostic.
                 # This prevents an old/partial A report from connecting to a
                 # transient re-listen socket that the TAP must close safely.
                 if (
                     diagnostic_peer is None
-                    and REPORT_C in session_markers
-                    and announced_port is not None
+                    and REPORT_C in session.markers
+                    and session.announced_port is not None
                 ):
                     threading.Thread(
                         target=connect_back,
-                        args=(peer_ip, announced_port, deadline),
+                        args=(peer_ip, session.announced_port, deadline),
                         daemon=True,
                     ).start()
             else:
@@ -316,7 +332,10 @@ def run(options: argparse.Namespace) -> int:
         note("FuseX diagnostic: FAIL")
         return 1
 
-    reports_complete = outbound_complete()
+    reports_complete = outbound_complete(report_sessions)
+    report_markers = {
+        marker for session in report_sessions for marker in session.markers
+    }
     note(f"summary: {len(passes)} pass, {len(fails)} fail")
     for failure in fails:
         note(f"  {failure}")

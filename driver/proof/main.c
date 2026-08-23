@@ -19,8 +19,8 @@
 #include <string.h>
 
 #include "spxn.h"
-#include "spxn_rom.h"
 #include "spxf.h"
+#include "rom_diag.h"
 
 /* The machine running tools/proof_collector.py. tools/dev.py, or the Makefile
    when called directly, supplies its current LAN address as four numeric
