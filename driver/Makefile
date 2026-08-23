@@ -37,37 +37,35 @@ Z80_TIME_CHECK := $(Z80_TIME_CHECK_BASE)_CODE.bin
 
 ifeq ($(OS),Windows_NT)
 PYTHON   ?= python
+NULL     := NUL
 else
 PYTHON   ?= python3
+NULL     := /dev/null
 endif
 
 CC       := zcc
-Z80ASM   ?= z88dk-z80asm
 TARGET   := +zx
 CLIB     := sdcc_iy
 ORG      := 32768
 COLLECTOR ?= $(shell $(PYTHON) ../tools/dev.py ip)
-COLLECTOR_PARTS = $(subst ., ,$(COLLECTOR))
-COLLECTOR_A = $(word 1,$(COLLECTOR_PARTS))
-COLLECTOR_B = $(word 2,$(COLLECTOR_PARTS))
-COLLECTOR_C = $(word 3,$(COLLECTOR_PARTS))
-COLLECTOR_D = $(word 4,$(COLLECTOR_PARTS))
+PROOF_LISTEN_PORT ?= 2000
+PROOF_NET_HEADER := $(BUILD)/proof_net.h
+
+# Network proof targets generate this header lazily. That validates and freezes
+# one collector value without making offline `make check` discover an address.
 
 CFLAGS    = -vn $(TARGET) -clib=$(CLIB) -compiler=sdcc -SO3 --opt-code-size \
             --max-allocs-per-node200000 -pragma-define:CRT_ORG_CODE=$(ORG) \
             -m -I.
-PROOF_NET_CFLAGS = -DSPXN_COLLECTOR_A=$(COLLECTOR_A) \
-            -DSPXN_COLLECTOR_B=$(COLLECTOR_B) \
-            -DSPXN_COLLECTOR_C=$(COLLECTOR_C) \
-            -DSPXN_COLLECTOR_D=$(COLLECTOR_D)
-PROOF_CFLAGS = $(CFLAGS) $(PROOF_NET_CFLAGS) -DSPXN_ROM_PROOF -Ca-DSPXN_ROM_PROOF
+PROOF_NET_CFLAGS = -I$(BUILD)
+PROOF_CFLAGS = $(CFLAGS) $(PROOF_NET_CFLAGS)
 ACCEPT_CFLAGS = $(PROOF_CFLAGS) -DSPXN_ACCEPT_PROOF
 ACCEPT_DATA_CFLAGS = $(CFLAGS) $(PROOF_NET_CFLAGS) -DSPXN_ACCEPT_DATA_PROOF
 
 SRCS     := spxn.c spxresolve.c spxn_stream.c spxf.c proof/main.c
-ASMS     := spxn_rom.asm console.asm
+ASMS     := spxn_rom.asm console.asm proof/rom_diag.asm
 ACCEPT_SRCS := spxn.c spxresolve.c spxf.c accept_proof/accept_logic.c accept_proof/main.c
-ACCEPT_ASMS := spxn_rom.asm accept_proof/accept_probe.asm
+ACCEPT_ASMS := spxn_rom.asm proof/rom_diag.asm accept_proof/accept_probe.asm
 ACCEPT_DATA_SRCS := spxn.c spxresolve.c spxf.c accept_data_proof/main.c
 ACCEPT_DATA_ASMS := spxn_rom.asm accept_data_proof/border.asm
 
@@ -86,7 +84,7 @@ TEST_STREAM := $(BUILD)/test_spxn_stream.exe
 TEST_ACCEPT := $(BUILD)/test_accept_proof.exe
 TEST_ACCEPT_DATA := $(BUILD)/test_accept_data_proof.exe
 
-.PHONY: all check proof mount-proof info-proof tls-proof engine-proof vfs-proof seek-proof rename-proof commit-proof adapter-check z80-check installer-check accept-proof accept-check accept-data-proof accept-data-check run test clean
+.PHONY: all check proof mount-proof info-proof tls-proof engine-proof vfs-proof seek-proof rename-proof commit-proof adapter-check z80-check installer-check accept-proof accept-check accept-data-proof accept-data-check run test test-tools check-collector FORCE clean
 
 all: check
 
@@ -135,7 +133,7 @@ accept-data-check: $(TAP) $(ACCEPT_DATA_TAP)
 		--normal-map $(BUILD)/proof.map \
 		--normal-code $(BUILD)/proof_CODE.bin
 
-test: $(TEST) $(TEST_FS) $(TEST_MOUNT) $(TEST_INFO) $(TEST_TLS) $(TEST_ENGINE) $(TEST_UDP) $(TEST_TIME) $(TEST_TIME_UDP) $(TEST_STREAM) $(TEST_ACCEPT) $(TEST_ACCEPT_DATA)
+test: test-tools $(TEST) $(TEST_FS) $(TEST_MOUNT) $(TEST_INFO) $(TEST_TLS) $(TEST_ENGINE) $(TEST_UDP) $(TEST_TIME) $(TEST_TIME_UDP) $(TEST_STREAM) $(TEST_ACCEPT) $(TEST_ACCEPT_DATA)
 	@./$(TEST)
 	@./$(TEST_FS)
 	@./$(TEST_MOUNT)
@@ -149,10 +147,20 @@ test: $(TEST) $(TEST_FS) $(TEST_MOUNT) $(TEST_INFO) $(TEST_TLS) $(TEST_ENGINE) $
 	@./$(TEST_ACCEPT)
 	@./$(TEST_ACCEPT_DATA)
 
+test-tools:
+	@cd .. && $(PYTHON) -m unittest discover -s tools/tests
+
+check-collector: $(PROOF_NET_HEADER)
+
+FORCE:
+
+$(PROOF_NET_HEADER): FORCE | $(BUILD)
+	@$(PYTHON) -c "import ipaddress; from pathlib import Path; a=ipaddress.IPv4Address('$(COLLECTOR)').packed; port=int('$(PROOF_LISTEN_PORT)'); assert 1 <= port <= 65535; p=Path('$@'); text='#define SPXN_COLLECTOR_A %u\n#define SPXN_COLLECTOR_B %u\n#define SPXN_COLLECTOR_C %u\n#define SPXN_COLLECTOR_D %u\n#define SPXN_LISTEN_PORT %u\n' % (a[0], a[1], a[2], a[3], port); old=p.read_text(encoding='ascii') if p.exists() else None; p.write_text(text, encoding='ascii') if old != text else None" >$(NULL) 2>&1 || { echo "COLLECTOR must be IPv4 and PROOF_LISTEN_PORT must be 1..65535"; exit 2; }
+
 $(TEST): spxn.c spxresolve.c tests/test_spxn.c tests/fake_rom.c spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxn.c spxresolve.c tests/test_spxn.c tests/fake_rom.c -o $@
 
-$(TAP): $(SRCS) $(ASMS) spxn.h spxn_stream.h spxf.h | $(BUILD)
+$(TAP): $(SRCS) $(ASMS) spxn.h spxn_rom.h spxn_stream.h spxf.h proof/rom_diag.h $(PROOF_NET_HEADER) | $(BUILD)
 	$(CC) $(PROOF_CFLAGS) $(SRCS) $(ASMS) -o $(BUILD)/proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxn_rom_dump' in t and '_spxn_rom_probe' in t, 'proof ROM diagnostics missing'; assert '_spxf_stat' not in t, 'unbounded ROM STAT leaked into default target surface'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(TAP)'); print(p, p.stat().st_size, 'bytes')"
@@ -197,16 +205,16 @@ $(COMMIT_TAP): spxf.c commit_proof/main.c spxn_rom.asm spxf.h spxn.h spxn_rom.h 
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/commit-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxf_commit' in t and '_spxf_mkdir' in t and '_spxn_connect' not in t, 'commit proof composition is incomplete'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(COMMIT_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
-$(ACCEPT_TAP): $(ACCEPT_SRCS) $(ACCEPT_ASMS) spxn.h spxf.h spxn_rom.h accept_proof/accept_logic.h accept_proof/accept_probe.h | $(BUILD)
+$(ACCEPT_TAP): $(ACCEPT_SRCS) $(ACCEPT_ASMS) spxn.h spxf.h spxn_rom.h proof/rom_diag.h accept_proof/accept_logic.h accept_proof/accept_probe.h $(PROOF_NET_HEADER) | $(BUILD)
 	$(CC) $(ACCEPT_CFLAGS) $(ACCEPT_SRCS) $(ACCEPT_ASMS) -o $(BUILD)/accept-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ACCEPT_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
-$(ACCEPT_DATA_TAP): $(ACCEPT_DATA_SRCS) $(ACCEPT_DATA_ASMS) spxn.h spxf.h spxn_rom.h accept_data_proof/accept_data_proof.h | $(BUILD)
+$(ACCEPT_DATA_TAP): $(ACCEPT_DATA_SRCS) $(ACCEPT_DATA_ASMS) spxn.h spxf.h spxn_rom.h accept_data_proof/accept_data_proof.h $(PROOF_NET_HEADER) | $(BUILD)
 	$(CC) $(ACCEPT_DATA_CFLAGS) $(ACCEPT_DATA_SRCS) $(ACCEPT_DATA_ASMS) -o $(BUILD)/accept-data-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ACCEPT_DATA_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
 $(ADAPTER_CHECK): spxn_rom.asm adapters/sampleport_xfs.asm tests/check_adapter_artifact.py | $(BUILD)
-	$(Z80ASM) -b -m -s -O$(BUILD) -oadapter_check spxn_rom.asm adapters/sampleport_xfs.asm
+	$(CC) -vn $(TARGET) -clib=$(CLIB) --no-crt -m spxn_rom.asm adapters/sampleport_xfs.asm -o $(ADAPTER_CHECK)
 	@$(PYTHON) tests/check_adapter_artifact.py --map $(BUILD)/adapter_check.map --bin $(ADAPTER_CHECK)
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ADAPTER_CHECK)'); print(p, p.stat().st_size, 'bytes')"
 

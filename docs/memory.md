@@ -63,8 +63,8 @@ Use ROM helpers. Do not `OUT` to `$003B` / `$013B` to change pages.
 | --- | --- | --- |
 | `SETPAGEA` | `$3E33` | `A` = page → window `$1000` |
 | `SETPAGEB` | `$3E36` | `A` = page → window `$2000` |
-| `PUSHPAGEA` / `POPPAGEA` | `$3E81` / `$3E84` | stack Page A |
-| `PUSHPAGEB` / `POPPAGEB` | `$3E87` / `$3E8A` | stack Page B |
+| `PUSHPAGEA` / `POPPAGEA` | `$3E81` / `$3E84` | `PUSHPAGEA`: `A` = new page, stack old Page A; `POPPAGEA`: restore it |
+| `PUSHPAGEB` / `POPPAGEB` | `$3E87` / `$3E8A` | `PUSHPAGEB`: `A` = new page, stack old Page B; `POPPAGEB`: restore it |
 | `RESERVEPAGE` | `$3E9F` | `A` = page; carry = none left |
 | `FREEPAGE` | `$3EA2` | `A` = page to free |
 

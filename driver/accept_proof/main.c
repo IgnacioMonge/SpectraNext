@@ -9,6 +9,8 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "proof_net.h"
+#include "proof/rom_diag.h"
 #include "spxn.h"
 #include "spxn_rom.h"
 #include "spxf.h"

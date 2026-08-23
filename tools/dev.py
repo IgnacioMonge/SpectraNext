@@ -21,7 +21,7 @@ import sys
 import tempfile
 import urllib.request
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Iterable, Optional
 
 
@@ -238,24 +238,86 @@ def resolve_root(value: Optional[str]) -> Path:
     return root
 
 
+def write_http_index(root: Path) -> Path:
+    """Write the flat manifest consumed by the cart's HTTP filesystem."""
+    entries = []
+    for path in sorted(root.iterdir(), key=lambda item: item.name.lower()):
+        if path.is_file() and path.name != "index.txt":
+            entries.append(f"type=file name={path.name} size={path.stat().st_size}")
+
+    index = root / "index.txt"
+    with tempfile.NamedTemporaryFile(
+        mode="w",
+        encoding="ascii",
+        prefix=".spxn-index-",
+        dir=str(root),
+        delete=False,
+    ) as stream:
+        temporary = Path(stream.name)
+        stream.write("\n".join(entries) + "\n")
+    try:
+        temporary.replace(index)
+    finally:
+        try:
+            temporary.unlink()
+        except FileNotFoundError:
+            pass
+    return index
+
+
+def safe_deploy_name(value: str) -> str:
+    """Accept one portable filename, never a path outside a served root."""
+    posix = PurePosixPath(value)
+    windows = PureWindowsPath(value)
+    if (
+        not value
+        or value in (".", "..")
+        or posix.is_absolute()
+        or windows.is_absolute()
+        or windows.drive
+        or len(posix.parts) != 1
+        or len(windows.parts) != 1
+    ):
+        raise RuntimeError(f"deployment name must be a single filename: {value!r}")
+    return value
+
+
+def copy_deployment(source: Path, root: Path, name: str) -> Path:
+    """Atomically replace one file inside root without following a target link."""
+    root.mkdir(parents=True, exist_ok=True)
+    destination = root / name
+    with tempfile.NamedTemporaryFile(
+        prefix=".spxn-deploy-", dir=str(root), delete=False
+    ) as stream:
+        temporary = Path(stream.name)
+    try:
+        shutil.copy2(source, temporary)
+        temporary.replace(destination)
+    finally:
+        try:
+            temporary.unlink()
+        except FileNotFoundError:
+            pass
+    return destination
+
+
 def deploy(source_value: str, name: str, ramfs_value: Optional[str] = None) -> None:
     source = Path(source_value).expanduser().resolve()
     if not source.is_file():
         raise RuntimeError(f"build does not exist: {source}")
-    SERVE.mkdir(parents=True, exist_ok=True)
-    destination = SERVE / name
-    shutil.copy2(source, destination)
+    name = safe_deploy_name(name)
+    destination = copy_deployment(source, SERVE, name)
     if source.stat().st_size != destination.stat().st_size:
         raise RuntimeError(f"short copy to {destination}")
+    index = write_http_index(SERVE)
     print(f"deployed  : {destination} ({destination.stat().st_size} bytes)")
+    print(f"index     : {index}")
     print(f"sha256   : {sha256(destination)}")
     print(f'Spectrum : %tapein "{name}"  then  LOAD ""')
 
     ramfs = find_ramfs(ramfs_value)
     if ramfs:
-        ramfs.mkdir(parents=True, exist_ok=True)
-        fuse_destination = ramfs / name
-        shutil.copy2(source, fuse_destination)
+        fuse_destination = copy_deployment(source, ramfs, name)
         print(f"FuseX    : {fuse_destination} (xfs://ram/)")
     else:
         print("FuseX    : RAMFS not found; set FUSEX_RAMFS to enable that copy")
@@ -263,6 +325,7 @@ def deploy(source_value: str, name: str, ramfs_value: Optional[str] = None) -> N
 
 def serve_http(root_value: Optional[str], port: int, ip_value: Optional[str]) -> None:
     root = resolve_root(root_value)
+    write_http_index(root)
     ip = lan_ip(ip_value)
     print(f"Serving {root} at http://{ip}:{port}/")
     print(f'%mount 3, "http://{ip}:{port}/"')
@@ -298,11 +361,18 @@ def serve_tnfs(
     subprocess.run([str(binary), str(root), "-p", str(port)], check=True)
 
 
-def run_build(test_only: bool = False, collector: Optional[str] = None) -> None:
+def run_build(
+    test_only: bool = False,
+    collector: Optional[str] = None,
+    listen_port: int = 2000,
+) -> None:
     target = ["test"] if test_only else ["proof"]
     variables = []
     if not test_only:
+        if not 1 <= listen_port <= 65535:
+            raise RuntimeError("listen port must be between 1 and 65535")
         variables.append(f"COLLECTOR={lan_ip(collector)}")
+        variables.append(f"PROOF_LISTEN_PORT={listen_port}")
     subprocess.run(["make", "-C", str(DRIVER), *variables, *target], check=True)
 
 
@@ -459,6 +529,7 @@ def parser() -> argparse.ArgumentParser:
     build = commands.add_parser("build", help="build the proof TAP")
     build.add_argument("--test-only", action="store_true")
     build.add_argument("--collector", help="collector IPv4; defaults to this host")
+    build.add_argument("--listen-port", type=int, default=2000)
 
     installer = commands.add_parser(
         "installer", help="compile a reusable application installer resource"
@@ -533,7 +604,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         if args.command == "bootstrap-tnfs":
             install_tnfsd()
         elif args.command == "build":
-            run_build(args.test_only, args.collector)
+            run_build(args.test_only, args.collector, args.listen_port)
         elif args.command == "installer":
             build_installer_resource(
                 args.manifest, args.output, args.zx0, args.assembler, args.preview

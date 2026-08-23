@@ -17,8 +17,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "proof_net.h"
+#include "rom_diag.h"
 #include "spxn.h"
-#include "spxn_rom.h"
 #include "spxn_stream.h"
 #include "spxf.h"
 
@@ -34,7 +35,9 @@
     SPXN_STRING(SPXN_COLLECTOR_C) "."             \
     SPXN_STRING(SPXN_COLLECTOR_D)
 #define COLLECTOR_PORT 2000
-#define LISTEN_PORT 2000
+#ifndef SPXN_LISTEN_PORT
+#define SPXN_LISTEN_PORT 2000
+#endif
 /* Nothing listens here, but the firewall must still let it through:
    an allowed-but-closed port answers with a reset, while a dropped SYN
    stalls inside the ROM's blocking CONNECT. Open 2000-2001. */
@@ -82,7 +85,7 @@ void spxn_send_idle(void)
 
 /* Polls until one of `wanted` shows up, or gives up. Rounds of a 16-bit
    counter, because the peer can take seconds to knock: the collector
-   waits a second and then retries. */
+   waits ten seconds and then retries every 1.5 seconds. */
 static int16_t wait_for(uint8_t wanted, uint8_t rounds)
 {
     while (rounds--) {
@@ -90,8 +93,8 @@ static int16_t wait_for(uint8_t wanted, uint8_t rounds)
         while (patience--) {
             int16_t f = spxn_poll();
             if (f < 0) return f;
-            if (f & wanted) return f;
-            if (f & SPXN_POLLNVAL) return f;
+            if (f > 0 && (f & wanted)) return f;
+            if (f > 0 && (f & SPXN_POLLNVAL)) return f;
         }
     }
     return 0;
@@ -146,7 +149,9 @@ static void local_checks(void)
 
     memset(ip4, 0, sizeof ip4);
     check(spxn_resolve(COLLECTOR, ip4) == SPXN_OK, "resolve dotted address");
-    check(ip4[0] == 192 && ip4[1] == 168, "resolve gives big-endian ipv4");
+    check(ip4[0] == SPXN_COLLECTOR_A && ip4[1] == SPXN_COLLECTOR_B &&
+              ip4[2] == SPXN_COLLECTOR_C && ip4[3] == SPXN_COLLECTOR_D,
+          "resolve gives big-endian ipv4");
 
     check(spxn_connect(ip4, 443) == SPXN_EPORT, "connect 443 refused");
     check(spxn_connect(ip4, 22) == SPXN_EPORT, "connect 22 refused");
@@ -164,7 +169,7 @@ static void phase_a(void)
     check(1, "connect to collector");
 
     /* Tell the collector where to knock for phase B. */
-    strcpy(tail, "LISTEN 2000");
+    sprintf(tail, "LISTEN %u", (unsigned)SPXN_LISTEN_PORT);
     say(tail);
 
     if (spxn_send_all(report, report_len, 2000u) != SPXN_OK) {
@@ -210,7 +215,7 @@ static void phase_b(void)
 
     /* Capture first, print later. Screen output is slow enough for the host's
        peer hold to expire, which would turn LIVE into CLOSE_WAIT. */
-    listen_result = spxn_listen(LISTEN_PORT);
+    listen_result = spxn_listen(SPXN_LISTEN_PORT);
     if (listen_result != SPXN_OK) {
         check(0, "listen for register probe");
         return;
@@ -227,7 +232,8 @@ static void phase_b(void)
 
     check(1, "listen for register probe");
     report_socket_state("PRE", pre);
-    check((flags & SPXN_POLLCON) != 0, "incoming handshake reports POLLCON");
+    check(flags > 0 && (flags & SPXN_POLLCON),
+          "incoming handshake reports POLLCON");
     report_socket_state("LIVE", live);
     check(saved, "register dump saved to TNFS");
     say(saved ? "DONE register dump saved" : "DONE register dump failed");

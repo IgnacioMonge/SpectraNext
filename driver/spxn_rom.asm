@@ -15,20 +15,14 @@ PUBLIC _spxn_rom_detect
 PUBLIC _spxn_rom_error
 PUBLIC _spxn_rom_last_error
 PUBLIC _spxn_regs
+PUBLIC spxn_ctrlreg_probe_locked
 
-IFDEF SPXN_ROM_PROOF
-PUBLIC _spxn_rom_dump
-PUBLIC _spxn_rom_probe
-ENDIF
+EXTERN asm_z80_push_di
+EXTERN asm_z80_pop_ei
 
 defc HLCALL  = $3FFA
 defc IXCALL  = $3FFD
-defc PAGEIN  = $3FF9
-defc PAGEOUT = $007C
-defc PUSHPAGEA = $3E81
-defc POPPAGEA  = $3E84
 defc CTRLREG = $033B
-defc REGPAGE = $40
 
 ; uint8_t spxn_rom_hlcall(uint16_t addr) __z88dk_fastcall   ; HL = entry
 ;
@@ -38,7 +32,6 @@ defc REGPAGE = $40
 _spxn_rom_hlcall:
     push iy
     push ix
-    ld   (target), hl
 
     ld   ix, _spxn_regs
     ld   a, (ix+0)
@@ -47,7 +40,6 @@ _spxn_rom_hlcall:
     ld   e, (ix+3)
     ld   d, (ix+4)
 
-    ld   hl, (target)
     call HLCALL
     jr   store
 
@@ -111,12 +103,10 @@ _spxn_rom_error:
     ld   h, 0
     ret
 
-; int16_t spxn_rom_detect(void)
-;
-; docs/cart.md: on Spectranext bit 7 of CTRLREG reads back inverted; on a
-; classic Spectranet it reads back as written; with no cartridge it does
-; neither. The original byte is put back either way.
-_spxn_rom_detect:
+; CTRLREG readback primitive shared with the proof-only diagnostics.
+; Interrupts must already be disabled. Returns the two readbacks, masked to
+; bit 7, in L then H, and restores the original byte before returning.
+spxn_ctrlreg_probe_locked:
     ld   bc, CTRLREG
     in   a, (c)
     ld   d, a               ; original
@@ -125,111 +115,50 @@ _spxn_rom_detect:
     out  (c), a
     in   a, (c)
     and  $80
-    ld   e, a               ; first readback, bit 7 only
+    ld   e, a
 
     ld   a, d
     or   $80                ; write bit 7 = 1
     out  (c), a
     in   a, (c)
     and  $80
-    ld   h, a               ; second readback
+    ld   h, a
 
     ld   a, d               ; restore before deciding
     out  (c), a
-
-    ld   a, e
-    or   a
-    jr   z, follows         ; first readback was 0
-    ld   a, h               ; first was 1: Spectranext if second is 0
-    or   a
-    jr   nz, absent
-    ld   hl, 1
-    ret
-
-follows:
-    ld   a, h               ; first 0, second 1: reads back as written
-    or   a
-    jr   z, absent
-    ld   hl, 0
-    ret
-
-absent:
-    ld   hl, -1
-    ret
-
-IFDEF SPXN_ROM_PROOF
-; void spxn_rom_dump(uint8_t *out) __z88dk_fastcall
-;
-; Proof-only diagnostic. Writes 21 bytes:
-;   0..15  MR, CR, IR, SR for hardware socket banks 0..3
-;   16..20 fd-to-hardware-socket map at $3F14..$3F18
-;
-; The cart must remain paged while its register window is visible. Preserve
-; the caller's interrupt state rather than unconditionally enabling IM1 on
-; return; an interrupt below $4000 while the cart is in would run cart ROM.
-_spxn_rom_dump:
-    push iy
-    push ix
-    ld   (dumpbuf), hl
-
-    ld   a, i               ; P/V is the caller's IFF2
-    di
-    push af
-
-    call PAGEIN
-    ld   a, REGPAGE
-    call PUSHPAGEA
-
-    ld   de, (dumpbuf)
-    ld   hl, $1400          ; socket bank 0: MR, CR, IR, SR
-    ld   b, 4
-dump_bank:
-    push hl
-    push bc
-    ld   bc, 4
-    ldir
-    pop  bc
-    pop  hl
-    inc  h                  ; $1500, $1600, $1700
-    djnz dump_bank
-
-    ld   hl, $3F14          ; five public fd map entries
-    ld   bc, 5
-    ldir
-
-    call POPPAGEA
-    call PAGEOUT
-
-    pop  af
-    jp   po, dump_di
-    ei
-dump_di:
-    pop  ix
-    pop  iy
-    ret
-
-; uint16_t spxn_rom_probe(void)
-;
-; Diagnostics for detect: returns the two CTRLREG readbacks, first in L
-; and second in H, as full bytes. Nothing depends on it.
-_spxn_rom_probe:
-    ld   bc, CTRLREG
-    in   a, (c)
-    ld   d, a
-    and  $7F
-    out  (c), a
-    in   a, (c)
-    ld   e, a
-    ld   a, d
-    or   $80
-    out  (c), a
-    in   a, (c)
-    ld   h, a
-    ld   a, d
-    out  (c), a
     ld   l, e
     ret
-ENDIF
+
+; int16_t spxn_rom_detect(void)
+;
+; docs/cart.md: on Spectranext bit 7 of CTRLREG reads back inverted; on a
+; classic Spectranet it reads back as written; with no cartridge it does
+; neither. Preserve the caller's interrupt state around all CTRLREG writes.
+_spxn_rom_detect:
+    call asm_z80_push_di
+    call spxn_ctrlreg_probe_locked
+
+    ld   a, l
+    or   a
+    jr   z, detect_follows  ; first readback was 0
+    ld   a, h               ; first was 1: Spectranext if second is 0
+    or   a
+    jr   nz, detect_absent
+    ld   hl, 1
+    jr   detect_finish
+
+detect_follows:
+    ld   a, h               ; first 0, second 1: reads back as written
+    or   a
+    jr   z, detect_absent
+    ld   hl, 0
+    jr   detect_finish
+
+detect_absent:
+    ld   hl, -1
+detect_finish:
+    call asm_z80_pop_ei
+    ret
 
 SECTION bss_user
 
@@ -237,10 +166,6 @@ _spxn_regs:
     defs 7                  ; a, bc, de, hl
 target:
     defs 2
-IFDEF SPXN_ROM_PROOF
-dumpbuf:
-    defs 2
-ENDIF
 _spxn_rom_last_error:
 last_error:
     defs 1

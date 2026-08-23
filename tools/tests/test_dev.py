@@ -64,7 +64,19 @@ class PlatformTests(unittest.TestCase):
                 dev.run_build(False)
         argv = run.call_args.args[0]
         self.assertIn("COLLECTOR=10.2.3.4", argv)
+        self.assertIn("PROOF_LISTEN_PORT=2000", argv)
         self.assertEqual(argv[-1], "proof")
+
+    def test_build_can_separate_listener_from_collector(self) -> None:
+        with mock.patch.object(dev.subprocess, "run") as run:
+            dev.run_build(False, "127.0.0.1", 2002)
+        argv = run.call_args.args[0]
+        self.assertIn("COLLECTOR=127.0.0.1", argv)
+        self.assertIn("PROOF_LISTEN_PORT=2002", argv)
+
+    def test_build_rejects_invalid_listener_port(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, "listen port"):
+            dev.run_build(False, "127.0.0.1", 0)
 
     def test_test_only_build_needs_no_collector(self) -> None:
         with mock.patch.object(dev, "lan_ip") as lan_ip:
@@ -151,6 +163,75 @@ class DeployTests(unittest.TestCase):
                 dev.deploy(str(source), "app.tap", str(ramfs))
             self.assertEqual((serve / "app.tap").read_bytes(), b"tap-data")
             self.assertEqual((ramfs / "app.tap").read_bytes(), b"tap-data")
+            self.assertEqual(
+                (serve / "index.txt").read_text(encoding="ascii"),
+                "type=file name=app.tap size=8\n",
+            )
+
+    def test_deploy_rejects_paths_and_preserves_outside_files(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            base = Path(temp_dir)
+            source = base / "proof.tap"
+            serve = base / "serve"
+            victim = base / "victim.tap"
+            source.write_bytes(b"new-data")
+            victim.write_bytes(b"keep-me")
+
+            unsafe_names = (
+                "../victim.tap",
+                str(victim),
+                "nested/app.tap",
+                r"nested\app.tap",
+                r"C:\escape.tap",
+            )
+            with mock.patch.object(dev, "SERVE", serve):
+                for name in unsafe_names:
+                    with self.subTest(name=name):
+                        with self.assertRaisesRegex(RuntimeError, "single filename"):
+                            dev.deploy(str(source), name)
+
+            self.assertEqual(victim.read_bytes(), b"keep-me")
+            self.assertFalse(serve.exists())
+
+    @unittest.skipIf(os.name == "nt", "symlink creation may require privileges")
+    def test_deploy_replaces_target_symlink_without_following_it(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            base = Path(temp_dir)
+            source = base / "proof.tap"
+            serve = base / "serve"
+            victim = base / "victim.tap"
+            index_victim = base / "index-victim.txt"
+            source.write_bytes(b"new-data")
+            victim.write_bytes(b"keep-me")
+            index_victim.write_text("keep-index", encoding="ascii")
+            serve.mkdir()
+            (serve / "app.tap").symlink_to(victim)
+            (serve / "index.txt").symlink_to(index_victim)
+
+            with mock.patch.object(dev, "SERVE", serve):
+                with mock.patch.object(dev, "find_ramfs", return_value=None):
+                    dev.deploy(str(source), "app.tap")
+
+            self.assertEqual(victim.read_bytes(), b"keep-me")
+            self.assertEqual(index_victim.read_text(encoding="ascii"), "keep-index")
+            self.assertFalse((serve / "app.tap").is_symlink())
+            self.assertFalse((serve / "index.txt").is_symlink())
+            self.assertEqual((serve / "app.tap").read_bytes(), b"new-data")
+
+    def test_http_index_is_regenerated_from_current_files(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            (root / "z.tap").write_bytes(b"123")
+            (root / "a.txt").write_bytes(b"x")
+            (root / "index.txt").write_text("stale", encoding="ascii")
+
+            dev.write_http_index(root)
+
+            self.assertEqual(
+                (root / "index.txt").read_text(encoding="ascii"),
+                "type=file name=a.txt size=1\n"
+                "type=file name=z.tap size=3\n",
+            )
 
 
 if __name__ == "__main__":

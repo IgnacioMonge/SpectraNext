@@ -6,6 +6,7 @@
 
 #include <stdint.h>
 
+#include "proof_net.h"
 #include "spxn.h"
 #include "spxf.h"
 #include "accept_data_proof/accept_data_proof.h"

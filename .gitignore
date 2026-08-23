@@ -1,5 +1,6 @@
 serve/*.tap
 !serve/ok.tap
+serve/index.txt
 serve/tnfs-write-test.txt
 serve/desde-spectrum.zx
 serve/boot.zx

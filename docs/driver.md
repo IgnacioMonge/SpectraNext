@@ -346,8 +346,9 @@ state; successful `ACCEPT` does.
 
 ## Ports
 
-`connect` is raw TCP. It rejects destination **22** always, and **443**
-on Spectranext (`SPXN_EPORT`).
+`connect` is raw TCP. On the supported Spectranext target it rejects
+destinations **22** and **443** (`SPXN_EPORT`). Unsupported hardware returns
+`SPXN_ENOTSUP` before port policy is applied.
 
 TLS on 443 is exposed explicitly by `spxtls_connect(hostname)`. SSH (22) is
 out.
@@ -389,7 +390,7 @@ usual SDCC `_name`.
 | IX | Preserved by every public function; also consumed temporarily by `IXCALL` |
 | IY | Preserved by every public function |
 | Alternate set | Not used by the driver |
-| Interrupts | Unchanged by the public driver. The proof-only register dump disables them only while the cart window is mapped and restores the caller's IFF2 exactly |
+| Interrupts | Unchanged on return. `detect` masks them around the CTRLREG write/read/restore sequence; the proof-only probe and register dump do the same while touching cart state. All restore the caller's prior state with z88dk's NMOS-safe helper pair |
 
 ASM next to the jump table may use carry / `A` as the ROM does. The C
 wrapper is the only public convention.
@@ -475,6 +476,7 @@ driver/
   spxengine.c     optional controller engine-call API
   adapters/       compact compatibility seams owned by this driver
   console.asm     $043B console for the proof TAP
+  proof/rom_diag.asm .h  proof-only CTRLREG and W5100 diagnostics
   tests/          host tests with a scripted ROM
   installer/      generic table-driven SPXI resource installer runtime
   *_proof/        bounded feature and firmware target proofs
@@ -516,8 +518,8 @@ The module has no state and does not pull in the TCP state machine.
 
 Extra beyond the contract: `uint8_t spxn_rom_error(void)` returns the byte the
 ROM left in A on the last carry from any shared trampoline user
-(`include/errno.inc`, e.g. `ECONNREFUSED` `$FA`). The proof-only
-`spxn_rom_dump` copies MR/CR/IR/SR for the four emulated
+(`include/errno.inc`, e.g. `ECONNREFUSED` `$FA`). `proof/rom_diag.asm` owns
+the proof-only diagnostics. `spxn_rom_dump` copies MR/CR/IR/SR for the four emulated
 hardware socket banks plus the five-byte fd map. It preserves IFF2, IX and IY
 and leaves the cart paged out.
 

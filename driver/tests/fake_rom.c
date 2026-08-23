@@ -50,6 +50,16 @@ int fake_rom_position(void)
     return script_pos;
 }
 
+static void require_register(uint8_t enabled, const char *name,
+                             uint16_t expected, uint16_t actual)
+{
+    if (!enabled || expected == actual) return;
+
+    fprintf(stderr, "fake rom: step %d expected %s=%u, got %u\n",
+            script_pos - 1, name, (unsigned)expected, (unsigned)actual);
+    exit(1);
+}
+
 static uint8_t run(uint16_t addr, const char *how)
 {
     struct rom_step *s;
@@ -67,26 +77,10 @@ static uint8_t run(uint16_t addr, const char *how)
                 script_pos - 1, s->addr, addr);
         exit(1);
     }
-    if (s->check_a && spxn_regs.a != s->want_a) {
-        fprintf(stderr, "fake rom: step %d expected A=%u, got %u\n",
-                script_pos - 1, s->want_a, spxn_regs.a);
-        exit(1);
-    }
-    if (s->check_bc && spxn_regs.bc != s->want_bc) {
-        fprintf(stderr, "fake rom: step %d expected BC=%u, got %u\n",
-                script_pos - 1, s->want_bc, spxn_regs.bc);
-        exit(1);
-    }
-    if (s->check_de && spxn_regs.de != s->want_de) {
-        fprintf(stderr, "fake rom: step %d expected DE=%u, got %u\n",
-                script_pos - 1, s->want_de, spxn_regs.de);
-        exit(1);
-    }
-    if (s->check_hl && spxn_regs.hl != s->want_hl) {
-        fprintf(stderr, "fake rom: step %d expected HL=%u, got %u\n",
-                script_pos - 1, s->want_hl, spxn_regs.hl);
-        exit(1);
-    }
+    require_register(s->check_a, "A", s->want_a, spxn_regs.a);
+    require_register(s->check_bc, "BC", s->want_bc, spxn_regs.bc);
+    require_register(s->check_de, "DE", s->want_de, spxn_regs.de);
+    require_register(s->check_hl, "HL", s->want_hl, spxn_regs.hl);
 
     spxn_regs.a = s->out_a;
     spxn_regs.bc = s->out_bc;

@@ -35,11 +35,11 @@ first and falls back to `py -3`.
 | --- | --- |
 | `doctor` | Detect OS, CPU, LAN IPv4, compiler, TNFS, SDK, FuseX and RAMFS. |
 | `bootstrap-tnfs` | Download the official native `tnfsd` into ignored `tools/tnfsd/`. |
-| `build` | Run host tests and build the proof TAP for this host's collector IP. |
+| `build` | Run host tests and build the proof TAP for this host's collector IP; `--listen-port` can separate a same-host FuseX listener. |
 | `installer MANIFEST OUTPUT` | Compile a generic application installer, loading screen and publishable HTTPS resource. |
 | `build-accept` | Run host tests, both TAP builds, and static gates for the separate unsafe `ACCEPT` diagnostic. |
 | `build-accept-data` | Build and gate the bounded accepted-fd Q→R validation TAP. |
-| `deploy PATH` | Copy a build to `serve/app.tap` and to FuseX RAMFS when found. |
+| `deploy PATH` | Atomically copy a build to `serve/app.tap`, regenerate `serve/index.txt`, and copy to FuseX RAMFS when found. |
 | `tnfs` | Serve `serve/` read-write over UDP 16384. |
 | `probe` | Mount, list, write and delete against a running TNFS daemon. |
 | `http` | Serve `serve/` read-only over TCP 8000. |
@@ -118,14 +118,20 @@ four numeric octets. If the collector will run on another machine:
 tools/dev build --collector 192.168.1.50
 ```
 
+For the same-host FuseX diagnostic, keep the collector on TCP 2000 and move
+the emulated listener, for example with `--listen-port 2002`.
+
 Deploy any TAP under the stable served name `app.tap`:
 
 ```
 tools/dev deploy driver/build/proof.tap
 ```
 
-The deploy command verifies the copy, prints its SHA-256, and copies it to an
-existing FuseX RAMFS when one is detected. The Spectrum command never changes:
+The deploy command validates that `--name` is one portable filename, replaces
+the served file atomically, regenerates the HTTP filesystem's `index.txt`,
+prints the SHA-256, and copies it to an existing FuseX RAMFS when one is
+detected. The generated index is deliberately ignored by Git. The Spectrum
+command never changes:
 
 ```
 %tapein "app.tap"
