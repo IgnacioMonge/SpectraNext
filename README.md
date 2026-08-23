@@ -3,6 +3,8 @@
 Workspace for software that talks to the **Spectranext cartridge**.
 Not the ZX Spectrum Next. Not part of any other product tree.
 
+Backend corpus: [docs/corpus.md](docs/corpus.md).
+
 Device canon: [docs/README.md](docs/README.md).  
 Driver (ours): [docs/driver.md](docs/driver.md).  
 Porting an existing ZX program: [docs/porting.md](docs/porting.md).

@@ -11,6 +11,7 @@ page disagrees with those sources, this canon wins.
 
 | File | Contents |
 | --- | --- |
+| [corpus.md](corpus.md) | **Start here:** end-to-end backend reference: why, capabilities, internals, integration, operation, evidence, and source map. |
 | [identity.md](identity.md) | What the device is. What it is not. |
 | [memory.md](memory.md) | Cart window, paging, `HLCALL` / `IXCALL`. |
 | [sockets.md](sockets.md) | ROM jump-table socket ABI. |

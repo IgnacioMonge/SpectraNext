@@ -88,8 +88,9 @@ uint8_t spxn_rom_hlcall(uint16_t addr) SPXN_FASTCALL;
 uint8_t spxn_rom_ixcall(uint16_t addr) SPXN_FASTCALL;
 
 /* Cartridge probe on CTRLREG $033B (docs/cart.md): 1 Spectranext,
-   0 classic Spectranet, -1 nothing. Restores both the register and the
-   caller's interrupt state. */
+   0 classic Spectranet, -1 nothing. Preserves the SDK-compatible final
+   CTRLREG write on a Spectranext match, restores the saved byte on other
+   outcomes, and always restores the caller's interrupt state. */
 int16_t spxn_rom_detect(void);
 
 #endif
