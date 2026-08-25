@@ -44,7 +44,9 @@ hardware-safe delivery: [docs/toolchain.md](docs/toolchain.md).
 Application ports are run from the consumer repository, which owns every
 product manifest, input, output, report and commit. Copy
 `docs/port-manifest.example.json` there, fill its seams and commands, then call
-this repository's `tools/dev port check` by absolute path. SpectraNext executes
+this repository's `tools/dev port request` by absolute path. That single gate
+routes missing manifests to intake and valid manifests into the checked
+pipeline. SpectraNext executes
 the generic orchestration but does not become the product workspace or retain
 product artifacts. The complete pipeline is binding in
 [docs/porting.md](docs/porting.md#canonical-port-pipeline).

@@ -118,6 +118,8 @@ class PlatformTests(unittest.TestCase):
         self.assertEqual(args.preview, "preview.png")
 
     def test_port_commands_require_explicit_evidence_paths(self) -> None:
+        request = dev.parser().parse_args(["port", "request"])
+        self.assertEqual(request.manifest, "packaging/spectranext/port.json")
         check = dev.parser().parse_args(["port", "check", "port.json"])
         self.assertEqual(check.port_command, "check")
         run = dev.parser().parse_args(["port", "run", "port.json", "gate.json"])
@@ -137,6 +139,29 @@ class PlatformTests(unittest.TestCase):
             ]
         )
         self.assertEqual(handoff.output, "handoff.json")
+
+    def test_port_request_routes_missing_manifest_without_writing(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            consumer = Path(temp_dir)
+            subprocess.run(
+                ("git", "init", "-b", "main"),
+                cwd=consumer,
+                check=True,
+                capture_output=True,
+            )
+            previous = Path.cwd()
+            os.chdir(consumer)
+            try:
+                with mock.patch("builtins.print") as output:
+                    dev.port_request("packaging/spectranext/port.json")
+            finally:
+                os.chdir(previous)
+            rendered = "\n".join(
+                " ".join(map(str, call.args)) for call in output.call_args_list
+            )
+            self.assertIn("state     : INTAKE", rendered)
+            self.assertIn("port-manifest.example.json", rendered)
+            self.assertFalse((consumer / "packaging").exists())
 
     def test_accept_build_selects_explicit_unsafe_target(self) -> None:
         with mock.patch.object(dev, "lan_ip", return_value="10.2.3.4"):

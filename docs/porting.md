@@ -37,6 +37,20 @@ project-owned seams; it never names another application as an implementation
 source. Every `REPLACE/WITH/...` entry in the example is an explicit intake
 placeholder, not a suggested consumer directory layout.
 
+Every free-form request to start or continue a port enters through one command:
+
+```text
+SPXN_DEV port request
+```
+
+This request gate is read-only with respect to product state. It rejects the
+SpectraNext checkout and consumer subdirectories as execution context. From the
+consumer root it reports the binding authority and expected manifest. If the
+manifest is absent, it routes to intake and the generic template. If present,
+it validates checkout identity and the declared seam, derives the required
+hardware capabilities and prints the exact next pipeline command. Do not route
+a port request by searching for or copying another consumer implementation.
+
 Before code changes, obtain and record:
 
 - product name, lowercase slug and 1–8 character installed stem;
@@ -137,7 +151,7 @@ commits, minimum/tested firmware, artifact sizes/hashes and physical results.
 The exact state transition is:
 
 ```text
-intake/check -> implement -> commit -> run -> hardware-template
+request -> intake/check -> implement -> commit -> run -> hardware-template
              -> fill firmware + PASS on hardware -> push -> handoff
 ```
 

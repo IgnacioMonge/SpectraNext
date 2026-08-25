@@ -506,6 +506,53 @@ def build_installer_resource(
         print(f"{path.name}: {path.stat().st_size} bytes")
 
 
+def port_request(manifest: str) -> None:
+    """Route a consumer port request without creating consumer state."""
+    consumer = Path.cwd().resolve()
+    result = subprocess.run(
+        ("git", "rev-parse", "--show-toplevel"),
+        cwd=consumer,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        check=True,
+    )
+    git_root = Path(result.stdout.strip()).resolve()
+    if git_root != consumer:
+        raise RuntimeError(f"run from the consumer repository root: {git_root}")
+    if consumer == ROOT:
+        raise RuntimeError("a consumer port request may not run from SpectraNext")
+
+    manifest_path = (consumer / manifest).resolve()
+    if manifest_path != consumer and consumer not in manifest_path.parents:
+        raise RuntimeError("port request manifest must stay inside the consumer")
+
+    print(f"consumer  : {consumer}")
+    print(f"authority : {ROOT / 'docs' / 'porting.md'}")
+    print(f"manifest  : {manifest_path}")
+    if not manifest_path.is_file():
+        print("state     : INTAKE")
+        print(f"template  : {ROOT / 'docs' / 'port-manifest.example.json'}")
+        print("next      : copy the template into the consumer, replace every intake")
+        print("            placeholder, then rerun this request gate")
+        return
+
+    from port_pipeline import load_manifest, required_hardware_cases, validate_seam
+
+    spec = load_manifest(manifest_path)
+    paths = validate_seam(spec)
+    relative_manifest = manifest_path.relative_to(consumer)
+    dev_entry = ROOT / "tools" / ("dev.cmd" if os.name == "nt" else "dev")
+    print("state     : CHECKED")
+    print(f"product   : {spec.product['name']}")
+    print(f"branch    : {spec.repository['branch']}")
+    print(f"changes   : {len(paths)} within declared seam")
+    print("hardware  : " + ", ".join(required_hardware_cases(spec)))
+    print("next      : implement only inside the declared seam; commit a clean")
+    print("            candidate, then run:")
+    print(f"            {dev_entry} port run {relative_manifest} build/port-gates.json")
+
+
 def port_check(manifest: str) -> None:
     from port_pipeline import load_manifest, required_hardware_cases, validate_seam
 
@@ -597,6 +644,12 @@ def parser() -> argparse.ArgumentParser:
         "port", help="run the fail-closed application porting pipeline"
     )
     port_commands = port.add_subparsers(dest="port_command", required=True)
+    port_request_parser = port_commands.add_parser(
+        "request", help="route a port request from the consumer repository"
+    )
+    port_request_parser.add_argument(
+        "manifest", nargs="?", default="packaging/spectranext/port.json"
+    )
     port_check_parser = port_commands.add_parser(
         "check", help="validate intake, checkout identity and the consumer seam"
     )
@@ -692,7 +745,9 @@ def main(argv: Optional[list[str]] = None) -> int:
                 args.manifest, args.output, args.zx0, args.assembler, args.preview
             )
         elif args.command == "port":
-            if args.port_command == "check":
+            if args.port_command == "request":
+                port_request(args.manifest)
+            elif args.port_command == "check":
                 port_check(args.manifest)
             elif args.port_command == "run":
                 port_run(args.manifest, args.report, args.zx0, args.assembler)
