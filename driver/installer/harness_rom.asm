@@ -46,13 +46,13 @@ defc ID_SETMOUNTPOINT = 12
 defc ID_UNSUPPORTED   = 13
 
 defc ERR_NOENT   = $02
-defc ERR_EXIST   = $11
+defc ERR_EXIST   = $0B
 defc ERR_EOF     = $21
 defc ERR_NOTMNT  = $23
-defc ERR_BADF    = $09
-defc ERR_MFILE   = $0C
-defc ERR_NOSPC   = $1C
-defc ERR_NOSYS   = $FF
+defc ERR_BADF    = $06
+defc ERR_MFILE   = $10
+defc ERR_NOSPC   = $12
+defc ERR_NOSYS   = $16
 
 SECTION code_user
 ORG $0000
@@ -182,15 +182,16 @@ finish_err:
     scf
     ret
 
-; HL = fault byte, a countdown of calls that must fail. Each hit consumes one
-; and returns a ROM error with carry, so a host test can drive the failure
-; branches of open, write, close and commit.
+; HL = fault byte, a countdown to the one call that must fail. Each hit consumes
+; one; only the hit that reaches zero returns a ROM error with carry. This lets
+; host tests target a later write, close or commit deterministically.
 fault_hit:
     ld a,(hl)
     or a
     ret z
     dec a
     ld (hl),a
+    ret nz
     ld a,ERR_NOSPC
     scf
     ret

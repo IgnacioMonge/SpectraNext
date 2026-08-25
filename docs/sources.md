@@ -34,9 +34,13 @@ document instead.
    https://github.com/spectrumero/spectranet
    `include/spectranet.inc` (all entry addresses),
    `rom/vfsinterface.txt` (VFS registers),
-   `include/fcntl.inc` (`OPEN` flags), `include/stat.inc` (`STAT`,
-   file modes), `rom/save7ffd.asm` (host paging detection).
+   `include/fcntl.inc` (`OPEN` flags), `include/errno.inc` (ROM error values),
+   `include/stat.inc` (`STAT`, file modes), `rom/save7ffd.asm` (host paging
+   detection).
 
    Checked 2026-08-17: `spectranet.inc` agrees with the socket and
    paging tables here. It puts `READDIR` at `$3ED8` and `CLOSEDIR` at
    `$3EDB`; a vendor summary listing `READDIR` at `$3EDB` is wrong.
+   Rechecked 2026-08-25: `errno.inc` binds `ENOENT=$02`, `EEXIST=$0B`,
+   `ENAMETOOLONG=$15`, `EOF=$21` and `TNOTMOUNTED=$23`; host POSIX errno
+   numbers are not interchangeable with these ROM bytes.

@@ -83,6 +83,25 @@ class InstallerPackageTests(unittest.TestCase):
         with self.assertRaisesRegex(package.PackageError, "header version"):
             package.build_package(entries, (1, 2, 3), compressor=compressor)
 
+    def test_version_marker_must_be_the_final_entry(self) -> None:
+        entries = self.entries()
+        entries[1], entries[2] = entries[2], entries[1]
+        with self.assertRaisesRegex(package.PackageError, "final package entry"):
+            package.build_package(entries, (1, 2, 3), compressor=compressor)
+
+        image, _ = package.build_package(
+            self.entries(), (1, 2, 3), compressor=compressor
+        )
+        malformed = bytearray(image)
+        second = package.HEADER_SIZE + package.ENTRY_SIZE
+        third = second + package.ENTRY_SIZE
+        malformed[second:third], malformed[third : third + package.ENTRY_SIZE] = (
+            malformed[third : third + package.ENTRY_SIZE],
+            malformed[second:third],
+        )
+        with self.assertRaisesRegex(package.PackageError, "final entry"):
+            package.validate_package(bytes(malformed))
+
     def test_detects_corruption_and_noncanonical_layout(self) -> None:
         image, _ = package.build_package(
             self.entries(), (1, 2, 3), compressor=compressor

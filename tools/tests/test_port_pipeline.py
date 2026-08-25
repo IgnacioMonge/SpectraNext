@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -168,12 +169,28 @@ class PortPipelineTests(unittest.TestCase):
         with self.assertRaisesRegex(port_pipeline.PortError, "may not launch FuseX"):
             port_pipeline.load_manifest(self.manifest)
 
-    def test_existing_stale_resource_does_not_block_source_seam_check(self) -> None:
+    def test_manifest_may_not_hide_fusex_behind_a_shell(self) -> None:
+        self.raw["checks"]["spectranext"] = [
+            ["pwsh", "-Command", "Start-Process fuse.exe --auto-load --tape app.tap"]
+        ]
+        self.write_manifest()
+        with self.assertRaisesRegex(port_pipeline.PortError, "may not launch FuseX"):
+            port_pipeline.load_manifest(self.manifest)
+
+    def test_port_check_rejects_an_existing_stale_resource(self) -> None:
         output = self.repo / "build/public"
         output.mkdir(parents=True)
         (output / "package.json").write_text("{}", encoding="utf-8")
-        spec = port_pipeline.load_manifest(self.manifest)
-        self.assertEqual(port_pipeline.validate_seam(spec), [])
+        dev = Path(port_pipeline.__file__).with_name("dev.py")
+        checked = subprocess.run(
+            (sys.executable, str(dev), "port", "check", str(self.manifest)),
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(checked.returncode, 0)
+        self.assertIn("generated resource", checked.stderr)
 
     def test_resource_is_validated_after_the_installer_build(self) -> None:
         spec = port_pipeline.load_manifest(self.manifest)
@@ -223,6 +240,27 @@ class PortPipelineTests(unittest.TestCase):
         self.write_manifest()
         with self.assertRaisesRegex(port_pipeline.PortError, "whole repository"):
             port_pipeline.load_manifest(self.manifest)
+
+    def test_seam_rejects_frozen_commit_as_integration_base(self) -> None:
+        self.raw["repository"]["base"] = git(self.repo, "rev-parse", "main")
+        self.write_manifest()
+        spec = port_pipeline.load_manifest(self.manifest)
+        with self.assertRaisesRegex(port_pipeline.PortError, "integration branch"):
+            port_pipeline.validate_seam(spec)
+
+    def test_seam_rejects_port_that_does_not_contain_current_main(self) -> None:
+        port_head = git(self.repo, "rev-parse", "HEAD")
+        git(self.repo, "switch", "main")
+        (self.repo / "platform/backend.c").write_text(
+            "int backend = 2;\n", encoding="utf-8"
+        )
+        git(self.repo, "add", "platform/backend.c")
+        git(self.repo, "commit", "-m", "advance main")
+        git(self.repo, "switch", "port/sample-app-spectranext")
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), port_head)
+        spec = port_pipeline.load_manifest(self.manifest)
+        with self.assertRaisesRegex(port_pipeline.PortError, "advanced outside"):
+            port_pipeline.validate_seam(spec)
 
     def test_obsolete_text_scanner_schema_fails_explicitly(self) -> None:
         self.raw["schema"] = 1
@@ -333,15 +371,15 @@ class PortPipelineTests(unittest.TestCase):
         artifact = self.repo / "release/SAMPLE.tap"
         spec = port_pipeline.load_manifest(self.manifest)
         records = port_pipeline.artifact_records(spec)
-        commands = [
-            {"stage": stage, "argv": ["tool", stage], "status": "PASS"}
-            for stage in ("host", "classic", "spectranext", "configuration", "network")
-        ]
+        commands = port_pipeline._expected_gate_commands(spec)
         gate_path = self.repo / "build/gate.json"
         port_pipeline.write_gate_report(spec, gate_path, commands)
+        gate = json.loads(gate_path.read_text(encoding="utf-8"))
+        self.assertEqual(gate["authority_commit"], port_pipeline.authority_commit())
         hardware_path = self.repo / "build/hardware.json"
         port_pipeline.write_hardware_template(spec, gate_path, hardware_path)
         hardware = json.loads(hardware_path.read_text(encoding="utf-8"))
+        self.assertEqual(hardware["authority_commit"], gate["authority_commit"])
         self.assertEqual(hardware["minimum_firmware"], "0.9-test")
         self.assertEqual(hardware["resource_install"]["source_slot"], 2)
         self.assertEqual(hardware["resource_install"]["destination_slot"], 0)
@@ -362,16 +400,31 @@ class PortPipelineTests(unittest.TestCase):
         self.assertTrue(
             all(value == "PENDING" for value in hardware["results"].values())
         )
+        with patch.object(port_pipeline, "authority_commit", return_value="0" * 40):
+            with self.assertRaisesRegex(port_pipeline.PortError, "authority"):
+                port_pipeline.write_hardware_template(
+                    spec, gate_path, hardware_path
+                )
         artifact.write_bytes(b"CHANGED")
         with self.assertRaisesRegex(port_pipeline.PortError, "current artifacts"):
             port_pipeline.write_hardware_template(spec, gate_path, hardware_path)
 
+    def test_gate_report_rejects_forged_command_evidence(self) -> None:
+        spec = port_pipeline.load_manifest(self.manifest)
+        commands = port_pipeline._expected_gate_commands(spec)
+        commands[0] = {"stage": "host", "argv": ["true"], "status": "PASS"}
+        gate_path = self.repo / "build/gate.json"
+        with self.assertRaisesRegex(port_pipeline.PortError, "do not match"):
+            port_pipeline.write_gate_report(spec, gate_path, commands)
+
+    def test_authority_must_be_clean_before_port_run(self) -> None:
+        with patch.object(port_pipeline, "_authority_git", return_value=" M tools/x"):
+            with self.assertRaisesRegex(port_pipeline.PortError, "clean SpectraNext"):
+                port_pipeline.authority_commit(require_clean=True)
+
     def test_handoff_requires_matching_passed_hardware_and_upstream(self) -> None:
         spec = port_pipeline.load_manifest(self.manifest)
-        commands = [
-            {"stage": stage, "argv": ["tool", stage], "status": "PASS"}
-            for stage in ("host", "classic", "spectranext", "configuration", "network")
-        ]
+        commands = port_pipeline._expected_gate_commands(spec)
         gate_path = self.repo / "build/gate.json"
         hardware_path = self.repo / "build/hardware.json"
         handoff_path = self.repo / "build/handoff.json"
@@ -393,13 +446,13 @@ class PortPipelineTests(unittest.TestCase):
         self.assertEqual(
             handoff["repository"]["commit"], git(self.repo, "rev-parse", "HEAD")
         )
+        self.assertEqual(
+            handoff["authority"]["commit"], port_pipeline.authority_commit()
+        )
 
     def test_handoff_rejects_firmware_older_than_installer_minimum(self) -> None:
         spec = port_pipeline.load_manifest(self.manifest)
-        commands = [
-            {"stage": stage, "argv": ["tool", stage], "status": "PASS"}
-            for stage in ("host", "classic", "spectranext", "configuration", "network")
-        ]
+        commands = port_pipeline._expected_gate_commands(spec)
         gate_path = self.repo / "build/gate.json"
         hardware_path = self.repo / "build/hardware.json"
         handoff_path = self.repo / "build/handoff.json"

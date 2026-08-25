@@ -46,6 +46,7 @@ defc XFS_RDONLY_DE = $0001
 defc XFS_CREATE_DE = $0302       ; O_WRONLY | O_CREAT | O_TRUNC
 defc XFS_WRITE_TRUNC_DE = $0202  ; O_WRONLY | O_TRUNC
 defc XFS_CREATE_BC = $01B6       ; 0666
+defc XFS_ERR_NAMETOOLONG = $15
 defc XFS_ERR_EOF = $21
 IFNDEF SPXN_XFS_STATE_BASE
     defc SPXN_XFS_STATE_BASE = $5B30
@@ -86,15 +87,20 @@ _esx_freplace:
     xor a
     ld (replace_slash), a
     ld (replace_slash + 1), a
-    ld hl, (_esx_buf)
-    ld (replace_buf), hl
 
-    ; Locate the final slash. replace_name always points just after it.
+    ; Locate the final slash. READDIR and this adapter both bind paths to at
+    ; most 255 non-NUL bytes; reject a longer path before touching scratch RAM.
     ld hl, (replace_path)
+    ld bc, 256
 xfs_replace_scan_path:
     ld a, (hl)
     or a
     jr z, xfs_replace_path_scanned
+    dec bc
+    ld a, b
+    or c
+    jr z, xfs_replace_path_too_long
+    ld a, (hl)
     cp '/'
     jr nz, xfs_replace_scan_next
     ld (replace_slash), hl
@@ -104,6 +110,16 @@ xfs_replace_scan_path:
 xfs_replace_scan_next:
     inc hl
     jr xfs_replace_scan_path
+
+xfs_replace_path_too_long:
+    ld a, (active_kind)
+    or a
+    call nz, _esx_fclose
+    xor a
+    ld (_esx_handle), a
+    ld hl, XFS_ERR_NAMETOOLONG
+    call _spxn_rom_error_set
+    jp xfs_replace_result_zero
 
 xfs_replace_path_scanned:
     ld hl, (replace_slash)
@@ -150,12 +166,8 @@ xfs_replace_open_parent:
     or a
     jp z, xfs_replace_result_zero
 
-    ; _esx_readdir synthesizes a bounded short dirent. Put it in the unused
-    ; half of the same scratch while the ROM filename occupies byte 0.
-    ld hl, XFS_DIR_SCRATCH + 32
-    ld (_esx_buf), hl
 xfs_replace_read_next:
-    call _esx_readdir
+    call xfs_replace_readdir_raw
     ld hl, (_esx_result)
     ld a, h
     or l
@@ -166,8 +178,7 @@ xfs_replace_read_next:
     call _esx_fclose
     ld a, l
     or a
-    jr nz, xfs_replace_restore_zero
-    call xfs_replace_restore_buf
+    jr nz, xfs_replace_result_zero
     ld hl, (replace_path)
     call _esx_fopen_write_trunc
     ld a, (_esx_handle)
@@ -186,13 +197,13 @@ xfs_replace_end_or_error:
     call _esx_fclose
     pop hl
     call _spxn_rom_error_set
-    jr xfs_replace_restore_zero
+    jr xfs_replace_result_zero
 
 xfs_replace_missing:
     call _esx_fclose
     ld a, l
     or a
-    jr nz, xfs_replace_restore_zero
+    jr nz, xfs_replace_result_zero
 
     ; A committed directory is visible in the merged XFS tree but has no RAM
     ; parent node for a new child. Hardware returns ENOENT from OPEN|O_CREAT
@@ -231,27 +242,20 @@ xfs_replace_rematerialize_parent:
     call _esx_mkdir
 
 xfs_replace_parent_ready_for_create:
-    call xfs_replace_restore_buf
     ld hl, (replace_path)
     call _esx_fcreate
     jr xfs_replace_result_zero
 
-xfs_replace_restore_zero:
-    call xfs_replace_restore_buf
 xfs_replace_result_zero:
     ld hl, 0
     ld (_esx_result), hl
     ret
 
-xfs_replace_restore_buf:
-    ld hl, (replace_buf)
-    ld (_esx_buf), hl
-    ret
-
-; Z when the current synthesized dirent basename equals replace_name.
+; Z when the raw ROM basename equals replace_name. This deliberately bypasses
+; the compatibility dirent, whose public short-name view is capped at 14 bytes.
 xfs_replace_name_matches:
     ld hl, (replace_name)
-    ld de, XFS_DIR_SCRATCH + 33
+    ld de, XFS_DIR_SCRATCH
 xfs_replace_name_loop:
     ld a, (de)
     cp (hl)
@@ -261,6 +265,25 @@ xfs_replace_name_loop:
     inc de
     inc hl
     jr xfs_replace_name_loop
+
+; Private raw READDIR for the positive existence scan. The public wrapper below
+; still synthesizes the legacy short dirent expected by product file browsers.
+xfs_replace_readdir_raw:
+    ld a, (active_kind)
+    cp KIND_DIR
+    jp nz, xfs_readdir_fail
+    ld a, (active_fd)
+    ld (_spxn_regs), a
+    ld hl, XFS_DIR_SCRATCH
+    ld (_spxn_regs + 3), hl
+    call _spxn_rom_error_clear
+    ld hl, ROM_READDIR
+    call _spxn_rom_hlcall
+    bit 0, l
+    jp nz, xfs_readdir_fail
+    ld hl, 1
+    ld (_esx_result), hl
+    ret
 
 _esx_fopen_write_trunc:
     ld a, 2
@@ -588,7 +611,8 @@ defc active_kind = SPXN_XFS_STATE_BASE + 12
 defc active_mode = SPXN_XFS_STATE_BASE + 13
 defc replace_name = SPXN_XFS_STATE_BASE + 14
 defc replace_slash = SPXN_XFS_STATE_BASE + 16
-defc replace_buf = SPXN_XFS_STATE_BASE + 18
+; Two bytes remain reserved so the consumer-owned state ABI does not move.
+defc replace_reserved = SPXN_XFS_STATE_BASE + 18
 defc _spxn_xfs_state_end = SPXN_XFS_STATE_BASE + 20
 defc _spxn_xfs_dir_scratch = XFS_DIR_SCRATCH
 

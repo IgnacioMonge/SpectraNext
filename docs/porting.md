@@ -54,7 +54,8 @@ a port request by searching for or copying another consumer implementation.
 Before code changes, obtain and record:
 
 - product name, lowercase slug and 1–8 character installed stem;
-- authorized repository, base ref, branch and worktree directory names;
+- authorized repository, local integration branch, port branch and worktree
+  directory names;
 - whether the product uses network, configuration, mutable files or a clock;
 - the exact path globs allowed to change and the product paths that remain
   protected (rules, UI, session and protocol at minimum);
@@ -67,9 +68,14 @@ Recommended names are `port/<product-slug>-spectranext` and
 manifest declares the exact branch and worktree directory; the tool verifies
 the checkout against those values instead of deriving names. It rejects an
 allowlist covering the whole tree, missing gates, installer/port stem
-disagreement and changes outside the declared seam. The declared base ref must
-resolve in the local checkout; `check` remains deterministic and does not make
-a network request.
+disagreement and changes outside the declared seam. `repository.base` names
+the live local branch that will receive the completed port, normally `main`;
+a frozen commit ID or remote-tracking ref is invalid. That integration branch
+must remain an ancestor of the port candidate. If it advances, `check`, `run`
+and `handoff` stop until those commits are incorporated into the port and the
+resulting bytes are validated again. This keeps one eventual product line
+instead of certifying a stale parallel branch. Resolution remains deterministic
+and makes no network request.
 
 All port-manifest and installer paths must resolve inside the consumer checkout
 or intake fails. `repository.path`, `installer.manifest`, `installer.output`
@@ -108,11 +114,13 @@ SPXN_DEV port run packaging/spectranext/port.json build/port-gates.json \
   --zx0 z88dk-zx0 --assembler z88dk-z80asm
 ```
 
-`run` executes the declared host, Classic and Spectranext commands followed by
+`run` first requires the SpectraNext authority checkout to be committed and
+clean, then executes the declared host, Classic and Spectranext commands followed by
 the checks derived from enabled capabilities (configuration, mutable storage,
 network and clock), then invokes the generic manifest-driven installer
-compiler. It writes the successful argv list, base/consumer commits and
-aggregate SHA-256 of every declared hardware artifact. It does not contain
+compiler. It writes the successful argv list, SpectraNext authority commit,
+base/consumer commits and aggregate SHA-256 of every declared hardware
+artifact. It does not contain
 product installer ASM or a product storage transaction. Each declared command
 has a 600-second timeout and any timeout or non-zero exit fails closed. The
 generic installer compiler remains the sole authority for package staging and
@@ -172,18 +180,22 @@ SPXN_DEV port handoff packaging/spectranext/port.json \
 Handoff fails unless the worktree is clean, all required hardware cases are
 `PASS`, report commit and hashes still match, an upstream exists and local HEAD
 equals `origin/<declared-branch>`. The output records origin, branch, base/head
-commits, minimum/tested firmware, artifact sizes/hashes and physical results.
+commits, the SpectraNext authority commit, minimum/tested firmware, artifact
+sizes/hashes and physical results.
 
 The exact state transition is:
 
 ```text
 request -> intake/check -> implement -> commit -> run -> hardware-template
              -> fill firmware + PASS on hardware -> push -> handoff
+             -> fast-forward integration branch -> retire port branch
 ```
 
 Do not reorder `commit`, `run`, hardware validation and `push`: the reports bind
 the tested bytes to the exact consumer commit, while handoff proves that exact
-commit is available remotely.
+commit is available remotely. Because the integration branch is an ancestor of
+that commit, final integration is a fast-forward and does not create untested
+merged bytes. Retire the port branch after the project accepts that fast-forward.
 
 ### Stop rules
 
@@ -488,19 +500,21 @@ at most 15 bytes. The compiler rejects duplicate names, `boot.zx`, paths,
 missing launch payloads, `/CFG` targets by construction, oversized 16-bit
 entries, unsafe in-place ZX0 deltas and packages larger than the 48K staging
 window. It generates the local product-named `.ZX` launcher and standardized
-seven-byte `SPXV` version marker automatically; older product-specific marker
-formats therefore force a clean update instead of comparing as a false newer
-release.
+seven-byte `SPXV` version marker automatically and places it last. The runtime
+rejects any package where that marker is not the final entry, so a later entry
+cannot fail after publishing the version that declares the installation
+complete. Older product-specific marker formats therefore force a clean update
+instead of comparing as a false newer release.
 
 `SPXI v1` keeps target parsing fixed and bounded: a 12-byte header followed by
 1-15 fixed 32-byte records, then independently decodable classic ZX0 streams.
 Each record carries a four-byte role, raw/packed sizes, absolute offset,
 CRC-16/CCITT, proven in-place delta, flags and a NUL-padded installed name. The
 host decodes every emitted stream and checks its CRC before assembling the
-resource. The current 1,817-byte generic Z80 runtime validates the whole
-package and table before the first XFS mutation, then follows the two-phase
-installation rule above. No product name or file count is compiled into its
-logic.
+resource. The generic Z80 runtime stays below its enforced 3,200-byte size cap,
+validates the whole package and table before the first XFS mutation, then
+follows the two-phase installation rule above. No product name or file count is
+compiled into its logic.
 
 The Index mounts that resource on slot 2 and leaves it selected (`$B420` in
 the Index module, `$D1E7` in the Launcher: `ld a,2 / MOUNT`, `ld a,2 /
@@ -574,7 +588,7 @@ compile only the pathname and storage adapter differently:
 
 | Target storage | Product path | Durability rule |
 | --- | --- | --- |
-| Spectranext XFS | `/CFG/APP.CFG` on slot 0 | Create `/CFG` if absent; commit each new directory/file once; overwrite existing flash paths in place |
+| Spectranext XFS | `/CFG/APP.CFG` on slot 0 | Create and verify `/CFG`; re-`MKDIR` an existing flash parent before a new child; commit the child once (which also persists its new parent); overwrite existing flash paths in place |
 | NextZXOS / esxDOS / divMMC | `/SYS/CONFIG/APP.CFG` | Ensure `/SYS` and `/SYS/CONFIG`; normal writes are already persistent; commit adapter is a no-op |
 
 The file begins with product magic, schema version and encoded length, and has

@@ -26,10 +26,11 @@ Addresses from `spectranet.inc`. Registers from `rom/vfsinterface.txt`.
 Carry set = error, code in `A`. Invoke through `HLCALL` (`$3FFA`), or
 `IXCALL` (`$3FFD`) for the `IX`-argument calls, as in `sockets.md`.
 
-Relevant `include/errno.inc` values are `$02` `ENOENT`, `$11` `EEXIST`,
-`$21` end-of-directory and `$23` filesystem not mounted. A diagnostic must
-snapshot the byte from the call being diagnosed; an older carry byte is not
-evidence about a later call.
+Relevant `include/errno.inc` values are `$02` `ENOENT`, `$0B` `EEXIST`, `$15`
+`ENAMETOOLONG`, `$21` end-of-directory and `$23` filesystem not mounted. These
+are Spectranet ROM values, not the host C library's errno numbers. A diagnostic
+must snapshot the byte from the call being diagnosed; an older carry byte is
+not evidence about a later call.
 
 | Call | Addr | In | Out (carry clear) |
 | --- | --- | --- | --- |
@@ -265,6 +266,11 @@ The ROM reports end-of-directory as carry with `A=$21`
 `SPXN_EROM`. The caller therefore never depends on the transient shared
 `spxn_rom_error()` to terminate iteration. On either carry result the filename
 buffer is unspecified and must not be inspected.
+
+The compatibility adapter's `esx_freplace()` accepts at most 255 non-NUL path
+bytes and reports ROM-style `$15` locally for a longer path. Its positive
+existence scan compares the raw `READDIR` filename; the separate 14-byte name
+cap applies only to the synthesized legacy dirent returned to product browsers.
 
 Build `driver/build/mount-proof.tap` with `make mount-proof`. Its bounded proof
 mounts the canonical HTTPS test tree in slot 3, reads one remote file, switches

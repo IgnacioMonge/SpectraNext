@@ -28,6 +28,7 @@ SOURCES = (
 
 CFG_DIR = "/CFG"
 CFG_PATH = "/CFG/APP.CFG"
+LONG_PATH = "/CFG/ABCDEFGHIJKLMNO"
 RECORD = b"MSCF" + b"\xa5" * 28
 
 O_RDONLY = 0x0001
@@ -53,7 +54,7 @@ def check(condition: bool, message: str) -> None:
         raise GateError(f"xfs adapter gate: {message}")
 
 
-def build_driver(defines=()) -> tuple[bytes, dict[str, int]]:
+def build_driver(defines=("SPXN_XFS_DIR_SCRATCH=$7000",)) -> tuple[bytes, dict[str, int]]:
     assembler = shutil.which("z88dk-z80asm")
     if assembler is None:
         raise HarnessError("z88dk-z80asm not found")
@@ -138,7 +139,7 @@ def case_first_save(image, symbols) -> None:
         and mkdir_calls[0].path == CFG_DIR
         and not mkdir_calls[0].failed
         and mkdir_calls[1].path == CFG_DIR
-        and mkdir_calls[1].result == 0x11,
+        and mkdir_calls[1].result == 0x0B,
         "first save did not create /CFG then tolerate re-MKDIR EEXIST",
     )
     commits = [c for c in result.named("CHMOD") if c.de == XFS_COMMIT]
@@ -275,7 +276,7 @@ def case_commit_failure(image, symbols) -> None:
 
 def case_missing_dir_open_fails(image, symbols) -> None:
     """A create that cannot open reports the product's own stage 6."""
-    result, stage, failed = save(image, symbols, [], faults={"open": 3})
+    result, stage, failed = save(image, symbols, [], faults={"open": 1})
     check(failed == 1, "an unopenable configuration path must fail the save")
     check(stage == STAGE_FILE_CREATE, f"create failure reported stage {stage}")
 
@@ -303,6 +304,31 @@ def case_missing_parent_is_rejected(image, symbols) -> None:
           "nested create materialized a child below a missing parent")
 
 
+def case_existing_long_name_is_not_recreated(image, symbols) -> None:
+    files = [
+        MockFile(CFG_DIR, 0, b"", directory=True),
+        MockFile(LONG_PATH, 0, b"OLD", capacity=0x20),
+    ]
+    result, stage, failed = save(image, symbols, files, mode=2)
+    check(failed == 0 and stage == STAGE_OK,
+          f"15-byte basename probe failed at stage {stage}")
+    opens = [call for call in result.named("OPEN") if call.path == LONG_PATH]
+    check(
+        len(opens) == 1
+        and opens[0].de == O_WRITE_TRUNC
+        and not opens[0].failed,
+        "an existing basename longer than the synthesized dirent was recreated",
+    )
+
+
+def case_overlong_path_is_bounded(image, symbols) -> None:
+    result, stage, failed = save(image, symbols, [], mode=3)
+    check(failed == 0 and stage == STAGE_OK,
+          f"overlong-path guard failed at stage {stage}")
+    check(not result.named("OPENDIR") and not result.named("OPEN"),
+          "an overlong path reached the ROM instead of failing locally")
+
+
 def main() -> int:
     image, symbols = build_driver()
     for name in ("xfs_stage", "xfs_failed", "xfs_record"):
@@ -317,14 +343,16 @@ def main() -> int:
     case_missing_dir_open_fails(image, symbols)
     case_created_dir_must_verify(image, symbols)
     case_missing_parent_is_rejected(image, symbols)
+    case_existing_long_name_is_not_recreated(image, symbols)
+    case_overlong_path_is_bounded(image, symbols)
     _, relocated = build_driver(
-        ("SPXN_XFS_STATE_BASE=$5B40", "SPXN_XFS_DIR_SCRATCH=$6700")
+        ("SPXN_XFS_STATE_BASE=$5B40", "SPXN_XFS_DIR_SCRATCH=$7200")
     )
     check(relocated.get("_esx_handle") == 0x5B40,
           "consumer state base override was ignored")
     check(relocated.get("_spxn_xfs_state_end") == 0x5B54,
           "consumer state extent override was ignored")
-    check(relocated.get("_spxn_xfs_dir_scratch") == 0x6700,
+    check(relocated.get("_spxn_xfs_dir_scratch") == 0x7200,
           "consumer directory scratch override was ignored")
     print(f"XFS adapter emulated-ROM gate: PASS ({len(image)} byte driver+seam)")
     return 0

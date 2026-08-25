@@ -993,6 +993,7 @@ La evidencia completa y cronológica está en [status.md](status.md). Hitos:
 | 2026-08-20 | RMDIR, LSEEK, RENAME, MOUNT, info, TLS y engine |
 | 2026-08-21 | Commit de directorio/hijo y persistencia tras power cycle |
 | 2026-08-23 | Prueba integral final y corrección CTRLREG/FuseX/launcher |
+| 2026-08-25 | Creación bajo padre flash, scan positivo, guardado y power-cycle de configuración sampleboard 1.0.19 |
 
 Prueba final física:
 

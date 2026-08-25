@@ -926,10 +926,16 @@ def port_request(manifest: str) -> None:
 
 
 def port_check(manifest: str) -> None:
-    from port_pipeline import load_manifest, required_hardware_cases, validate_seam
+    from port_pipeline import (
+        load_manifest,
+        required_hardware_cases,
+        validate_resource_identity,
+        validate_seam,
+    )
 
     spec = load_manifest(Path(manifest))
     paths = validate_seam(spec)
+    validate_resource_identity(spec)
     print(f"product   : {spec.product['name']}")
     print(f"branch    : {spec.repository['branch']}")
     print(f"changes   : {len(paths)} within declared seam")
@@ -938,6 +944,7 @@ def port_check(manifest: str) -> None:
 
 def port_run(manifest: str, report: str, zx0: str, assembler: str) -> None:
     from port_pipeline import (
+        authority_commit,
         build_resource,
         load_manifest,
         run_gates,
@@ -945,6 +952,7 @@ def port_run(manifest: str, report: str, zx0: str, assembler: str) -> None:
     )
 
     spec = load_manifest(Path(manifest))
+    authority_commit(require_clean=True)
     commands = run_gates(spec)
     written = build_resource(spec, zx0=zx0, assembler=assembler)
     for path in written:

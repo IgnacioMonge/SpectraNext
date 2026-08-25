@@ -266,6 +266,8 @@ def build_package(
 
     if version_count != 1:
         raise PackageError("package needs exactly one version marker")
+    if not source_entries[-1].flags & FLAG_VERSION:
+        raise PackageError("version marker must be the final package entry")
     if launcher_count != 1:
         raise PackageError("package needs exactly one local launcher")
 
@@ -319,6 +321,8 @@ def validate_package(package: bytes) -> tuple[dict[str, int], ...]:
         name_len = record[15]
         if not raw_size or not packed_size or flags & ~(FLAG_VERSION | FLAG_LAUNCHER):
             raise PackageError("invalid SPXI entry bounds or flags")
+        if flags & FLAG_VERSION and index != count - 1:
+            raise PackageError("SPXI version marker must be the final entry")
         if not 1 <= name_len <= MAX_NAME or any(record[16 + name_len : 32]):
             raise PackageError("invalid SPXI entry name")
         try:

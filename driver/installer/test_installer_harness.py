@@ -262,6 +262,25 @@ def case_commit_failure(installer: bytes, package: bytes) -> None:
         )
 
 
+def case_late_commit_failure_has_no_current_marker(
+    installer: bytes, package: bytes
+) -> None:
+    result = run_installer(
+        installer, [source(package)], start_slot=SOURCE_SLOT, faults={"chmod": 2}
+    )
+    check(result.result_bc == 1, "a later entry commit failure must fail the installer")
+    launcher = result.file(LAUNCHER)
+    check(
+        launcher is not None and launcher.committed,
+        "the harness did not reach a later entry after committing the launcher",
+    )
+    marker = result.file(MARKER)
+    check(
+        marker is None or marker.name.startswith("(unlinked)"),
+        "a partial installation published its current-version marker",
+    )
+
+
 def case_wrong_current_slot(installer: bytes, package: bytes) -> None:
     """The launcher's global mount point must not decide where the source is."""
     for stale in (0, 1, 3, 7):
@@ -286,6 +305,7 @@ def main() -> int:
     case_update_in_place(installer, package, launcher, payload)
     case_write_failure(installer, package)
     case_commit_failure(installer, package)
+    case_late_commit_failure_has_no_current_marker(installer, package)
     case_wrong_current_slot(installer, package)
     print(
         "SPXI installer emulated-ROM gate: PASS "

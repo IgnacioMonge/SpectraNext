@@ -198,6 +198,9 @@ name_next:
 not_launcher:
     bit 0,a
     jr z,entry_ok
+    ld a,(entries_left)
+    cp 1
+    jp nz,entry_invalid
     ld a,(marker_seen)
     or a
     jp nz,entry_invalid

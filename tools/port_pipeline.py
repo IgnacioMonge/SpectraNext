@@ -47,6 +47,11 @@ CAPABILITY_CHECK_STAGES = (
     "clock",
 )
 SCRIPT_SUFFIXES = {".bat", ".cmd", ".ps1", ".py", ".sh"}
+DIRECT_FUSEX_RE = re.compile(
+    r"(?<![0-9a-z_.-])(?:fuse|fusex)(?:\.exe)?(?![0-9a-z_.-])",
+    re.IGNORECASE,
+)
+AUTHORITY_ROOT = Path(__file__).resolve().parents[1]
 
 
 class PortError(RuntimeError):
@@ -253,9 +258,11 @@ def load_manifest(path: Path) -> PortSpec:
                 or not all(isinstance(arg, str) and arg for arg in command)
             ):
                 raise PortError(f"checks.{stage} commands must be non-empty argv lists")
-            lowered = [arg.casefold() for arg in command]
-            executable_name = Path(lowered[0]).name
-            if executable_name in {"fuse", "fuse.exe", "fusex", "fusex.exe"}:
+            command_text = " ".join(command)
+            lowered = command_text.casefold()
+            if DIRECT_FUSEX_RE.search(command_text) or (
+                "--auto-load" in lowered and "--tape" in lowered
+            ):
                 raise PortError(
                     "consumer checks may not launch FuseX directly; use "
                     "{spectranext}/tools/dev.py fusex-test"
@@ -321,6 +328,30 @@ def _git(spec: PortSpec, *args: str) -> str:
     return result.stdout.strip()
 
 
+def _authority_git(*args: str) -> str:
+    try:
+        result = subprocess.run(
+            ("git", *args),
+            cwd=AUTHORITY_ROOT,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError) as error:
+        detail = getattr(error, "stderr", "") or str(error)
+        raise PortError(
+            f"SpectraNext git {' '.join(args)} failed: {detail.strip()}"
+        ) from error
+    return result.stdout.strip()
+
+
+def authority_commit(*, require_clean: bool = False) -> str:
+    if require_clean and _authority_git("status", "--porcelain"):
+        raise PortError("port run requires a committed, clean SpectraNext authority")
+    return _authority_git("rev-parse", "HEAD")
+
+
 def _normalize_git_path(value: str, name: str) -> str:
     normalized = value.replace("\\", "/")
     parts = normalized.split("/")
@@ -365,6 +396,26 @@ def changed_paths(spec: PortSpec) -> list[str]:
     return sorted(set(filter(None, tracked + untracked)))
 
 
+def validate_integration_base(spec: PortSpec) -> str:
+    """Bind the port to the live local branch it will eventually join."""
+    base = spec.repository["base"]
+    symbolic = _git(spec, "rev-parse", "--symbolic-full-name", "--verify", base)
+    if not symbolic.startswith("refs/heads/"):
+        raise PortError(
+            "repository.base must name the local integration branch, not a "
+            "commit or remote-tracking ref"
+        )
+    if symbolic == f"refs/heads/{spec.repository['branch']}":
+        raise PortError("repository.base and repository.branch must differ")
+    base_commit = _git(spec, "rev-parse", base)
+    if _git(spec, "merge-base", base, "HEAD") != base_commit:
+        raise PortError(
+            f"integration branch {base!r} advanced outside the port; "
+            "incorporate it before continuing"
+        )
+    return base_commit
+
+
 def validate_seam(spec: PortSpec) -> list[str]:
     branch = _git(spec, "branch", "--show-current")
     if branch != spec.repository["branch"]:
@@ -375,6 +426,7 @@ def validate_seam(spec: PortSpec) -> list[str]:
         raise PortError(
             f"worktree directory must be {spec.repository['worktree']!r}, got {spec.repo.name!r}"
         )
+    validate_integration_base(spec)
     paths = changed_paths(spec)
     protected = [
         path for path in paths if _matches(path, spec.raw["protected_changes"])
@@ -541,11 +593,9 @@ def _expand(spec: PortSpec, value: str) -> str:
     )
 
 
-def run_gates(spec: PortSpec) -> list[dict[str, object]]:
-    validate_seam(spec)
-    if _git(spec, "status", "--porcelain"):
-        raise PortError("port run requires a committed, clean product worktree")
-    results: list[dict[str, object]] = []
+def _expected_gate_commands(spec: PortSpec) -> list[dict[str, object]]:
+    """Return the exact ordered command evidence required by the manifest."""
+    records: list[dict[str, object]] = []
     passed_commands: dict[tuple[str, ...], str] = {}
     stages = list(BASE_CHECK_STAGES)
     stages.extend(
@@ -555,34 +605,45 @@ def run_gates(spec: PortSpec) -> list[dict[str, object]]:
         for command in spec.raw["checks"][stage]:
             argv = [_expand(spec, arg) for arg in command]
             key = tuple(argv)
+            record: dict[str, object] = {
+                "stage": stage,
+                "argv": argv,
+                "status": "PASS",
+            }
             reused_from = passed_commands.get(key)
-            if reused_from is not None:
-                results.append(
-                    {
-                        "stage": stage,
-                        "argv": argv,
-                        "status": "PASS",
-                        "reused_from": reused_from,
-                    }
-                )
-                continue
-            try:
-                subprocess.run(
-                    argv,
-                    cwd=spec.repo,
-                    check=True,
-                    timeout=COMMAND_TIMEOUT_SECONDS,
-                )
-            except subprocess.TimeoutExpired as error:
-                raise PortError(
-                    f"{stage} gate exceeded {COMMAND_TIMEOUT_SECONDS}s: {argv!r}"
-                ) from error
-            except subprocess.CalledProcessError as error:
-                raise PortError(
-                    f"{stage} gate failed with exit {error.returncode}: {argv!r}"
-                ) from error
-            passed_commands[key] = stage
-            results.append({"stage": stage, "argv": argv, "status": "PASS"})
+            if reused_from is None:
+                passed_commands[key] = stage
+            else:
+                record["reused_from"] = reused_from
+            records.append(record)
+    return records
+
+
+def run_gates(spec: PortSpec) -> list[dict[str, object]]:
+    validate_seam(spec)
+    if _git(spec, "status", "--porcelain"):
+        raise PortError("port run requires a committed, clean product worktree")
+    results = _expected_gate_commands(spec)
+    for record in results:
+        if "reused_from" in record:
+            continue
+        stage = str(record["stage"])
+        argv = list(record["argv"])
+        try:
+            subprocess.run(
+                argv,
+                cwd=spec.repo,
+                check=True,
+                timeout=COMMAND_TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise PortError(
+                f"{stage} gate exceeded {COMMAND_TIMEOUT_SECONDS}s: {argv!r}"
+            ) from error
+        except subprocess.CalledProcessError as error:
+            raise PortError(
+                f"{stage} gate failed with exit {error.returncode}: {argv!r}"
+            ) from error
     return results
 
 
@@ -665,11 +726,14 @@ def write_gate_report(
     validate_seam(spec)
     if _git(spec, "status", "--porcelain"):
         raise PortError("gate report requires a clean product worktree after build")
+    if commands != _expected_gate_commands(spec):
+        raise PortError("gate commands do not match the manifest")
     validate_resource_identity(spec)
     records = artifact_records(spec)
     report = {
         "schema": SCHEMA,
         "product": spec.product["name"],
+        "authority_commit": authority_commit(),
         "base_commit": _git(spec, "rev-parse", spec.repository["base"]),
         "commit": _git(spec, "rev-parse", "HEAD"),
         "artifact_bundle_sha256": artifact_bundle_sha256(records),
@@ -687,6 +751,7 @@ def write_hardware_template(spec: PortSpec, gate_report: Path, output: Path) -> 
     report = {
         "schema": SCHEMA,
         "product": spec.product["name"],
+        "authority_commit": gate["authority_commit"],
         "base_commit": gate["base_commit"],
         "commit": gate["commit"],
         "artifact_bundle_sha256": gate["artifact_bundle_sha256"],
@@ -727,28 +792,16 @@ def _validate_gate_identity(spec: PortSpec, gate: dict[str, Any]) -> None:
     expected_commit = _git(spec, "rev-parse", "HEAD")
     if gate.get("schema") != SCHEMA or gate.get("product") != spec.product["name"]:
         raise PortError("gate report belongs to another schema or product")
+    if gate.get("authority_commit") != authority_commit():
+        raise PortError("gate report does not match the current SpectraNext authority")
     if gate.get("commit") != expected_commit:
         raise PortError("gate report does not match the current commit")
     if gate.get("base_commit") != expected_base:
         raise PortError("gate report does not match the current base ref")
     if gate.get("artifact_bundle_sha256") != expected_bundle:
         raise PortError("gate report does not match the current artifacts")
-    commands = gate.get("commands")
-    required_stages = set(BASE_CHECK_STAGES)
-    required_stages.update(
-        stage for stage in CAPABILITY_CHECK_STAGES if spec.raw["capabilities"][stage]
-    )
-    if (
-        not isinstance(commands, list)
-        or not commands
-        or any(
-            not isinstance(item, dict) or item.get("status") != "PASS"
-            for item in commands
-        )
-    ):
-        raise PortError("gate report does not contain only passing commands")
-    if {item.get("stage") for item in commands} != required_stages:
-        raise PortError("gate report stages do not match the manifest capabilities")
+    if gate.get("commands") != _expected_gate_commands(spec):
+        raise PortError("gate report commands do not match the manifest")
 
 
 def write_handoff(
@@ -766,6 +819,7 @@ def write_handoff(
     for key in (
         "schema",
         "product",
+        "authority_commit",
         "base_commit",
         "commit",
         "artifact_bundle_sha256",
@@ -803,6 +857,10 @@ def write_handoff(
         "schema": SCHEMA,
         "status": "PASS",
         "product": spec.product,
+        "authority": {
+            "path": str(AUTHORITY_ROOT),
+            "commit": gate["authority_commit"],
+        },
         "repository": {
             "origin": _git(spec, "remote", "get-url", "origin"),
             "branch": spec.repository["branch"],

@@ -46,6 +46,15 @@ def target_validator_gate(assembler: str) -> None:
         ],
         (1, 2, 3),
     )
+    second = installer_package.HEADER_SIZE + installer_package.ENTRY_SIZE
+    third = second + installer_package.ENTRY_SIZE
+    nonfinal_marker = bytearray(package)
+    nonfinal_marker[second:third], nonfinal_marker[
+        third : third + installer_package.ENTRY_SIZE
+    ] = (
+        nonfinal_marker[third : third + installer_package.ENTRY_SIZE],
+        nonfinal_marker[second:third],
+    )
     mutations = {
         "valid": (package, 0),
         "magic": (b"X" + package[1:], 1),
@@ -63,6 +72,7 @@ def target_validator_gate(assembler: str) -> None:
             + package[HEADER_SECOND_FLAGS + 1 :],
             1,
         ),
+        "nonfinal-marker": (bytes(nonfinal_marker), 1),
     }
     emulator = shutil.which("z88dk-ticks")
     if emulator is None:

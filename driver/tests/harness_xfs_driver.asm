@@ -28,6 +28,7 @@ EXTERN _esx_buf
 EXTERN _esx_count
 EXTERN _esx_result
 EXTERN _spxn_rom_error
+EXTERN _spxn_xfs_dir_scratch
 
 defc STAGE_OK          = 0
 defc STAGE_DATA        = 1
@@ -43,8 +44,12 @@ defc RECORD_SIZE       = 32
 
 xfs_test_start:
     ld a,(xfs_test_mode)
-    or a
-    jp nz,xfs_missing_parent_start
+    cp 1
+    jp z,xfs_missing_parent_start
+    cp 2
+    jp z,xfs_long_name_start
+    cp 3
+    jp z,xfs_overlong_path_start
     ld a,STAGE_DATA
     ld (xfs_stage),a
     xor a
@@ -151,6 +156,49 @@ xfs_missing_parent_start:
     cp $02
     jr nz,fail
     jp done
+
+xfs_long_name_start:
+    ld a,STAGE_FILE_CREATE
+    ld (xfs_stage),a
+    ld hl,long_path
+    call _esx_freplace
+    ld a,(_esx_handle)
+    or a
+    jr z,fail
+    ld a,(_esx_result)
+    cp 1
+    jr nz,fail
+    call _esx_fclose
+    ld a,l
+    or a
+    jp z,done
+    jp fail
+
+xfs_overlong_path_start:
+    ld hl,_spxn_xfs_dir_scratch
+    ld (hl),$A5
+    ld de,255
+    add hl,de
+    ld (hl),$5A
+    ld hl,overlong_path
+    call _esx_freplace
+    ld a,(_esx_handle)
+    or a
+    jr nz,fail
+    call _spxn_rom_error
+    ld a,l
+    cp $15
+    jr nz,fail
+    ld hl,_spxn_xfs_dir_scratch
+    ld a,(hl)
+    cp $A5
+    jr nz,fail
+    ld de,255
+    add hl,de
+    ld a,(hl)
+    cp $5A
+    jr nz,fail
+    jp done
 fail:
     ld a,1
     ld (xfs_failed),a
@@ -173,6 +221,10 @@ result_zero:
 cfg_dir:    defm "/CFG",0
 cfg_path:   defm "/CFG/APP.CFG",0
 missing_parent_path: defm "/MISSING/CHILD.CFG",0
+long_path: defm "/CFG/ABCDEFGHIJKLMNO",0
+overlong_path: defm "/"
+               defs 255,'A'
+               defb 0
 xfs_test_mode: defb 0
 xfs_stage:  defb $FF
 xfs_failed: defb $FF
