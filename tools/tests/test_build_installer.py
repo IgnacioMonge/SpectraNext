@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import random
 import tempfile
 import unittest
 from pathlib import Path
@@ -97,11 +98,13 @@ class BuildInstallerTests(unittest.TestCase):
             with self.assertRaisesRegex(build_installer.BuildError, "status row"):
                 build_installer.validate_inputs(manifest)
 
-    def test_assembles_split_staging_installer_with_screen_backup(self) -> None:
-        screen = bytes(6912)
+    def test_assembles_split_staging_installer_with_complex_screen_backup(self) -> None:
+        block = random.Random(0).randbytes(2048)
+        screen = (block * 4)[:6912]
         packed, _ = installer_package._compress_zx0(
             "z88dk-zx0", screen, "loading.scr"
         )
+        self.assertGreater(len(packed), 0x300)
         package = bytes(installer_package.PRIMARY_PACKAGE_SIZE + 1)
         image = build_installer.assemble_installer(
             build_installer._config_text(
@@ -111,6 +114,24 @@ class BuildInstallerTests(unittest.TestCase):
             screen=packed,
         )
         self.assertGreater(len(image), 2700)
+
+    def test_rejects_combined_package_spill_and_screen_overflow(self) -> None:
+        block = random.Random(0).randbytes(2048)
+        screen = (block * 4)[:6912]
+        packed, _ = installer_package._compress_zx0(
+            "z88dk-zx0", screen, "loading.scr"
+        )
+        package = bytes(installer_package.MAX_PACKAGE_SIZE)
+        with self.assertRaisesRegex(
+            build_installer.BuildError, "package plus loading-screen backup"
+        ):
+            build_installer.assemble_installer(
+                build_installer._config_text(
+                    package, "DEMO.PKG", "DEMO.$$$", (8, 21, 16), len(packed)
+                ),
+                build_installer._paths_text("DEMO.PKG", "DEMO.$$$"),
+                screen=packed,
+            )
 
 
 if __name__ == "__main__":

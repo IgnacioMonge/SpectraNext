@@ -439,8 +439,6 @@ def assemble_installer(
                 != int(screen_match.group(1), 16) + len(screen)
             ):
                 raise BuildError("installer image overlaps COPY_BUFFER")
-        if len(screen) > 0x300:
-            raise BuildError("loading-screen backup exceeds attribute staging RAM")
         return image
 
 

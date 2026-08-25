@@ -31,19 +31,23 @@ defc COPY_PRIMARY_SIZE = $9400
 defc COPY_SPILL_BUFFER = $4000
 defc COPY_SPILL_SIZE = $1800
 defc COPY_STAGING_SIZE = COPY_PRIMARY_SIZE + COPY_SPILL_SIZE
-defc SCREEN_BACKUP_BUFFER = $5800
-defc SCREEN_BACKUP_SIZE = $0300
+defc SCREEN_STAGING_END = $5B00
 defc COPY_CHUNK = 1024
 
 IF INSTALL_PACKAGE_SIZE > COPY_STAGING_SIZE
     ERROR "SPXI package exceeds split staging RAM"
 ENDIF
 IF INSTALL_PACKAGE_SIZE > COPY_PRIMARY_SIZE
+    ; The package spill grows up from $4000. Keep the packed loading screen in
+    ; the unused tail through the end of attributes; both regions are restored
+    ; before visible UI work resumes.
+    defc SCREEN_BACKUP_BUFFER = COPY_SPILL_BUFFER + INSTALL_PACKAGE_SIZE - COPY_PRIMARY_SIZE
+    defc SCREEN_BACKUP_SIZE = SCREEN_STAGING_END - SCREEN_BACKUP_BUFFER
     IF INSTALL_SCREEN_PACKED_SIZE = 0
         ERROR "split staging requires a loading-screen backup"
     ENDIF
     IF INSTALL_SCREEN_PACKED_SIZE > SCREEN_BACKUP_SIZE
-        ERROR "loading-screen backup exceeds attribute staging RAM"
+        ERROR "package plus loading-screen backup exceeds screen staging RAM"
     ENDIF
 ENDIF
 
