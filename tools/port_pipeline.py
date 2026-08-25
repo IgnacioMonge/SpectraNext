@@ -17,7 +17,7 @@ except ImportError:  # Direct execution from tools/.
     import build_installer  # type: ignore[no-redef]
 
 
-SCHEMA = 1
+SCHEMA = 2
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 FIRMWARE_RE = re.compile(r"^(\d+)\.(\d+)(?:\.(\d+))?(?:[-+][0-9A-Za-z.-]+)?$")
 COMMAND_TIMEOUT_SECONDS = 600
@@ -31,17 +31,9 @@ ARTIFACT_ROLES = {
     "SCR",
     "ZX",
 }
-DEFAULT_FORBIDDEN_TEXT = (
-    "CLOCK WAIT",
-    "CLOCK OK",
-    "CLOCK FAIL",
-    "TIME OK",
-    "TIME FAIL",
-)
 BASE_HARDWARE_CASES = (
     "resource-install",
     "launch",
-    "startup-without-diagnostics",
 )
 BASE_CHECK_STAGES = ("host", "classic", "spectranext")
 CAPABILITY_CHECK_STAGES = (
@@ -155,14 +147,15 @@ def load_manifest(path: Path) -> PortSpec:
         "installer",
         "allowed_changes",
         "protected_changes",
-        "forbidden_new_text",
         "checks",
         "artifacts",
     }
-    if not isinstance(raw, dict) or set(raw) != required:
+    if not isinstance(raw, dict):
+        raise PortError("port manifest must be a JSON object")
+    if raw.get("schema") != SCHEMA:
+        raise PortError(f"unsupported port manifest schema: {raw.get('schema')!r}")
+    if set(raw) != required:
         raise PortError(f"port manifest needs exactly {sorted(required)!r}")
-    if raw["schema"] != SCHEMA:
-        raise PortError(f"unsupported port manifest schema: {raw['schema']!r}")
 
     product = _object(raw["product"], "product", {"name", "slug", "stem"})
     if not isinstance(product["name"], str) or not product["name"].strip():
@@ -235,7 +228,6 @@ def load_manifest(path: Path) -> PortSpec:
     )
     allowed = _strings(raw["allowed_changes"], "allowed_changes", nonempty=True)
     protected = _strings(raw["protected_changes"], "protected_changes", nonempty=True)
-    _strings(raw["forbidden_new_text"], "forbidden_new_text")
     normalized_allowed = [pattern.replace("\\", "/") for pattern in allowed]
     if any(pattern in {"*", "**", "**/*"} for pattern in normalized_allowed):
         raise PortError("allowed_changes may not allow the whole repository")
@@ -361,52 +353,6 @@ def changed_paths(spec: PortSpec) -> list[str]:
     return sorted(set(filter(None, tracked + untracked)))
 
 
-def _added_payload(spec: PortSpec, path: str, untracked: set[str]) -> bytes:
-    if path in untracked:
-        try:
-            return (spec.repo / path).read_bytes()
-        except OSError as error:
-            raise PortError(f"cannot scan untracked file {path}: {error}") from error
-    numstat = _git(
-        spec,
-        "diff",
-        "--numstat",
-        spec.repository["base"],
-        "--",
-        path,
-    )
-    if numstat.startswith("-\t-\t"):
-        if not (spec.repo / path).is_file():
-            return b""
-        try:
-            return (spec.repo / path).read_bytes()
-        except OSError as error:
-            raise PortError(f"cannot scan changed binary {path}: {error}") from error
-    diff = _git(
-        spec,
-        "diff",
-        "--unified=0",
-        "--no-ext-diff",
-        spec.repository["base"],
-        "--",
-        path,
-    )
-    return "\n".join(
-        line[1:]
-        for line in diff.splitlines()
-        if line.startswith("+") and not line.startswith("+++")
-    ).encode("utf-8")
-
-
-def _contains_token(payload: bytes, token: str) -> bool:
-    expression = re.compile(
-        rb"(?<![A-Z0-9_])"
-        + re.escape(token.upper().encode("utf-8"))
-        + rb"(?![A-Z0-9_])"
-    )
-    return expression.search(payload.upper()) is not None
-
-
 def validate_seam(spec: PortSpec) -> list[str]:
     branch = _git(spec, "branch", "--show-current")
     if branch != spec.repository["branch"]:
@@ -430,18 +376,6 @@ def validate_seam(spec: PortSpec) -> list[str]:
         raise PortError(
             "port changes paths outside the declared seam: " + ", ".join(outside)
         )
-    untracked = set(
-        _git(spec, "ls-files", "--others", "--exclude-standard").splitlines()
-    )
-    forbidden = DEFAULT_FORBIDDEN_TEXT + tuple(spec.raw["forbidden_new_text"])
-    leaks: list[str] = []
-    for path in paths:
-        added = _added_payload(spec, path, untracked)
-        for token in forbidden:
-            if _contains_token(added, token):
-                leaks.append(f"{path}: {token}")
-    if leaks:
-        raise PortError("new proof/debug text enters the product: " + ", ".join(leaks))
     return paths
 
 

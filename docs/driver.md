@@ -182,7 +182,7 @@ adapter lives here under `driver/adapters/`.
 | `spectrum_net_send_ping` | same loop, protocol unchanged |
 | `spectrum_net_background_drain` | `POLLFD`, then `RECV` only on `POLLIN` |
 | `spectrum_net_payload_scratch`, `_payload_flags`, `_link_activity` | unchanged semantics, backed by the adapter's own state |
-| `spectrum_net_sync_time` | Product adapter invokes `spxtime_sntp()` before the session opens its socket, then applies the returned clock and FAT stamp. Failure remains non-fatal and the backend emits no product UI |
+| `spectrum_net_sync_time` | Product adapter invokes `spxtime_sntp()` before the session opens its socket, then applies the returned clock and FAT stamp. Failure remains non-fatal |
 | `mqtt_abort_stream_mode` | closes the active socket and clears product buffering; there is no `CIPMODE` command to send |
 | `spectrum_net_mqtt_*` | unchanged. MQTT is bytes over the socket, port 1883 plaintext |
 
@@ -655,9 +655,6 @@ authorization for that tree:
 3. Link `spxudp.c` and `spxtime.c` where the product needs the portable SNTP
    service. They use the resident `spxresolve.c`; a standalone time-only
    consumer instead links all three without the TCP state machine.
-   Run synchronization silently unless the product already owns an intentional,
-   user-facing clock state. Proof-stage labels such as `CLOCK WAIT`, `TIME OK`
-   or raw error/status text never enter a consumer build.
 4. Use `spxf.c` for a native VFS seam, or a driver-owned compatibility adapter
    such as `adapters/sampleport_xfs.asm` for an established compact ABI.
 5. Reject both invalid network/storage half-selections at parse time.

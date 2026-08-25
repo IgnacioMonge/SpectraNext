@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "product": {
     "name": "Example application",
     "slug": "example-application",
@@ -35,7 +35,6 @@
     "REPLACE/WITH/SESSION/**",
     "REPLACE/WITH/UI/**"
   ],
-  "forbidden_new_text": [],
   "checks": {
     "host": [
       ["make", "test"]

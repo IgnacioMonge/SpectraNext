@@ -70,7 +70,7 @@ class PortPipelineTests(unittest.TestCase):
         )
         self.manifest = self.repo / "packaging/spectranext/port.json"
         self.raw = {
-            "schema": 1,
+            "schema": 2,
             "product": {
                 "name": "Sample application",
                 "slug": "sample-app",
@@ -95,7 +95,6 @@ class PortPipelineTests(unittest.TestCase):
             },
             "allowed_changes": ["platform/**"],
             "protected_changes": ["ui/**", "session/**", "protocol/**", "game/**"],
-            "forbidden_new_text": [],
             "checks": {
                 "host": [["tool", "host"]],
                 "classic": [["tool", "classic"]],
@@ -128,7 +127,6 @@ class PortPipelineTests(unittest.TestCase):
             [
                 "resource-install",
                 "launch",
-                "startup-without-diagnostics",
                 "configuration-save",
                 "configuration-power-cycle",
                 "update-preserves-configuration",
@@ -152,14 +150,6 @@ class PortPipelineTests(unittest.TestCase):
         ):
             port_pipeline.validate_seam(spec)
 
-    def test_new_backend_diagnostic_text_fails(self) -> None:
-        (self.repo / "platform/backend.c").write_text(
-            'const char *debug = "CLOCK WAIT";\n', encoding="utf-8"
-        )
-        spec = port_pipeline.load_manifest(self.manifest)
-        with self.assertRaisesRegex(port_pipeline.PortError, "proof/debug text"):
-            port_pipeline.validate_seam(spec)
-
     def test_run_requires_a_committed_candidate(self) -> None:
         (self.repo / "platform/backend.c").write_text(
             "int backend = 1;\n", encoding="utf-8"
@@ -176,6 +166,13 @@ class PortPipelineTests(unittest.TestCase):
         self.raw["allowed_changes"] = ["**"]
         self.write_manifest()
         with self.assertRaisesRegex(port_pipeline.PortError, "whole repository"):
+            port_pipeline.load_manifest(self.manifest)
+
+    def test_obsolete_text_scanner_schema_fails_explicitly(self) -> None:
+        self.raw["schema"] = 1
+        self.raw["forbidden_new_text"] = []
+        self.write_manifest()
+        with self.assertRaisesRegex(port_pipeline.PortError, "unsupported.*schema"):
             port_pipeline.load_manifest(self.manifest)
 
     def test_worktree_must_be_one_directory_name(self) -> None:
@@ -228,15 +225,6 @@ class PortPipelineTests(unittest.TestCase):
         self.installer.write_text(json.dumps(installer), encoding="utf-8")
         with self.assertRaisesRegex(port_pipeline.PortError, "consumer repository"):
             port_pipeline.load_manifest(self.manifest)
-
-    def test_debug_scan_handles_binary_and_token_boundaries(self) -> None:
-        binary = self.repo / "platform/blob.bin"
-        binary.write_bytes(b"\x00CLOCK WAIT\xff")
-        spec = port_pipeline.load_manifest(self.manifest)
-        with self.assertRaisesRegex(port_pipeline.PortError, "proof/debug text"):
-            port_pipeline.validate_seam(spec)
-        binary.write_bytes(b"\x00CLOCK WAITER\xff")
-        self.assertIn("platform/blob.bin", port_pipeline.validate_seam(spec))
 
     def test_gate_timeout_is_fail_closed(self) -> None:
         spec = port_pipeline.load_manifest(self.manifest)

@@ -95,11 +95,10 @@ SPXN_DEV port check packaging/spectranext/port.json
 The check compares the complete consumer diff against its base ref, including
 untracked files not ignored by Git. Protected paths win over the allowlist.
 Ignored build outputs are not part of the seam diff, but every declared
-hardware artifact is read and hashed explicitly. Added proof/backend labels
-such as `CLOCK WAIT`, `CLOCK OK` and `TIME FAIL`, plus product-declared
-forbidden text, fail the gate in text and binary files. `check` may inspect a
-dirty development state; `run` deliberately requires a committed, clean
-candidate.
+hardware artifact is read and hashed explicitly. The pipeline does not inspect
+or assign meaning to consumer source strings: UI, diagnostics and textual test
+fixtures are product concerns. `check` may inspect a dirty development state;
+`run` deliberately requires a committed, clean candidate.
 
 Commit the candidate on its port branch, then build it and bind the checks to
 its bytes:
@@ -126,11 +125,11 @@ SPXN_DEV port hardware-template packaging/spectranext/port.json \
   build/port-gates.json build/port-hardware.json
 ```
 
-The capabilities derive the required cases. Every product installs, launches
-and starts without backend diagnostics. Configuration adds save, physical
-power-cycle reload and update-preservation. Mutable storage adds save/load and
-power-cycle persistence. Network adds a real two-instance session; clock use
-adds an authoritative-source check. Fill in the tested firmware and change
+The capabilities derive the required cases. Every product installs and
+launches. Configuration adds save, physical power-cycle reload and
+update-preservation. Mutable storage adds save/load and power-cycle persistence.
+Network adds a real two-instance session; clock use adds an authoritative-source
+check. Fill in the tested firmware and change
 each result from `PENDING` to `PASS` only against the bound artifact set. The
 firmware identity must start with `MAJOR.MINOR[.PATCH]`; its numeric prefix must
 be at least the installer manifest's `minimum_firmware`. The generated report
@@ -188,7 +187,7 @@ commit is available remotely.
 | RX ring fed by polling a UART port | `POLLFD` then `RECV` | Ring can stay as the parser's buffer, fed by `RECV` |
 | "one send writes the whole buffer" | `SEND` returns `0…len`; zero is backpressure | Link `spxn_stream.c`, provide `spxn_send_idle()`, and call bounded `spxn_send_all()` |
 | Blocking-free reads | `RECV` and `ACCEPT` block until their events occur | Poll before `RECV`; call `ACCEPT` only when ready to wait for a peer |
-| SNTP over the modem (`AT+CIPSNTP*`) | No time syscall. Link `spxtime.c` + `spxudp.c` + `spxresolve.c` and call `spxtime_sntp()` before the session socket opens | Driver returns UTC; product supplies server, scratch, timeout, idle hook, result application, and any civil-time policy. The port does not add clock/debug UI |
+| SNTP over the modem (`AT+CIPSNTP*`) | No time syscall. Link `spxtime.c` + `spxudp.c` + `spxresolve.c` and call `spxtime_sntp()` before the session socket opens | Driver returns UTC; product supplies server, scratch, timeout, idle hook, result application, and any civil-time policy |
 | esxDOS / NextZXOS RTC via `RST 8` | Same. No RTC is exposed to the Z80 | Same |
 | Own NMI handler | Forbidden. Magic is their NMI | Treat NMI as a hard pause |
 | 128K RAM banks | Assume unavailable (`memory.md`) | 48K budget only |
@@ -517,8 +516,6 @@ A tree is ready for a Spectranext build when all of these are true:
 - [ ] Resource and USB installs produce the same slot-0 layout and preserve
       `/CFG/APP.CFG` during updates
 - [ ] No absolute-time requirement, or a fallback exists
-- [ ] No proof or backend diagnostic text appears during product startup;
-      optional clock synchronization is silent and non-fatal
 - [ ] No own NMI handler, no ISR-time network or file calls
 - [ ] Plaintext port on the peer side, or explicit hostname-based TLS on 443
 
