@@ -334,11 +334,15 @@ the network after its first XFS operation:
    newly created final file;
 4. unlink the temporary on success or failure.
 
-The raw TAP/OVL/DAT set may exceed available 48K staging RAM. Independently
-compressed ZX0 entries solve that without host banking: the packed package is
-the network-stage payload, and one entry at a time expands into the reusable
-output buffer after the package has moved to XFS. A manual one-file transfer
-can still stage bytes directly through RAM:
+The raw TAP/OVL/DAT set may exceed the installer's contiguous high-memory
+staging area. Independently compressed ZX0 entries solve that without host
+banking: the packed package is the network-stage payload, and one entry at a
+time expands into the reusable output buffer after the package has moved to
+XFS. Packages use `$6C00..$FFFF` first and may spill at most 6 KiB into the
+screen bitmap `$4000..$57FF`; the installer then restores the loading screen
+from its embedded ZX0 backup before drawing progress. It never borrows screen
+attributes, system variables or installer code/data. A manual one-file
+transfer can still stage bytes directly through RAM:
 
 ```
 %fs 3
@@ -498,13 +502,13 @@ minimum firmware, loading screen, progress-bar rectangle, launch TAP and the
 immutable files installed beside it. Installed names are flat ASCII names of
 at most 15 bytes. The compiler rejects duplicate names, `boot.zx`, paths,
 missing launch payloads, `/CFG` targets by construction, oversized 16-bit
-entries, unsafe in-place ZX0 deltas and packages larger than the 48K staging
-window. It generates the local product-named `.ZX` launcher and standardized
-seven-byte `SPXV` version marker automatically and places it last. The runtime
-rejects any package where that marker is not the final entry, so a later entry
-cannot fail after publishing the version that declares the installation
-complete. Older product-specific marker formats therefore force a clean update
-instead of comparing as a false newer release.
+entries, unsafe in-place ZX0 deltas and packages larger than the 44,032-byte
+split staging window. It generates the local product-named `.ZX` launcher and
+standardized seven-byte `SPXV` version marker automatically and places it last.
+The runtime rejects any package where that marker is not the final entry, so a
+later entry cannot fail after publishing the version that declares the
+installation complete. Older product-specific marker formats therefore force a
+clean update instead of comparing as a false newer release.
 
 `SPXI v1` keeps target parsing fixed and bounded: a 12-byte header followed by
 1-15 fixed 32-byte records, then independently decodable classic ZX0 streams.

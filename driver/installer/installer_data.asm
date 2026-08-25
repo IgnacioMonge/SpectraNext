@@ -19,6 +19,7 @@ source_open:      defb 0
 dest_open:        defb 0
 new_file:         defb 0
 temp_touched:     defb 0
+screen_restored:  defb 0
 entry_count:      defb 0
 entries_left:     defb 0
 entry_index:      defb 0

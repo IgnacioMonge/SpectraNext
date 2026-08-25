@@ -17,8 +17,10 @@ HEADER_SIZE = 12
 ENTRY_SIZE = 32
 MAX_ENTRIES = 15
 MAX_NAME = 15
-COPY_BUFFER = 0x6B00
-MAX_PACKAGE_SIZE = 0x10000 - COPY_BUFFER
+COPY_BUFFER = 0x6C00
+PRIMARY_PACKAGE_SIZE = 0x10000 - COPY_BUFFER
+SCREEN_SPILL_SIZE = 0x1800
+MAX_PACKAGE_SIZE = PRIMARY_PACKAGE_SIZE + SCREEN_SPILL_SIZE
 VERSION_RE = re.compile(r"^(\d+)\.(\d+)(?:\.(\d+))?(?:-[-A-Za-z0-9.]+)?$")
 
 FLAG_VERSION = 0x01
@@ -249,7 +251,7 @@ def build_package(
         if destination_last > 0xFFFF or 0xFFFF - destination_last < delta:
             raise PackageError(f"packed {item.name} cannot expand in place")
         if offset + len(packed) > MAX_PACKAGE_SIZE:
-            raise PackageError("SPXI package exceeds the 48K staging window")
+            raise PackageError("SPXI package exceeds the split staging window")
         packed_entries.append(
             PackedEntry(
                 role=validate_role(item.role),

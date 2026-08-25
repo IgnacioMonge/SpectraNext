@@ -106,6 +106,16 @@ cache_package:
     ld (remaining),hl
     ld hl,COPY_BUFFER
     ld (io_ptr),hl
+IF INSTALL_PACKAGE_SIZE > COPY_PRIMARY_SIZE
+    ld hl,COPY_PRIMARY_SIZE
+    ld (remaining),hl
+    call write_exact
+    ret c
+    ld hl,INSTALL_PACKAGE_SIZE-COPY_PRIMARY_SIZE
+    ld (remaining),hl
+    ld hl,COPY_SPILL_BUFFER
+    ld (io_ptr),hl
+ENDIF
     call write_exact
     ret c
     jp close_dest_checked

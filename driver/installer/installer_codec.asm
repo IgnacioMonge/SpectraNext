@@ -1,6 +1,7 @@
 ; CRC-16/CCITT-FALSE and classic ZX0 decoder.
 crc16_ccitt:
     ld de,$FFFF
+crc16_ccitt_continue:
 crc_byte:
     ld a,b
     or c

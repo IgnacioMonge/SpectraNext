@@ -97,6 +97,21 @@ class BuildInstallerTests(unittest.TestCase):
             with self.assertRaisesRegex(build_installer.BuildError, "status row"):
                 build_installer.validate_inputs(manifest)
 
+    def test_assembles_split_staging_installer_with_screen_backup(self) -> None:
+        screen = bytes(6912)
+        packed, _ = installer_package._compress_zx0(
+            "z88dk-zx0", screen, "loading.scr"
+        )
+        package = bytes(installer_package.PRIMARY_PACKAGE_SIZE + 1)
+        image = build_installer.assemble_installer(
+            build_installer._config_text(
+                package, "DEMO.PKG", "DEMO.$$$", (8, 21, 16), len(packed)
+            ),
+            build_installer._paths_text("DEMO.PKG", "DEMO.$$$"),
+            screen=packed,
+        )
+        self.assertGreater(len(image), 2700)
+
 
 if __name__ == "__main__":
     unittest.main()

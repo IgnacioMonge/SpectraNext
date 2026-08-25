@@ -4,8 +4,8 @@ ENDIF
 IFNDEF INSTALL_PACKAGE_CRC
     defc INSTALL_PACKAGE_CRC = 0
 ENDIF
-IF INSTALL_PACKAGE_SIZE > $9500
-    ERROR "SPXI package exceeds COPY_BUFFER staging RAM"
+IFNDEF INSTALL_SCREEN_PACKED_SIZE
+    defc INSTALL_SCREEN_PACKED_SIZE = 0
 ENDIF
 
 defc HLCALL = $3FFA
@@ -26,8 +26,26 @@ defc XFS_COMMIT = $8000
 defc SEEK_SET = 0
 defc SPXI_FLAG_VERSION_MARKER = 1
 defc SPXI_FLAG_LOCAL_LAUNCHER = 2
-defc COPY_BUFFER = $6B00
+defc COPY_BUFFER = $6C00
+defc COPY_PRIMARY_SIZE = $9400
+defc COPY_SPILL_BUFFER = $4000
+defc COPY_SPILL_SIZE = $1800
+defc COPY_STAGING_SIZE = COPY_PRIMARY_SIZE + COPY_SPILL_SIZE
+defc SCREEN_BACKUP_BUFFER = $5800
+defc SCREEN_BACKUP_SIZE = $0300
 defc COPY_CHUNK = 1024
+
+IF INSTALL_PACKAGE_SIZE > COPY_STAGING_SIZE
+    ERROR "SPXI package exceeds split staging RAM"
+ENDIF
+IF INSTALL_PACKAGE_SIZE > COPY_PRIMARY_SIZE
+    IF INSTALL_SCREEN_PACKED_SIZE = 0
+        ERROR "split staging requires a loading-screen backup"
+    ENDIF
+    IF INSTALL_SCREEN_PACKED_SIZE > SCREEN_BACKUP_SIZE
+        ERROR "loading-screen backup exceeds attribute staging RAM"
+    ENDIF
+ENDIF
 
 ; The Resource Index mounts the published resource on slot 2 and leaves it
 ; selected (docs/porting.md). Source lookups select that slot explicitly
@@ -60,6 +78,7 @@ PUBLIC installer_start
 installer_start:
     push ix
     push iy
+IF INSTALL_PACKAGE_SIZE <= COPY_PRIMARY_SIZE
     call ui_init
     ld a,'P'
     ld (error_stage),a
@@ -84,6 +103,34 @@ installer_update:
     call cache_package
     jp c,installer_failed
     call progress_step
+ELSE
+    ; The package tail temporarily owns the bitmap. Keep the two strict phases
+    ; (complete remote read, then XFS) free of screen writes and restore the
+    ; supplied loading screen before entering the normal visible install UI.
+    call save_staging_screen
+    ld a,'P'
+    ld (error_stage),a
+    call fetch_package
+    jp c,installer_failed
+    call local_version_current
+    jr nz,installer_large_update
+    call restore_staging_screen
+    call ui_init
+    ld hl,status_current
+    call ui_status
+    call progress_complete
+    jp installer_ready
+installer_large_update:
+    ld a,'K'
+    ld (error_stage),a
+    call cache_package
+    jp c,installer_failed
+    call restore_staging_screen
+    call ui_init
+    call progress_step
+    call progress_step
+ENDIF
+installer_install:
     ld a,'I'
     ld (error_stage),a
     ld hl,status_install
@@ -110,6 +157,10 @@ installer_failed:
     call cleanup_handles
     call cleanup_new_target
     call cleanup_temp
+IF INSTALL_PACKAGE_SIZE > COPY_PRIMARY_SIZE
+    call restore_staging_screen
+    call ui_init
+ENDIF
     call ui_error
     call error_hold
     ld bc,1
@@ -138,13 +189,31 @@ fetch_package:
     ld (remaining),hl
     ld hl,COPY_BUFFER
     ld (io_ptr),hl
+IF INSTALL_PACKAGE_SIZE > COPY_PRIMARY_SIZE
+    ld hl,COPY_PRIMARY_SIZE
+    ld (remaining),hl
+    call read_exact
+    ret c
+    ld hl,INSTALL_PACKAGE_SIZE-COPY_PRIMARY_SIZE
+    ld (remaining),hl
+    ld hl,COPY_SPILL_BUFFER
+    ld (io_ptr),hl
+ENDIF
     call read_exact
     ret c
     call close_source_checked
     ret c
     ld hl,COPY_BUFFER
+IF INSTALL_PACKAGE_SIZE > COPY_PRIMARY_SIZE
+    ld bc,COPY_PRIMARY_SIZE
+    call crc16_ccitt
+    ld hl,COPY_SPILL_BUFFER
+    ld bc,INSTALL_PACKAGE_SIZE-COPY_PRIMARY_SIZE
+    call crc16_ccitt_continue
+ELSE
     ld bc,INSTALL_PACKAGE_SIZE
     call crc16_ccitt
+ENDIF
     ld hl,INSTALL_PACKAGE_CRC
     or a
     sbc hl,de
@@ -152,6 +221,34 @@ fetch_package:
     scf
     ret nz
     jp validate_package
+
+IF INSTALL_PACKAGE_SIZE > COPY_PRIMARY_SIZE
+save_staging_screen:
+    xor a
+    ld (screen_restored),a
+    ld hl,INSTALL_SCREEN_PACKED
+    ld de,SCREEN_BACKUP_BUFFER
+    ld bc,INSTALL_SCREEN_PACKED_SIZE
+    ldir
+    ret
+
+restore_staging_screen:
+    ld a,(screen_restored)
+    or a
+    ret nz
+    ; First move the packed backup out of its own output range. Package RAM is
+    ; dead after fetch failure/version check/cache, so its top is safe here.
+    ld hl,SCREEN_BACKUP_BUFFER
+    ld de,$10000-INSTALL_SCREEN_PACKED_SIZE
+    ld bc,INSTALL_SCREEN_PACKED_SIZE
+    ldir
+    ld hl,$10000-INSTALL_SCREEN_PACKED_SIZE
+    ld de,$4000
+    call dzx0_standard
+    ld a,1
+    ld (screen_restored),a
+    ret
+ENDIF
 
 ; The BASIC report that follows a failed USR overwrites the status row, so
 ; hold the rendered "ERROR X XX" long enough to be read. Bounded: no key, no
