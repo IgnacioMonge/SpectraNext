@@ -329,6 +329,19 @@ def case_overlong_path_is_bounded(image, symbols) -> None:
           "an overlong path reached the ROM instead of failing locally")
 
 
+def case_scratch_live_range_is_preserved(image, symbols) -> None:
+    result, stage, failed = save(image, symbols, [], mode=4)
+    check(failed == 0 and stage == STAGE_OK,
+          f"replace scratch guard failed at stage {stage}")
+    files = [
+        MockFile(CFG_DIR, 0, b"", directory=True),
+        MockFile(CFG_PATH, 0, b"OLD"),
+    ]
+    result, stage, failed = save(image, symbols, files, mode=5)
+    check(failed == 0 and stage == STAGE_OK,
+          f"readdir scratch guard failed at stage {stage}")
+
+
 def main() -> int:
     image, symbols = build_driver()
     for name in ("xfs_stage", "xfs_failed", "xfs_record"):
@@ -345,6 +358,31 @@ def main() -> int:
     case_missing_parent_is_rejected(image, symbols)
     case_existing_long_name_is_not_recreated(image, symbols)
     case_overlong_path_is_bounded(image, symbols)
+    unguarded_image, unguarded_symbols = build_driver(
+        (
+            "SPXN_XFS_DIR_SCRATCH=$7000",
+            "SPXN_XFS_SCRATCH_PRESERVE_BASE=$7000",
+        )
+    )
+    _, _, unguarded_failed = save(
+        unguarded_image, unguarded_symbols, [], mode=4)
+    check(unguarded_failed == 1,
+          "negative control did not expose scratch/live-state corruption")
+    guarded_image, guarded_symbols = build_driver(
+        (
+            "SPXN_XFS_DIR_SCRATCH=$7000",
+            "SPXN_XFS_SCRATCH_PRESERVE_BASE=$7000",
+            "SPXN_XFS_SCRATCH_PRESERVE_SIZE=$0040",
+            "SPXN_XFS_SCRATCH_PRESERVE_BACKUP=$7200",
+        )
+    )
+    case_scratch_live_range_is_preserved(guarded_image, guarded_symbols)
+    check(guarded_symbols.get("_spxn_xfs_scratch_preserve_base") == 0x7000,
+          "consumer preserve base override was ignored")
+    check(guarded_symbols.get("_spxn_xfs_scratch_preserve_size") == 0x0040,
+          "consumer preserve size override was ignored")
+    check(guarded_symbols.get("_spxn_xfs_scratch_preserve_backup") == 0x7200,
+          "consumer preserve backup override was ignored")
     _, relocated = build_driver(
         ("SPXN_XFS_STATE_BASE=$5B40", "SPXN_XFS_DIR_SCRATCH=$7200")
     )

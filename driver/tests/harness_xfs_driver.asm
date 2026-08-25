@@ -21,6 +21,7 @@ EXTERN _esx_fwrite
 EXTERN _esx_fclose
 EXTERN _esx_funlink
 EXTERN _esx_opendir
+EXTERN _esx_readdir
 EXTERN _esx_mkdir
 EXTERN _esx_commit
 EXTERN _esx_handle
@@ -29,6 +30,7 @@ EXTERN _esx_count
 EXTERN _esx_result
 EXTERN _spxn_rom_error
 EXTERN _spxn_xfs_dir_scratch
+EXTERN _spxn_xfs_scratch_preserve_base
 
 defc STAGE_OK          = 0
 defc STAGE_DATA        = 1
@@ -41,6 +43,7 @@ defc STAGE_FILE_WRITE  = 7
 defc STAGE_FILE_CLOSE  = 8
 defc STAGE_FILE_COMMIT = 9
 defc RECORD_SIZE       = 32
+defc PRESERVE_SIZE     = 64
 
 xfs_test_start:
     ld a,(xfs_test_mode)
@@ -50,6 +53,10 @@ xfs_test_start:
     jp z,xfs_long_name_start
     cp 3
     jp z,xfs_overlong_path_start
+    cp 5
+    jp z,xfs_readdir_guard_start
+    cp 4
+    call z,xfs_guard_fill
     ld a,STAGE_DATA
     ld (xfs_stage),a
     xor a
@@ -138,6 +145,12 @@ file_closed:
     jp fail
 
 done:
+    ld a,(xfs_test_mode)
+    cp 4
+    jr nz,done_pass
+    call xfs_guard_check
+    jp nz,fail
+done_pass:
     xor a
     ld (xfs_stage),a
     ld (xfs_failed),a
@@ -150,11 +163,11 @@ xfs_missing_parent_start:
     call _esx_freplace
     ld a,(_esx_handle)
     or a
-    jr nz,fail
+    jp nz,fail
     call _spxn_rom_error
     ld a,l
     cp $02
-    jr nz,fail
+    jp nz,fail
     jp done
 
 xfs_long_name_start:
@@ -164,10 +177,10 @@ xfs_long_name_start:
     call _esx_freplace
     ld a,(_esx_handle)
     or a
-    jr z,fail
+    jp z,fail
     ld a,(_esx_result)
     cp 1
-    jr nz,fail
+    jp nz,fail
     call _esx_fclose
     ld a,l
     or a
@@ -199,6 +212,47 @@ xfs_overlong_path_start:
     cp $5A
     jr nz,fail
     jp done
+
+xfs_readdir_guard_start:
+    call xfs_guard_fill
+    ld hl,cfg_dir
+    call _esx_opendir
+    ld a,(_esx_handle)
+    or a
+    jr z,fail
+    ld hl,xfs_record
+    ld (_esx_buf),hl
+    call _esx_readdir
+    call xfs_guard_check
+    jr nz,fail
+    call _esx_fclose
+    ld a,l
+    or a
+    jp z,done
+    jp fail
+
+xfs_guard_fill:
+    ld hl,_spxn_xfs_scratch_preserve_base
+    ld b,PRESERVE_SIZE
+    ld a,$A5
+xfs_guard_fill_loop:
+    ld (hl),a
+    inc hl
+    djnz xfs_guard_fill_loop
+    ret
+
+; Z when the declared live range survived the scratch-using call.
+xfs_guard_check:
+    ld hl,_spxn_xfs_scratch_preserve_base
+    ld b,PRESERVE_SIZE
+xfs_guard_check_loop:
+    ld a,(hl)
+    cp $A5
+    ret nz
+    inc hl
+    djnz xfs_guard_check_loop
+    xor a
+    ret
 fail:
     ld a,1
     ld (xfs_failed),a

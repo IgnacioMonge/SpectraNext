@@ -224,6 +224,16 @@ define `SPXN_XFS_STATE_BASE` and `SPXN_XFS_DIR_SCRATCH` at assembly time. The
 documented defaults (`$5B30`, `$662B`) preserve the original consumer ABI but
 are not universal free RAM.
 
+`esx_freplace()` and `esx_readdir()` overwrite the full directory scratch.
+Prefer a range disjoint from all live product state. If the 48K map requires an
+intentional alias, define `SPXN_XFS_SCRATCH_PRESERVE_BASE`,
+`SPXN_XFS_SCRATCH_PRESERVE_SIZE` and `SPXN_XFS_SCRATCH_PRESERVE_BACKUP`; the
+adapter then saves that live subrange before every public scratch-using call and
+restores it before returning. The backup must be disjoint from the directory
+scratch and valid for the complete call. A consumer gate must bind the linked
+symbols to its documented map. Protecting only its file browser is insufficient:
+`esx_freplace()` also scans the parent during configuration or game saves.
+
 Native close calls reject unknown handles and wrong handle kinds locally; they
 never hand an arbitrary descriptor from another owner to `VCLOSE` or
 `CLOSEDIR`.

@@ -55,6 +55,19 @@ IFNDEF SPXN_XFS_DIR_SCRATCH
     defc SPXN_XFS_DIR_SCRATCH = $662B
 ENDIF
 defc XFS_DIR_SCRATCH = SPXN_XFS_DIR_SCRATCH ; full 256-byte READDIR area
+; A consumer may intentionally place live bytes inside the 256-byte scratch
+; when no disjoint block exists.  Define all three values to make every public
+; scratch-using operation preserve that live subrange.  A zero size emits no
+; guard code.
+IFNDEF SPXN_XFS_SCRATCH_PRESERVE_BASE
+    defc SPXN_XFS_SCRATCH_PRESERVE_BASE = 0
+ENDIF
+IFNDEF SPXN_XFS_SCRATCH_PRESERVE_SIZE
+    defc SPXN_XFS_SCRATCH_PRESERVE_SIZE = 0
+ENDIF
+IFNDEF SPXN_XFS_SCRATCH_PRESERVE_BACKUP
+    defc SPXN_XFS_SCRATCH_PRESERVE_BACKUP = 0
+ENDIF
 defc KIND_FILE   = 1
 defc KIND_DIR    = 2
 
@@ -82,6 +95,13 @@ _esx_fcreate:
 ; On success esx_handle is nonzero and esx_result is 0 for a new file or 1
 ; for an existing file.
 _esx_freplace:
+    push hl
+    call xfs_scratch_preserve
+    pop hl
+    call xfs_freplace
+    jp xfs_scratch_restore
+
+xfs_freplace:
     ld (replace_path), hl
     ld (replace_name), hl
     xor a
@@ -521,6 +541,11 @@ xfs_opendir_close_fail:
     jp xfs_open_fail
 
 _esx_readdir:
+    call xfs_scratch_preserve
+    call xfs_readdir_public
+    jp xfs_scratch_restore
+
+xfs_readdir_public:
     ld a, (active_kind)
     cp KIND_DIR
     jr nz, xfs_readdir_fail
@@ -615,6 +640,12 @@ defc replace_slash = SPXN_XFS_STATE_BASE + 16
 defc replace_reserved = SPXN_XFS_STATE_BASE + 18
 defc _spxn_xfs_state_end = SPXN_XFS_STATE_BASE + 20
 defc _spxn_xfs_dir_scratch = XFS_DIR_SCRATCH
+PUBLIC _spxn_xfs_scratch_preserve_base
+PUBLIC _spxn_xfs_scratch_preserve_size
+PUBLIC _spxn_xfs_scratch_preserve_backup
+defc _spxn_xfs_scratch_preserve_base = SPXN_XFS_SCRATCH_PRESERVE_BASE
+defc _spxn_xfs_scratch_preserve_size = SPXN_XFS_SCRATCH_PRESERVE_SIZE
+defc _spxn_xfs_scratch_preserve_backup = SPXN_XFS_SCRATCH_PRESERVE_BACKUP
 
 xfs_clear_state:
     xor a
@@ -639,3 +670,23 @@ xfs_publish_store:
     ld (_esx_handle), a
     ret
 xfs_adapter_end:
+
+xfs_scratch_preserve:
+IF SPXN_XFS_SCRATCH_PRESERVE_SIZE
+    ld hl, SPXN_XFS_SCRATCH_PRESERVE_BASE
+    ld de, SPXN_XFS_SCRATCH_PRESERVE_BACKUP
+    ld bc, SPXN_XFS_SCRATCH_PRESERVE_SIZE
+    ldir
+ENDIF
+    ret
+
+xfs_scratch_restore:
+IF SPXN_XFS_SCRATCH_PRESERVE_SIZE
+    push hl
+    ld hl, SPXN_XFS_SCRATCH_PRESERVE_BACKUP
+    ld de, SPXN_XFS_SCRATCH_PRESERVE_BASE
+    ld bc, SPXN_XFS_SCRATCH_PRESERVE_SIZE
+    ldir
+    pop hl
+ENDIF
+    ret

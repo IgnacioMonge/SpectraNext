@@ -614,6 +614,10 @@ A tree is ready for a Spectranext build when all of these are true:
 - [ ] The protocol tolerates short sends and byte-at-a-time arrival
 - [ ] File I/O is behind one seam and the read-only / writable split
       is known
+- [ ] The compatibility adapter's 256-byte directory scratch is disjoint from
+      live state, or its linked preserve range and backup are checked against
+      the consumer memory map; both `esx_readdir()` and `esx_freplace()` are
+      covered
 - [ ] Published `boot.zx` remains remote; the slot-0 loader is product-named
 - [ ] Resource staging generates `index.txt` and a versioned, hashed
       `package.json` from the exact hardware-tested artifacts
