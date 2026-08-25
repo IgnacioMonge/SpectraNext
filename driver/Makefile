@@ -29,6 +29,7 @@ VFS_TAP := $(BUILD)/vfs-proof.tap
 SEEK_TAP := $(BUILD)/seek-proof.tap
 RENAME_TAP := $(BUILD)/rename-proof.tap
 COMMIT_TAP := $(BUILD)/commit-proof.tap
+XFS_ADAPTER_TAP := $(BUILD)/xfs-adapter-proof.tap
 ADAPTER_CHECK := $(BUILD)/adapter_check
 Z80_CHECK_BASE := $(BUILD)/z80-surface-check
 Z80_CHECK := $(Z80_CHECK_BASE)_CODE.bin
@@ -84,7 +85,7 @@ TEST_STREAM := $(BUILD)/test_spxn_stream.exe
 TEST_ACCEPT := $(BUILD)/test_accept_proof.exe
 TEST_ACCEPT_DATA := $(BUILD)/test_accept_data_proof.exe
 
-.PHONY: all check proof mount-proof info-proof tls-proof engine-proof vfs-proof seek-proof rename-proof commit-proof adapter-check z80-check installer-check accept-proof accept-check accept-data-proof accept-data-check run test test-tools check-collector FORCE clean
+.PHONY: all check proof mount-proof info-proof tls-proof engine-proof vfs-proof seek-proof rename-proof commit-proof xfs-adapter-proof adapter-check z80-check installer-check accept-proof accept-check accept-data-proof accept-data-check run test test-tools check-collector FORCE clean
 
 all: check
 
@@ -108,6 +109,8 @@ rename-proof: check $(RENAME_TAP)
 
 commit-proof: check $(COMMIT_TAP)
 
+xfs-adapter-proof: check $(XFS_ADAPTER_TAP)
+
 adapter-check: $(ADAPTER_CHECK)
 
 z80-check: $(Z80_CHECK) $(Z80_TIME_CHECK)
@@ -115,6 +118,7 @@ z80-check: $(Z80_CHECK) $(Z80_TIME_CHECK)
 installer-check:
 	@cd .. && $(PYTHON) -m unittest tools.tests.test_installer_package tools.tests.test_spectrum_screen tools.tests.test_build_installer
 	@$(PYTHON) installer/test_installer_artifact.py
+	@$(PYTHON) installer/test_installer_harness.py
 
 accept-proof: proof $(ACCEPT_TAP) accept-check
 
@@ -205,6 +209,11 @@ $(COMMIT_TAP): spxf.c commit_proof/main.c spxn_rom.asm spxf.h spxn.h spxn_rom.h 
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/commit-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxf_commit' in t and '_spxf_mkdir' in t and '_spxn_connect' not in t, 'commit proof composition is incomplete'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(COMMIT_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
+$(XFS_ADAPTER_TAP): spxf.c xfs_adapter_proof/main.c spxn_rom.asm adapters/sampleport_xfs.asm spxf.h spxn.h spxn_rom.h | $(BUILD)
+	$(CC) $(CFLAGS) spxf.c xfs_adapter_proof/main.c spxn_rom.asm adapters/sampleport_xfs.asm -o $(BUILD)/xfs-adapter-proof -create-app
+	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/xfs-adapter-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_esx_freplace' in t and '_esx_fcreate_exclusive' not in t and '_spxn_connect' not in t, 'XFS adapter proof composition is incomplete'"
+	@$(PYTHON) -c "from pathlib import Path; p=Path('$(XFS_ADAPTER_TAP)'); print(p, p.stat().st_size, 'bytes')"
+
 $(ACCEPT_TAP): $(ACCEPT_SRCS) $(ACCEPT_ASMS) spxn.h spxf.h spxn_rom.h proof/rom_diag.h accept_proof/accept_logic.h accept_proof/accept_probe.h $(PROOF_NET_HEADER) | $(BUILD)
 	$(CC) $(ACCEPT_CFLAGS) $(ACCEPT_SRCS) $(ACCEPT_ASMS) -o $(BUILD)/accept-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ACCEPT_TAP)'); print(p, p.stat().st_size, 'bytes')"
@@ -213,9 +222,10 @@ $(ACCEPT_DATA_TAP): $(ACCEPT_DATA_SRCS) $(ACCEPT_DATA_ASMS) spxn.h spxf.h spxn_r
 	$(CC) $(ACCEPT_DATA_CFLAGS) $(ACCEPT_DATA_SRCS) $(ACCEPT_DATA_ASMS) -o $(BUILD)/accept-data-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ACCEPT_DATA_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
-$(ADAPTER_CHECK): spxn_rom.asm adapters/sampleport_xfs.asm tests/check_adapter_artifact.py | $(BUILD)
+$(ADAPTER_CHECK): spxn_rom.asm adapters/sampleport_xfs.asm tests/check_adapter_artifact.py tests/test_xfs_adapter_harness.py tests/harness_xfs_driver.asm installer/harness_rom.asm installer/installer_harness.py | $(BUILD)
 	$(CC) -vn $(TARGET) -clib=$(CLIB) --no-crt -m spxn_rom.asm adapters/sampleport_xfs.asm -o $(ADAPTER_CHECK)
 	@$(PYTHON) tests/check_adapter_artifact.py --map $(BUILD)/adapter_check.map --bin $(ADAPTER_CHECK)
+	@$(PYTHON) tests/test_xfs_adapter_harness.py
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ADAPTER_CHECK)'); print(p, p.stat().st_size, 'bytes')"
 
 $(Z80_CHECK): Makefile spxn.c spxresolve.c spxn_stream.c spxudp.c spxtime.c spxf.c spxmount.c spxinfo.c spxtls.c spxengine.c spxn_rom.asm spxmount_rom.asm tests/z80_surface_check.c tests/check_mount_artifact.py spxn.h spxn_internal.h spxn_stream.h spxudp.h spxtime.h spxf.h spxmount.h spxmount_rom.h spxinfo.h spxtls.h spxengine.h spxn_rom.h | $(BUILD)

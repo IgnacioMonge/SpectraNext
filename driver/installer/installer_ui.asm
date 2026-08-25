@@ -1,27 +1,368 @@
-; Progress UI. Only the selected character-cell attributes are changed.
+; Pixel progress bar and centred Ikkle status line from the hardware-proven
+; 104x4 installer UI. Geometry follows PROGRESS_X / PROGRESS_Y / PROGRESS_WIDTH
+; character cells. The 4-pixel bar sits in two attribute rows; the status line
+; is the row below them. Artwork already at $4000 is not redrawn.
+
+defc BAR_ATTR0 = SCREEN_ATTR + PROGRESS_Y * 32 + PROGRESS_X
+defc BAR_ATTR1 = BAR_ATTR0 + 32
+defc STATUS_ROW = PROGRESS_Y + 2
+defc STATUS_ATTR = SCREEN_ATTR + STATUS_ROW * 32
+defc BAR_PIXEL_Y = PROGRESS_Y * 8
+defc BAR_BITMAP = $4000 + ((BAR_PIXEL_Y & $07) * 256) + ((BAR_PIXEL_Y & $38) * 4) + ((BAR_PIXEL_Y & $C0) * 32) + PROGRESS_X
+defc BAR_FILL_Y = BAR_PIXEL_Y + 6
+defc BAR_FILL_BASE = $4000 + ((BAR_FILL_Y & $07) * 256) + ((BAR_FILL_Y & $38) * 4) + ((BAR_FILL_Y & $C0) * 32)
+defc STATUS_PIXEL_Y = STATUS_ROW * 8
+defc STATUS_BITMAP = $4000 + ((STATUS_PIXEL_Y & $07) * 256) + ((STATUS_PIXEL_Y & $38) * 4) + ((STATUS_PIXEL_Y & $C0) * 32)
+defc BAR_INK = $46
+defc STATUS_INK = $47
+defc BAR_INTERIOR = PROGRESS_WIDTH * 8 - 2
+defc BAR_START_X = PROGRESS_X * 8 + 1
+
 progress_step:
     ld a,(progress_step_no)
-    cp PROGRESS_WIDTH
+    cp 8
     ret nc
     ld e,a
     ld d,0
-    ld hl,SCREEN_ATTR+PROGRESS_Y*32+PROGRESS_X
+    ld hl,bar_targets
     add hl,de
-    ld (hl),PROGRESS_ATTR
+    ld a,(hl)
+    ld (bar_target),a
+progress_fill:
+    ld a,(bar_pixels)
+    ld b,a
+    ld a,(bar_target)
+    cp b
+    jr z,progress_filled
+    ld a,b
+    call progress_fill_pixel
+    ld a,(bar_pixels)
+    inc a
+    ld (bar_pixels),a
+    jr progress_fill
+progress_filled:
+    ld a,(progress_step_no)
     inc a
     ld (progress_step_no),a
     ret
+
+progress_fill_pixel:
+    add a,BAR_START_X
+    ld c,a
+    and 7
+    ld b,a
+    ld a,$80
+    jr z,progress_mask_ready
+progress_mask_shift:
+    rrca
+    djnz progress_mask_shift
+progress_mask_ready:
+    ld (bar_mask),a
+    ld a,c
+    srl a
+    srl a
+    srl a
+    ld e,a
+    ld d,0
+    ld hl,BAR_FILL_BASE
+    add hl,de
+    ld b,2
+progress_fill_rows:
+    ld a,(bar_mask)
+    or (hl)
+    ld (hl),a
+    call pixel_down_hl
+    djnz progress_fill_rows
+    ret
+
 progress_complete:
     ld a,(progress_step_no)
-    cp PROGRESS_WIDTH
+    cp 8
     ret nc
     call progress_step
     jr progress_complete
+
 ui_init:
     xor a
+    out ($FE),a
     ld (progress_step_no),a
+    ld (bar_pixels),a
+    call ui_clear_bar
+    call ui_clear_status
+    ld hl,BAR_ATTR0
+    ld b,PROGRESS_WIDTH
+    ld a,BAR_INK
+ui_bar_attrs_0:
+    ld (hl),a
+    inc hl
+    djnz ui_bar_attrs_0
+    ld hl,BAR_ATTR1
+    ld b,PROGRESS_WIDTH
+ui_bar_attrs_1:
+    ld (hl),a
+    inc hl
+    djnz ui_bar_attrs_1
+    ld hl,BAR_BITMAP
+    ld a,h
+    add a,5
+    ld h,a
+    call ui_bar_horizontal
+    ld hl,BAR_BITMAP
+    ld a,l
+    add a,32
+    ld l,a
+    call ui_bar_horizontal
+    ld hl,BAR_BITMAP
+    ld a,h
+    add a,6
+    ld h,a
+    ld b,2
+ui_bar_sides:
+    ld a,(hl)
+    or $80
+    ld (hl),a
+    push hl
+    ld de,PROGRESS_WIDTH - 1
+    add hl,de
+    ld a,(hl)
+    or $01
+    ld (hl),a
+    pop hl
+    call pixel_down_hl
+    djnz ui_bar_sides
     ret
+
+ui_clear_bar:
+    ld hl,BAR_BITMAP
+    ld b,16
+ui_clear_bar_scanline:
+    push bc
+    push hl
+    ld c,PROGRESS_WIDTH
+    xor a
+ui_clear_bar_pixels:
+    ld (hl),a
+    inc hl
+    dec c
+    jr nz,ui_clear_bar_pixels
+    pop hl
+    call pixel_down_hl
+    pop bc
+    djnz ui_clear_bar_scanline
+    ret
+
+ui_bar_horizontal:
+    ld b,PROGRESS_WIDTH
+ui_bar_horizontal_pixels:
+    ld (hl),$FF
+    inc hl
+    djnz ui_bar_horizontal_pixels
+    ret
+
+ui_clear_status:
+    ld hl,STATUS_BITMAP
+    ld b,8
+ui_clear_status_scanline:
+    push bc
+    ld c,32
+    xor a
+ui_clear_status_pixels:
+    ld (hl),a
+    inc l
+    dec c
+    jr nz,ui_clear_status_pixels
+    ld a,l
+    sub 32
+    ld l,a
+    inc h
+    pop bc
+    djnz ui_clear_status_scanline
+    ld hl,STATUS_ATTR
+    ld b,32
+    ld a,STATUS_INK
+ui_clear_status_attrs:
+    ld (hl),a
+    inc hl
+    djnz ui_clear_status_attrs
+    ret
+
+ui_status:
+    push hl
+    ld b,0
+ui_status_count:
+    ld a,(hl)
+    or a
+    jr z,ui_status_centred
+    inc hl
+    inc b
+    jr ui_status_count
+ui_status_centred:
+    ld a,64
+    sub b
+    srl a
+    add a,2
+    ld (ui_nibble),a
+    call ui_clear_status
+    pop hl
+ui_status_next:
+    ld a,(hl)
+    or a
+    ret z
+    inc hl
+    push hl
+    call ui_draw_char
+    pop hl
+    jr ui_status_next
+
+ui_draw_char:
+    push ix
+    cp 32
+    jr c,ui_draw_char_advance
+    cp 91
+    jr nc,ui_draw_char_advance
+    sub 32
+    ld l,a
+    ld h,0
+    ld e,a
+    ld d,0
+    add hl,hl
+    add hl,de
+    ld de,ui_font
+    add hl,de
+    push hl
+    pop ix
+    ld hl,STATUS_BITMAP
+    ld a,(ui_nibble)
+    srl a
+    add a,l
+    ld l,a
+    ld a,(ix+0)
+    rrca
+    rrca
+    rrca
+    rrca
+    call ui_expand_font_row
+    inc h
+    ld a,(ix+0)
+    call ui_expand_font_row
+    inc h
+    ld a,(ix+1)
+    rrca
+    rrca
+    rrca
+    rrca
+    call ui_expand_font_row
+    inc h
+    ld a,(ix+1)
+    call ui_expand_font_row
+    inc h
+    ld a,(ix+2)
+    rrca
+    rrca
+    rrca
+    rrca
+    call ui_expand_font_row
+    inc h
+    ld a,(ix+2)
+    call ui_expand_font_row
+ui_draw_char_advance:
+    ld a,(ui_nibble)
+    inc a
+    ld (ui_nibble),a
+    pop ix
+    ret
+
+ui_expand_font_row:
+    and $0F
+    ld e,a
+    ld d,0
+    push hl
+    ld hl,ui_font_lut
+    add hl,de
+    ld a,(hl)
+    ld e,a
+    pop hl
+    ld a,(ui_nibble)
+    and 1
+    ld a,e
+    jr nz,ui_expand_font_right
+    and $F0
+    jr ui_expand_font_merge
+ui_expand_font_right:
+    and $0F
+ui_expand_font_merge:
+    or (hl)
+    ld (hl),a
+    ret
+
+pixel_down_hl:
+    inc h
+    ld a,h
+    and 7
+    ret nz
+    ld a,l
+    add a,32
+    ld l,a
+    ret c
+    ld a,h
+    sub 8
+    ld h,a
+    ret
+
 ui_error:
     ld a,(error_code)
     out ($FE),a
+    ld a,(error_stage)
+    ld (status_error+6),a
+    ld a,(error_code)
+    push af
+    rrca
+    rrca
+    rrca
+    rrca
+    call ui_error_nibble
+    ld (status_error+8),a
+    pop af
+    call ui_error_nibble
+    ld (status_error+9),a
+    ld hl,status_error
+    jp ui_status
+
+ui_error_nibble:
+    and $0F
+    add a,'0'
+    cp '9'+1
+    ret c
+    add a,'A'-'9'-1
     ret
+
+status_package:  defm "DOWNLOADING PACKAGE",0
+status_checking: defm "CHECKING INSTALLED VERSION",0
+status_current:  defm "ALREADY UP TO DATE",0
+status_cache:    defm "PREPARING INSTALLATION",0
+status_install:  defm "INSTALLING FILES",0
+status_cleanup:  defm "FINISHING INSTALLATION",0
+status_ready:    defm "READY",0
+status_error:    defm "ERROR X XX",0
+
+bar_targets:
+    defb (BAR_INTERIOR*1+4)/8,(BAR_INTERIOR*2+4)/8
+    defb (BAR_INTERIOR*3+4)/8,(BAR_INTERIOR*4+4)/8
+    defb (BAR_INTERIOR*5+4)/8,(BAR_INTERIOR*6+4)/8
+    defb (BAR_INTERIOR*7+4)/8,BAR_INTERIOR
+
+ui_font_lut:
+    defb $00,$22,$44,$55,$66,$88,$AA,$CC,$EE,$FF
+ui_font:
+    defb $00,$00,$00,$55,$55,$05,$06,$60,$00,$06,$86,$86,$28,$58,$18,$61
+    defb $47,$56,$26,$26,$74,$25,$00,$00,$25,$55,$52,$52,$22,$25,$06,$28
+    defb $26,$02,$28,$22,$00,$02,$25,$00,$08,$00,$00,$00,$77,$11,$22,$55
+    defb $26,$68,$62,$27,$22,$28,$26,$12,$58,$81,$21,$62,$56,$68,$11,$85
+    defb $71,$17,$45,$76,$62,$81,$12,$22,$26,$26,$62,$26,$64,$17,$00,$50
+    defb $05,$02,$02,$25,$01,$25,$21,$00,$80,$80,$05,$21,$25,$26,$12,$02
+    defb $26,$88,$52,$26,$68,$66,$76,$76,$67,$45,$55,$54,$76,$66,$67,$85
+    defb $75,$58,$85,$75,$55,$26,$58,$62,$66,$86,$66,$82,$22,$28,$41,$11
+    defb $62,$66,$87,$66,$55,$55,$58,$68,$88,$66,$86,$66,$66,$26,$66,$62
+    defb $76,$67,$55,$26,$66,$74,$76,$67,$66,$45,$21,$62,$82,$22,$22,$66
+    defb $66,$68,$66,$66,$62,$66,$88,$82,$66,$26,$66,$66,$62,$22,$81,$22
+    defb $58

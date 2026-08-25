@@ -232,15 +232,21 @@ def convert_pixels(pixels: list[list[tuple[int, int, int]]]) -> bytes:
 def apply_progress_bar(scr: bytes, x: int, y: int, width: int) -> bytes:
     if len(scr) != SCR_SIZE:
         raise ValueError("SCR must be 6912 bytes")
-    if width < 0 or x < 0 or y < 0 or x + width > 32 or y >= 24:
-        raise ValueError("progress bar outside screen")
+    if width == 0:
+        return scr
+    if width < 0 or x < 0 or y < 0 or x + width > 32 or y + 2 >= 24:
+        raise ValueError("installer UI needs bar rows y/y+1 and status row y+2")
     result = bytearray(scr)
-    for col in range(x, x + width):
-        result[6144 + y * 32 + col] = (
-            0x47  # bright white paper, black ink: empty, predictable cell
-        )
-        for row in range(y * 8, y * 8 + 8):
-            result[_bitmap_offset(row, col)] = 0
+    for bar_row in (y, y + 1):
+        for col in range(x, x + width):
+            result[6144 + bar_row * 32 + col] = 0x46
+            for pixel_row in range(bar_row * 8, bar_row * 8 + 8):
+                result[_bitmap_offset(pixel_row, col)] = 0
+    status_row = y + 2
+    for col in range(32):
+        result[6144 + status_row * 32 + col] = 0x47
+        for pixel_row in range(status_row * 8, status_row * 8 + 8):
+            result[_bitmap_offset(pixel_row, col)] = 0
     return bytes(result)
 
 

@@ -13,6 +13,8 @@ PUBLIC _spxn_rom_hlcall
 PUBLIC _spxn_rom_ixcall
 PUBLIC _spxn_rom_detect
 PUBLIC _spxn_rom_error
+PUBLIC _spxn_rom_error_clear
+PUBLIC _spxn_rom_error_set
 PUBLIC _spxn_rom_last_error
 PUBLIC _spxn_regs
 PUBLIC spxn_ctrlreg_probe_locked
@@ -101,6 +103,21 @@ _spxn_rom_error:
     ld   a, (last_error)
     ld   l, a
     ld   h, 0
+    ret
+
+; void spxn_rom_error_clear(void)
+; Clear immediately before a diagnostic ROM call when the caller needs to
+; distinguish that call's carry byte from an earlier failure.
+_spxn_rom_error_clear:
+    xor  a
+    ld   (last_error), a
+    ret
+
+; Internal seam helper: restore a captured diagnostic after cleanup.
+; void spxn_rom_error_set(uint8_t error) __z88dk_fastcall
+_spxn_rom_error_set:
+    ld   a, l
+    ld   (last_error), a
     ret
 
 ; CTRLREG readback primitive shared with the proof-only diagnostics.

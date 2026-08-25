@@ -1,0 +1,334 @@
+"""Executable gate for the XFS compatibility seam.
+
+Runs `adapters/sampleport_xfs.asm` against the emulated ROM and asserts the
+portable configuration transaction from docs/porting.md: create `/CFG` when it
+is missing, distinguish a new file by positively scanning its parent,
+overwrite an existing flash path without a second commit, and remove only what
+a failed write, close or commit created.
+"""
+
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "installer"))
+
+from installer_harness import HarnessError, MockFile, run_installer  # noqa: E402
+
+DRIVER = ROOT / "tests" / "harness_xfs_driver.asm"
+SOURCES = (
+    DRIVER,
+    ROOT / "spxn_rom.asm",
+    ROOT / "adapters" / "sampleport_xfs.asm",
+)
+
+CFG_DIR = "/CFG"
+CFG_PATH = "/CFG/APP.CFG"
+RECORD = b"MSCF" + b"\xa5" * 28
+
+O_RDONLY = 0x0001
+O_CREATE_TRUNC = 0x0302
+O_WRITE_TRUNC = 0x0202
+CREATE_MODE = 0x01B6
+XFS_COMMIT = 0x8000
+
+STAGE_OK = 0
+STAGE_DIR_VERIFY = 4
+STAGE_FILE_CREATE = 6
+STAGE_FILE_WRITE = 7
+STAGE_FILE_CLOSE = 8
+STAGE_FILE_COMMIT = 9
+
+
+class GateError(SystemExit):
+    pass
+
+
+def check(condition: bool, message: str) -> None:
+    if not condition:
+        raise GateError(f"xfs adapter gate: {message}")
+
+
+def build_driver(defines=()) -> tuple[bytes, dict[str, int]]:
+    assembler = shutil.which("z88dk-z80asm")
+    if assembler is None:
+        raise HarnessError("z88dk-z80asm not found")
+    with tempfile.TemporaryDirectory(prefix="spxf-harness-") as raw:
+        work = Path(raw)
+        for source in SOURCES:
+            shutil.copy2(source, work / source.name)
+        completed = subprocess.run(
+            [assembler, "-b", "-m", "-s", f"-O{work}", "-oxfsdriver"]
+            + [f"-D{value}" for value in defines]
+            + [str(work / source.name) for source in SOURCES],
+            cwd=work,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if completed.returncode:
+            raise HarnessError((completed.stdout + completed.stderr).strip())
+        image = (work / "xfsdriver_code_user.bin").read_bytes()
+        map_text = (work / "xfsdriver.map").read_text(encoding="utf-8")
+    symbols = {
+        match.group(1): int(match.group(2), 16)
+        for match in re.finditer(
+            r"^(\w+)\s*=\s*\$([0-9A-Fa-f]+)\b", map_text, re.MULTILINE
+        )
+    }
+    return image, symbols
+
+
+def save(image, symbols, files, *, faults=None, mode=0):
+    candidate = bytearray(image)
+    candidate[symbols["xfs_test_mode"] - 0x6000] = mode
+    result = run_installer(
+        bytes(candidate), files, mounted=(0, 2), start_slot=2, faults=faults
+    )
+    stage = result.memory[symbols["xfs_stage"]]
+    failed = result.memory[symbols["xfs_failed"]]
+    return result, stage, failed
+
+
+def assert_pinned(result) -> None:
+    """Every path lookup must select slot 0 first, whatever was current."""
+    current = None
+    for call in result.calls:
+        if call.name == "SETMOUNTPOINT":
+            current = call.a
+            continue
+        if call.name in (
+            "OPEN", "OPENDIR", "READDIR", "MKDIR", "CHMOD", "UNLINK"
+        ):
+            check(
+                call.slot == 0 and current == 0,
+                f"{call.name} {call.path!r} ran on slot {call.slot}",
+            )
+
+
+def assert_write_descriptors(result) -> None:
+    live_fd = None
+    for call in result.calls:
+        if call.name == "OPEN" and not call.failed:
+            live_fd = call.out_a
+        elif call.name == "WRITE":
+            check(live_fd is not None, "WRITE ran without a successful OPEN")
+            check(
+                call.a == live_fd,
+                f"WRITE used fd ${call.a:02X}, OPEN returned ${live_fd:02X}",
+            )
+        elif call.name == "VCLOSE":
+            live_fd = None
+
+
+def case_first_save(image, symbols) -> None:
+    result, stage, failed = save(image, symbols, [])
+    check(failed == 0, f"first save failed at stage {stage}")
+    check(stage == STAGE_OK, f"first save reported stage {stage}")
+    assert_pinned(result)
+    assert_write_descriptors(result)
+
+    mkdir_calls = result.named("MKDIR")
+    check(
+        len(mkdir_calls) == 2
+        and mkdir_calls[0].path == CFG_DIR
+        and not mkdir_calls[0].failed
+        and mkdir_calls[1].path == CFG_DIR
+        and mkdir_calls[1].result == 0x11,
+        "first save did not create /CFG then tolerate re-MKDIR EEXIST",
+    )
+    commits = [c for c in result.named("CHMOD") if c.de == XFS_COMMIT]
+    check([c.path for c in commits] == [CFG_PATH],
+          f"committed paths are {[c.path for c in commits]}")
+    create = [c for c in result.named("OPEN") if c.path == CFG_PATH][-1]
+    check(
+        create.de == O_CREATE_TRUNC and create.bc == CREATE_MODE,
+        f"config file was created with DE=${create.de:04X} BC=${create.bc:04X}",
+    )
+    check(
+        len([c for c in result.named("OPEN") if c.path == CFG_PATH]) == 1,
+        "a first save probed the missing child before creating it",
+    )
+    opendir = result.first("OPENDIR")
+    check(
+        opendir is not None and opendir.failed,
+        "a missing /CFG must fail OPENDIR before MKDIR",
+    )
+    cfg_opens = [c for c in result.named("OPENDIR") if c.path == CFG_DIR]
+    check(
+        len(cfg_opens) == 3
+        and not cfg_opens[1].failed
+        and not cfg_opens[2].failed,
+        "a newly created /CFG was not verified and scanned before child creation",
+    )
+    entries = result.named("READDIR")
+    check(len(entries) == 1 and entries[0].result == 0x21,
+          "an empty /CFG was not exhausted before child creation")
+    stored = result.file(CFG_PATH)
+    check(stored is not None, "the configuration file was not created")
+    check(stored.data == RECORD, f"stored record is {stored.data!r}")
+    check(stored.committed, "the new configuration file was left uncommitted")
+
+
+def case_overwrite(image, symbols) -> None:
+    files = [
+        MockFile(CFG_DIR, 0, b"", directory=True),
+        MockFile(CFG_PATH, 0, b"OLD" + b"\x00" * 29, capacity=0x0100),
+    ]
+    result, stage, failed = save(image, symbols, files)
+    check(failed == 0, f"overwrite failed at stage {stage}")
+    assert_pinned(result)
+    assert_write_descriptors(result)
+    check(not result.named("MKDIR"), "an existing /CFG was created again")
+    opendir = result.first("OPENDIR")
+    check(
+        opendir is not None and not opendir.failed,
+        "an existing /CFG was not opened",
+    )
+    closes = [c.name for c in result.calls if c.name in ("CLOSEDIR", "VCLOSE")]
+    check(
+        closes and closes[0] == "CLOSEDIR",
+        f"the directory handle must be released with CLOSEDIR, not VCLOSE: {closes}",
+    )
+    check(
+        not [c for c in result.named("CHMOD") if c.de == XFS_COMMIT],
+        "an existing flash path must not be committed a second time",
+    )
+    opens = [c for c in result.named("OPEN") if c.path == CFG_PATH]
+    check(
+        len(opens) == 1
+        and opens[0].de == O_WRITE_TRUNC and not opens[0].failed,
+        "overwrite did not use one non-creating truncate after directory scan",
+    )
+    entries = result.named("READDIR")
+    check(len(entries) == 1 and not entries[0].failed,
+          "existing child was not found through READDIR")
+    stored = result.file(CFG_PATH)
+    check(stored is not None and stored.data == RECORD, "overwrite lost the record")
+
+
+def case_existing_dir_missing_file(image, symbols) -> None:
+    files = [MockFile(CFG_DIR, 0, b"", directory=True)]
+    result, stage, failed = save(image, symbols, files)
+    check(failed == 0 and stage == STAGE_OK,
+          f"new child in existing directory failed at stage {stage}")
+    opens = [c for c in result.named("OPEN") if c.path == CFG_PATH]
+    check(
+        len(opens) == 1
+        and opens[0].de == O_CREATE_TRUNC and not opens[0].failed,
+        "missing child in an existing directory was not created directly",
+    )
+    entries = result.named("READDIR")
+    check(len(entries) == 1 and entries[0].result == 0x21,
+          "missing child was not established by exhausting its parent")
+    mkdir_calls = result.named("MKDIR")
+    check(
+        len(mkdir_calls) == 1
+        and mkdir_calls[0].path == CFG_DIR
+        and not mkdir_calls[0].failed,
+        "committed /CFG was not materialized in RAM before child creation",
+    )
+    stored = result.file(CFG_PATH)
+    check(stored is not None and stored.committed,
+          "new child in an existing directory was not committed")
+
+
+def case_write_failure(image, symbols) -> None:
+    files = [MockFile(CFG_DIR, 0, b"", directory=True)]
+    result, stage, failed = save(image, symbols, files, faults={"write": 1})
+    check(failed == 1, "a failed write must fail the save")
+    check(stage == STAGE_FILE_WRITE, f"write failure reported stage {stage}")
+    stored = result.file(CFG_PATH)
+    check(
+        stored is None or stored.name.startswith("(unlinked)"),
+        "a failed first write left a partial configuration file behind",
+    )
+
+
+def case_close_failure(image, symbols) -> None:
+    files = [MockFile(CFG_DIR, 0, b"", directory=True)]
+    result, stage, failed = save(image, symbols, files, faults={"close": 1})
+    check(failed == 1, "a failed close must fail the save")
+    check(stage == STAGE_FILE_CLOSE, f"close failure reported stage {stage}")
+    stored = result.file(CFG_PATH)
+    check(
+        stored is None or stored.name.startswith("(unlinked)"),
+        "a failed close left an uncommitted configuration file behind",
+    )
+
+
+def case_commit_failure(image, symbols) -> None:
+    files = [MockFile(CFG_DIR, 0, b"", directory=True)]
+    result, stage, failed = save(image, symbols, files, faults={"chmod": 1})
+    check(failed == 1, "a failed commit must fail the save")
+    check(stage == STAGE_FILE_COMMIT, f"commit failure reported stage {stage}")
+    stored = result.file(CFG_PATH)
+    check(
+        stored is None or stored.name.startswith("(unlinked)"),
+        "a failed commit left an uncommitted RAM-layer file behind",
+    )
+
+
+def case_missing_dir_open_fails(image, symbols) -> None:
+    """A create that cannot open reports the product's own stage 6."""
+    result, stage, failed = save(image, symbols, [], faults={"open": 3})
+    check(failed == 1, "an unopenable configuration path must fail the save")
+    check(stage == STAGE_FILE_CREATE, f"create failure reported stage {stage}")
+
+
+def case_created_dir_must_verify(image, symbols) -> None:
+    result, stage, failed = save(image, symbols, [], faults={"opendir": 2})
+    check(failed == 1, "an invisible newly created directory must fail the save")
+    check(stage == STAGE_DIR_VERIFY, f"directory verify failure reported stage {stage}")
+    check(not result.named("OPEN"), "child creation ran after failed directory verify")
+
+
+def case_missing_parent_is_rejected(image, symbols) -> None:
+    result, stage, failed = save(image, symbols, [], mode=1)
+    check(failed == 0 and stage == STAGE_OK,
+          f"missing-parent probe failed at stage {stage}")
+    opened = [c for c in result.named("OPEN") if c.path == "/MISSING/CHILD.CFG"]
+    check(
+        not opened,
+        "a missing parent reached child OPEN instead of failing OPENDIR",
+    )
+    parents = [c for c in result.named("OPENDIR") if c.path == "/MISSING"]
+    check(len(parents) == 1 and parents[0].result == 0x02,
+          "missing parent did not return ENOENT $02")
+    check(result.file("/MISSING/CHILD.CFG") is None,
+          "nested create materialized a child below a missing parent")
+
+
+def main() -> int:
+    image, symbols = build_driver()
+    for name in ("xfs_stage", "xfs_failed", "xfs_record"):
+        if name not in symbols:
+            raise GateError(f"xfs adapter gate: driver map is missing {name}")
+    case_first_save(image, symbols)
+    case_overwrite(image, symbols)
+    case_existing_dir_missing_file(image, symbols)
+    case_write_failure(image, symbols)
+    case_close_failure(image, symbols)
+    case_commit_failure(image, symbols)
+    case_missing_dir_open_fails(image, symbols)
+    case_created_dir_must_verify(image, symbols)
+    case_missing_parent_is_rejected(image, symbols)
+    _, relocated = build_driver(
+        ("SPXN_XFS_STATE_BASE=$5B40", "SPXN_XFS_DIR_SCRATCH=$6700")
+    )
+    check(relocated.get("_esx_handle") == 0x5B40,
+          "consumer state base override was ignored")
+    check(relocated.get("_spxn_xfs_state_end") == 0x5B54,
+          "consumer state extent override was ignored")
+    check(relocated.get("_spxn_xfs_dir_scratch") == 0x6700,
+          "consumer directory scratch override was ignored")
+    print(f"XFS adapter emulated-ROM gate: PASS ({len(image)} byte driver+seam)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

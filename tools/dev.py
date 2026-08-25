@@ -32,6 +32,21 @@ DRIVER = ROOT / "driver"
 MAKE_PYTHON = f'PYTHON="{Path(sys.executable).resolve().as_posix()}"'
 TNFSD_VERSION = "v24.0522.1"
 TNFSD_RELEASE = "https://github.com/FujiNetWIFI/tnfsd/releases/download"
+FUSEX_VERSION = "1.8.0-fusex-0.7"
+FUSEX_RELEASE = "https://github.com/speccytools/fusex/releases/download"
+FUSEX_WINDOWS_ASSET = f"fusex-spectranext-{FUSEX_VERSION}-win32-setup.exe"
+FUSEX_WINDOWS_SHA256 = (
+    "62d8e4b1796189761645345cd67ac7be968a0c49afa0ac17c0c923dd5fda9665"
+)
+FUSEX_INSTALL = TOOLS / "fusex" / FUSEX_VERSION / "win32"
+FUSEX_PROFILE = TOOLS / "fusex" / FUSEX_VERSION / "profile"
+SPECTRANET_ROM_LENGTH = 0x20000
+SPECTRANET_CONFIG_OFFSET = 0x1F000
+SPECTRANET_CONFIG_SIZE = 0x1000
+SPECTRANET_AUTO_MOUNT_SECTION = 0x01FF
+SPECTRANET_MOUNT_RESOURCE_ITEM = 0x00
+SPECTRANET_AUTO_BOOT_ITEM = 0x81
+SPECTRANET_INDEX_HANDLER = b"\xed\x7b\xfe\x38\xd1\x21\x00\xdb\xef"
 
 
 def host_system() -> str:
@@ -98,20 +113,24 @@ def find_tnfsd(explicit: Optional[str] = None) -> Optional[Path]:
 
 def find_fusex(explicit: Optional[str] = None) -> Optional[Path]:
     configured = explicit or os.environ.get("FUSEX_EXE")
-    candidates = []
     if configured:
-        candidates.append(Path(configured).expanduser())
+        path = Path(configured).expanduser()
+        return path.resolve() if path.is_file() else None
+
+    local = FUSEX_INSTALL / "fuse.exe"
+    if local.is_file():
+        return local.resolve()
+
+    if host_system() == "win":
+        return None
+
+    candidates = []
     found = executable(("fusex", "fuse"))
     if found:
         candidates.append(found)
 
     home = Path.home()
-    if host_system() == "win":
-        candidates.append(
-            Path(os.environ.get("ProgramFiles(x86)", "C:/Program Files (x86)"))
-            / "FuseX/fuse.exe"
-        )
-    elif host_system() == "macos":
+    if host_system() == "macos":
         candidates.extend(
             [
                 Path("/Applications/FuseX.app/Contents/MacOS/fuse"),
@@ -130,7 +149,7 @@ def find_ramfs(explicit: Optional[str] = None) -> Optional[Path]:
     if configured:
         return Path(configured).expanduser().resolve()
 
-    candidates = []
+    candidates = [FUSEX_PROFILE / "xfs"]
     if host_system() == "win" and os.environ.get("USERPROFILE"):
         candidates.append(Path(os.environ["USERPROFILE"]) / "xfs")
     candidates.extend(
@@ -230,6 +249,280 @@ def install_tnfsd() -> Path:
         binary.chmod(binary.stat().st_mode | 0o111)
     print(f"Installed {binary}")
     return binary
+
+
+def _spectranet_config_items(rom: bytes) -> dict[tuple[int, int], object]:
+    if len(rom) != SPECTRANET_ROM_LENGTH:
+        raise RuntimeError(
+            f"Spectranet ROM must be {SPECTRANET_ROM_LENGTH} bytes, got {len(rom)}"
+        )
+    config = rom[SPECTRANET_CONFIG_OFFSET : SPECTRANET_CONFIG_OFFSET + SPECTRANET_CONFIG_SIZE]
+    total = int.from_bytes(config[0:2], "little")
+    if total < 2 or total + 2 > len(config) or config[total : total + 2] != b"\xff\xff":
+        raise RuntimeError("FuseX Spectranet ROM has an invalid configuration page")
+
+    items: dict[tuple[int, int], object] = {}
+    offset = 2
+    while offset < total:
+        if offset + 4 > total:
+            raise RuntimeError("truncated section in FuseX Spectranet ROM")
+        section = int.from_bytes(config[offset : offset + 2], "little")
+        section_size = int.from_bytes(config[offset + 2 : offset + 4], "little")
+        pointer = offset + 4
+        section_end = pointer + section_size
+        if section_end > total:
+            raise RuntimeError("oversized section in FuseX Spectranet ROM")
+
+        while pointer < section_end:
+            item = config[pointer]
+            pointer += 1
+            item_type = item & 0xC0
+            if item_type == 0x00:
+                terminator = config.find(b"\0", pointer, section_end)
+                if terminator < 0:
+                    raise RuntimeError("unterminated string in FuseX Spectranet ROM")
+                value: object = config[pointer:terminator].decode("ascii")
+                pointer = terminator + 1
+            elif item_type == 0x80:
+                if pointer >= section_end:
+                    raise RuntimeError("truncated byte in FuseX Spectranet ROM")
+                value = config[pointer]
+                pointer += 1
+            elif item_type == 0xC0:
+                if pointer + 2 > section_end:
+                    raise RuntimeError("truncated integer in FuseX Spectranet ROM")
+                value = int.from_bytes(config[pointer : pointer + 2], "little")
+                pointer += 2
+            else:
+                raise RuntimeError("invalid item type in FuseX Spectranet ROM")
+            items[(section, item)] = value
+        offset = section_end
+    return items
+
+
+def _pristine_fusex_rom(path: Path) -> bytes:
+    try:
+        rom = path.read_bytes()
+    except OSError as error:
+        raise RuntimeError(f"cannot read FuseX Spectranet ROM {path}: {error}") from error
+    items = _spectranet_config_items(rom)
+    mount = items.get(
+        (SPECTRANET_AUTO_MOUNT_SECTION, SPECTRANET_MOUNT_RESOURCE_ITEM)
+    )
+    autoboot = items.get(
+        (SPECTRANET_AUTO_MOUNT_SECTION, SPECTRANET_AUTO_BOOT_ITEM), 0
+    )
+    if mount != "xfs://ram/" or autoboot != 0:
+        raise RuntimeError(
+            "FuseX ROM is not the required Launcher/menu profile "
+            "(xfs://ram/, autoboot disabled)"
+        )
+    return rom
+
+
+def _spectranet_autoboot_rom(rom: bytes) -> bytes:
+    local = bytearray(rom)
+    config_start = SPECTRANET_CONFIG_OFFSET
+    total = int.from_bytes(local[config_start : config_start + 2], "little")
+    offset = 2
+    while offset < total:
+        section = int.from_bytes(
+            local[config_start + offset : config_start + offset + 2], "little"
+        )
+        section_size = int.from_bytes(
+            local[config_start + offset + 2 : config_start + offset + 4], "little"
+        )
+        section_end = offset + 4 + section_size
+        if section == SPECTRANET_AUTO_MOUNT_SECTION:
+            insertion = config_start + section_end
+            tail = bytes(local[insertion : config_start + total + 2])
+            local[insertion + 2 : insertion + 2 + len(tail)] = tail
+            local[insertion : insertion + 2] = bytes(
+                (SPECTRANET_AUTO_BOOT_ITEM, 1)
+            )
+            local[config_start : config_start + 2] = (total + 2).to_bytes(
+                2, "little"
+            )
+            local[
+                config_start + offset + 2 : config_start + offset + 4
+            ] = (section_size + 2).to_bytes(2, "little")
+            return bytes(local)
+        offset = section_end
+    raise RuntimeError("FuseX ROM has no auto-mount section for test autoboot")
+
+
+def _spectranet_local_rom(rom: bytes, *, autoboot: bool = False) -> bytes:
+    matches = [
+        offset
+        for offset in range(len(rom))
+        if rom.startswith(SPECTRANET_INDEX_HANDLER, offset)
+    ]
+    if len(matches) != 1:
+        raise RuntimeError(
+            "FuseX ROM does not contain exactly one Resource Index launch site"
+        )
+    local = bytearray(rom)
+    if autoboot:
+        local = bytearray(_spectranet_autoboot_rom(local))
+    else:
+        local[matches[0]] = 0xC9
+    source_hash = 2166136261
+    for byte in rom:
+        source_hash = ((source_hash ^ byte) * 16777619) & 0xFFFFFFFF
+    return (
+        b"FSNROM01"
+        + source_hash.to_bytes(4, "big")
+        + len(rom).to_bytes(4, "big")
+        + local
+    )
+
+
+def _sanitize_fusex_config(profile: Path) -> None:
+    config = profile / "fuse.cfg"
+    lines = config.read_text(encoding="utf-8").splitlines() if config.is_file() else []
+    sanitized: list[str] = []
+    autoload_written = False
+    autosave_written = False
+    for line in lines:
+        key, separator, _ = line.partition("=")
+        option = key.strip().casefold() if separator else ""
+        if option == "autoload":
+            if not autoload_written:
+                sanitized.append("autoload=0")
+                autoload_written = True
+        elif option == "autosavesettings":
+            if not autosave_written:
+                sanitized.append("autosavesettings=0")
+                autosave_written = True
+        elif option != "tapefile":
+            sanitized.append(line)
+    if not autoload_written:
+        sanitized.append("autoload=0")
+    if not autosave_written:
+        sanitized.append("autosavesettings=0")
+
+    with tempfile.NamedTemporaryFile(
+        mode="w",
+        encoding="utf-8",
+        newline="\n",
+        prefix=".spxn-fuse-",
+        dir=str(profile),
+        delete=False,
+    ) as stream:
+        temporary = Path(stream.name)
+        stream.write("\n".join(sanitized) + "\n")
+    try:
+        temporary.replace(config)
+    finally:
+        try:
+            temporary.unlink()
+        except FileNotFoundError:
+            pass
+
+
+def prepare_fusex_profile(
+    binary: Path, profile: Path = FUSEX_PROFILE, test_tap: Optional[Path] = None
+) -> Path:
+    source_rom = binary.parent / "roms" / "spectranet.rom"
+    local_rom = _spectranet_local_rom(
+        _pristine_fusex_rom(source_rom), autoboot=test_tap is not None
+    )
+    profile.mkdir(parents=True, exist_ok=True)
+    xfs = profile / "xfs"
+    xfs.mkdir(exist_ok=True)
+    if test_tap is not None:
+        tools_path = str(TOOLS)
+        added_tools_path = tools_path not in sys.path
+        if added_tools_path:
+            sys.path.insert(0, tools_path)
+        try:
+            from build_installer import build_local_launcher
+        finally:
+            if added_tools_path:
+                sys.path.remove(tools_path)
+
+        shutil.copyfile(test_tap, xfs / "FUSEX.tap")
+        (xfs / "boot.zx").write_bytes(
+            build_local_launcher("FUSEX", "FUSEX.tap")
+        )
+    _sanitize_fusex_config(profile)
+    with tempfile.NamedTemporaryFile(
+        prefix=".spxn-spectranet-", dir=str(profile), delete=False
+    ) as stream:
+        temporary = Path(stream.name)
+        stream.write(local_rom)
+    try:
+        temporary.replace(profile / "spectranet.rom")
+    finally:
+        try:
+            temporary.unlink()
+        except FileNotFoundError:
+            pass
+    return profile
+
+
+def install_fusex() -> Path:
+    if host_system() != "win" or host_arch() != "x64":
+        raise RuntimeError(
+            "bootstrap-fusex currently supports Windows x64; set FUSEX_EXE "
+            "to a platform-native FuseX build"
+        )
+
+    binary = FUSEX_INSTALL / "fuse.exe"
+    if binary.is_file():
+        prepare_fusex_profile(binary)
+        print(f"FuseX already available: {binary}")
+        return binary.resolve()
+    if FUSEX_INSTALL.exists():
+        raise RuntimeError(f"incomplete local FuseX install: {FUSEX_INSTALL}")
+
+    archive_tool = executable(("7z", "7zz"))
+    if not archive_tool:
+        raise RuntimeError("7z is required to extract the official FuseX installer")
+    url = f"{FUSEX_RELEASE}/{FUSEX_VERSION}/{FUSEX_WINDOWS_ASSET}"
+    FUSEX_INSTALL.parent.mkdir(parents=True, exist_ok=True)
+
+    print(f"Downloading {url}")
+    request = urllib.request.Request(url, headers={"User-Agent": "SpectraNext-tools"})
+    with tempfile.TemporaryDirectory(prefix="spxn-fusex-download-") as temp_dir:
+        archive = Path(temp_dir) / FUSEX_WINDOWS_ASSET
+        with urllib.request.urlopen(request) as response, archive.open("wb") as output:
+            shutil.copyfileobj(response, output)
+        actual_hash = sha256(archive)
+        if actual_hash != FUSEX_WINDOWS_SHA256:
+            raise RuntimeError(
+                f"FuseX SHA-256 mismatch: expected {FUSEX_WINDOWS_SHA256}, "
+                f"got {actual_hash}"
+            )
+
+        with tempfile.TemporaryDirectory(
+            prefix=".spxn-fusex-extract-", dir=str(FUSEX_INSTALL.parent)
+        ) as extract_dir:
+            staging = Path(extract_dir) / "distribution"
+            staging.mkdir()
+            subprocess.run(
+                [str(archive_tool), "x", "-y", f"-o{staging}", str(archive)],
+                check=True,
+            )
+            staged_binary = staging / "fuse.exe"
+            _pristine_fusex_rom(staging / "roms" / "spectranet.rom")
+            if not staged_binary.is_file():
+                raise RuntimeError("official FuseX package does not contain fuse.exe")
+            staging.replace(FUSEX_INSTALL)
+
+    prepare_fusex_profile(binary)
+    print(f"Installed {binary}")
+    print(f"Profile   {FUSEX_PROFILE} (Launcher/menu, autoboot disabled)")
+    return binary.resolve()
+
+
+def require_fusex(explicit: Optional[str] = None) -> Path:
+    binary = find_fusex(explicit)
+    if binary:
+        return binary
+    if not explicit and not os.environ.get("FUSEX_EXE"):
+        return install_fusex()
+    raise RuntimeError("configured FuseX executable does not exist")
 
 
 def resolve_root(value: Optional[str]) -> Path:
@@ -349,6 +642,7 @@ def serve_tnfs(
     port: int,
     ip_value: Optional[str],
     exe_value: Optional[str],
+    slot: int = 3,
 ) -> None:
     root = resolve_root(root_value)
     binary = find_tnfsd(exe_value)
@@ -356,8 +650,8 @@ def serve_tnfs(
         raise RuntimeError("tnfsd not found; run: tools/dev bootstrap-tnfs")
     ip = lan_ip(ip_value)
     print(f"Serving {root} over TNFS at {ip}:{port} (UDP)")
-    print(f'%mount 3, "tnfs://{ip}/"')
-    print("%fs 3")
+    print(f'%mount {slot}, "tnfs://{ip}/"')
+    print(f"%fs {slot}")
     print(firewall_hint(ip, port, "udp"))
     subprocess.run([str(binary), str(root), "-p", str(port)], check=True)
 
@@ -410,9 +704,13 @@ def run_accept_data_build(collector: Optional[str] = None) -> None:
 def launch_fusex(
     tap_value: Optional[str], machine: str, gdb_port: int, exe_value: Optional[str]
 ) -> None:
-    binary = find_fusex(exe_value)
-    if not binary:
-        raise RuntimeError("FuseX not found; set FUSEX_EXE to its executable")
+    binary = require_fusex(exe_value)
+    environment = None
+    profile = None
+    if host_system() == "win":
+        profile = prepare_fusex_profile(binary)
+        environment = os.environ.copy()
+        environment["USERPROFILE"] = str(profile)
     argv = [
         str(binary),
         "--machine",
@@ -432,9 +730,83 @@ def launch_fusex(
     print(f"FuseX     : {binary}")
     print(f"machine   : {machine}")
     print(f"gdbserver : {gdb_port}")
-    ramfs = find_ramfs()
+    if profile:
+        print(f"profile   : {profile} (Launcher/menu, autoboot disabled)")
+    ramfs = profile / "xfs" if profile else find_ramfs()
     print(f"RAMFS     : {ramfs or 'not detected (set FUSEX_RAMFS)'}")
-    subprocess.Popen(argv)
+    subprocess.Popen(argv, env=environment)
+
+
+def run_fusex_test(
+    tap_value: str,
+    timeout: int,
+    expected: list[str],
+    rejected: list[str],
+    machine: str,
+    exe_value: Optional[str],
+) -> None:
+    if timeout < 1:
+        raise RuntimeError("FuseX test timeout must be at least one second")
+    binary = require_fusex(exe_value)
+    tap = Path(tap_value).expanduser().resolve()
+    if not tap.is_file():
+        raise RuntimeError(f"TAP does not exist: {tap}")
+
+    argv = [
+        str(binary),
+        "--machine",
+        machine,
+        "--spectranet",
+        "--traps",
+        "--no-sound",
+        "--speed",
+        "100",
+    ]
+    with tempfile.TemporaryDirectory(prefix="spxn-fusex-test-") as temp_dir:
+        environment = None
+        if host_system() == "win":
+            profile = prepare_fusex_profile(binary, Path(temp_dir), tap)
+            environment = os.environ.copy()
+            environment["USERPROFILE"] = str(profile)
+        print(f"FuseX test: {tap}")
+        print("mode      : unattended TAP/stdout; no UI interaction")
+        process = subprocess.Popen(
+            argv,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=environment,
+        )
+        timed_out = False
+        try:
+            output, error_output = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            process.kill()
+            output, error_output = process.communicate()
+
+    output = output or ""
+    error_output = error_output or ""
+    if output:
+        print(output.rstrip())
+    if error_output:
+        print("--- FuseX stderr ---")
+        print(error_output.rstrip())
+    found_rejections = [text for text in rejected if text in output]
+    missing_expectations = [text for text in expected if text not in output]
+    if found_rejections:
+        raise RuntimeError(
+            "FuseX test emitted rejected text: " + ", ".join(found_rejections)
+        )
+    if missing_expectations:
+        raise RuntimeError(
+            "FuseX test did not emit expected text: " + ", ".join(missing_expectations)
+        )
+    if not timed_out and process.returncode:
+        raise RuntimeError(f"FuseX exited with code {process.returncode}")
+    print("PASS FuseX stdout verdict")
 
 
 def run_proof_collector(timeout: int) -> None:
@@ -587,6 +959,14 @@ def port_hardware_template(manifest: str, gate_report: str, output: str) -> None
     spec = load_manifest(Path(manifest))
     write_hardware_template(spec, Path(gate_report), Path(output))
     print(f"hardware checklist: {Path(output).resolve()}")
+    resource_root = spec.installer_output.relative_to(spec.repo).as_posix()
+    print("resource install (local TNFS, Resource Index context):")
+    print(f"  SPXN_DEV tnfs --root {resource_root} --slot 2")
+    print("  %umount 2")
+    print('  %mount 2, "tnfs://<host-ip>/"')
+    print("  %fs 2")
+    print('  %load "boot.zx"')
+    print("  boot.zx is BASIC .zx; do not use %tapein")
 
 
 def port_handoff(
@@ -608,8 +988,8 @@ def doctor() -> int:
         print(f"{name:<10}: {path or 'MISSING'}")
     print(f"tnfsd     : {find_tnfsd() or 'missing (bootstrap-tnfs)'}")
     print(f"spx       : {executable(('spx',)) or 'optional, not installed'}")
-    print(f"FuseX     : {find_fusex() or 'optional, not detected'}")
-    print(f"FuseX RAM : {find_ramfs() or 'optional, not detected'}")
+    print(f"FuseX     : {find_fusex() or 'missing (bootstrap-fusex)'}")
+    print(f"FuseX RAM : {find_ramfs() or 'missing (bootstrap-fusex)'}")
     try:
         print(f"LAN IPv4  : {lan_ip()}")
     except RuntimeError as error:
@@ -625,6 +1005,9 @@ def parser() -> argparse.ArgumentParser:
     ip = commands.add_parser("ip", help="print the selected LAN IPv4")
     ip.add_argument("--ip", help="validate and print this override")
     commands.add_parser("bootstrap-tnfs", help="install the native TNFS daemon")
+    commands.add_parser(
+        "bootstrap-fusex", help="install pinned FuseX into ignored repo tooling"
+    )
 
     build = commands.add_parser("build", help="build the proof TAP")
     build.add_argument("--test-only", action="store_true")
@@ -639,6 +1022,13 @@ def parser() -> argparse.ArgumentParser:
     installer.add_argument("--zx0", default="z88dk-zx0")
     installer.add_argument("--assembler", default="z88dk-z80asm")
     installer.add_argument("--preview")
+
+    installer_template = commands.add_parser(
+        "installer-template", help="generate the canonical installer SCR/PNG artwork"
+    )
+    installer_template.add_argument("output")
+    installer_template.add_argument("--preview")
+    installer_template.add_argument("--title", default="APPLICATION")
 
     port = commands.add_parser(
         "port", help="run the fail-closed application porting pipeline"
@@ -703,6 +1093,7 @@ def parser() -> argparse.ArgumentParser:
     tnfs.add_argument("--port", type=int, default=16384)
     tnfs.add_argument("--ip")
     tnfs.add_argument("--exe")
+    tnfs.add_argument("--slot", type=int, choices=range(4), default=3)
 
     probe = commands.add_parser("probe", help="verify TNFS read-write locally")
     probe.add_argument("host", nargs="?", default="127.0.0.1")
@@ -714,6 +1105,18 @@ def parser() -> argparse.ArgumentParser:
     )
     fusex.add_argument("--gdb-port", type=int, default=1337)
     fusex.add_argument("--exe")
+
+    fusex_test = commands.add_parser(
+        "fusex-test", help="run one TAP through FuseX stdout without UI interaction"
+    )
+    fusex_test.add_argument("tap")
+    fusex_test.add_argument("--timeout", type=int, default=30)
+    fusex_test.add_argument("--expect", action="append")
+    fusex_test.add_argument("--reject", action="append")
+    fusex_test.add_argument(
+        "--machine", choices=("48", "128", "plus2", "plus2a", "plus3"), default="48"
+    )
+    fusex_test.add_argument("--exe")
 
     proof = commands.add_parser("proof", help="run the hardware proof collector")
     proof.add_argument("--timeout", type=int, default=300)
@@ -738,12 +1141,27 @@ def main(argv: Optional[list[str]] = None) -> int:
             return 0
         if args.command == "bootstrap-tnfs":
             install_tnfsd()
+        elif args.command == "bootstrap-fusex":
+            install_fusex()
         elif args.command == "build":
             run_build(args.test_only, args.collector, args.listen_port)
         elif args.command == "installer":
             build_installer_resource(
                 args.manifest, args.output, args.zx0, args.assembler, args.preview
             )
+        elif args.command == "installer-template":
+            from installer_screen_template import write_template
+
+            output = Path(args.output).resolve()
+            preview = Path(args.preview).resolve() if args.preview else None
+            write_template(output, preview, args.title)
+            print(f"SCR       : {output} (6912 bytes)")
+            if preview is not None:
+                print(f"PNG       : {preview} (256x192)")
+            print("artwork   : 256x168 px (rows 0-20)")
+            print("above bar : 256x168 px (rows 0-20)")
+            print("progress  : x=10, y=21, width=13 cells (104 px)")
+            print("status    : row 23; drawn dynamically by the installer")
         elif args.command == "port":
             if args.port_command == "request":
                 port_request(args.manifest)
@@ -769,11 +1187,20 @@ def main(argv: Optional[list[str]] = None) -> int:
         elif args.command == "http":
             serve_http(args.root, args.port, args.ip)
         elif args.command == "tnfs":
-            serve_tnfs(args.root, args.port, args.ip, args.exe)
+            serve_tnfs(args.root, args.port, args.ip, args.exe, args.slot)
         elif args.command == "probe":
             run_tnfs_probe(args.host)
         elif args.command == "fusex":
             launch_fusex(args.tap, args.machine, args.gdb_port, args.exe)
+        elif args.command == "fusex-test":
+            run_fusex_test(
+                args.tap,
+                args.timeout,
+                args.expect or ["PASS"],
+                args.reject or ["FAIL"],
+                args.machine,
+                args.exe,
+            )
         elif args.command == "proof":
             run_proof_collector(args.timeout)
         elif args.command == "accept-proof":

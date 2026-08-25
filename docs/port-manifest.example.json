@@ -43,7 +43,15 @@
       ["make", "tap"]
     ],
     "spectranext": [
-      ["make", "tap-spectranext", "SPXN_DIR={spectranext}/driver"]
+      ["make", "tap-spectranext", "SPXN_DIR={spectranext}/driver"],
+      [
+        "{python}",
+        "{spectranext}/tools/dev.py",
+        "fusex-test",
+        "REPLACE/WITH/FUSEX-TEST.tap",
+        "--expect",
+        "PASS"
+      ]
     ],
     "configuration": [
       ["make", "test-config"]

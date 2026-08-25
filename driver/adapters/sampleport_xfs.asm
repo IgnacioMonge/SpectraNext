@@ -7,6 +7,8 @@ SECTION code_user
 
 PUBLIC _esx_fopen
 PUBLIC _esx_fcreate
+PUBLIC _esx_freplace
+PUBLIC _esx_fopen_write_trunc
 PUBLIC _esx_fread
 PUBLIC _esx_fwrite
 PUBLIC _esx_fclose
@@ -22,6 +24,9 @@ PUBLIC _spxn_xfs_state_end
 EXTERN _spxn_regs
 EXTERN _spxn_rom_hlcall
 EXTERN _spxn_rom_ixcall
+EXTERN _spxn_rom_error
+EXTERN _spxn_rom_error_clear
+EXTERN _spxn_rom_error_set
 
 defc ROM_OPENDIR  = $3EAE
 defc ROM_OPEN     = $3EB1
@@ -39,8 +44,16 @@ defc ROM_SETMOUNTPOINT = $3EE7
 ; (docs/status.md). O_RDONLY therefore travels as DE=$0001.
 defc XFS_RDONLY_DE = $0001
 defc XFS_CREATE_DE = $0302       ; O_WRONLY | O_CREAT | O_TRUNC
+defc XFS_WRITE_TRUNC_DE = $0202  ; O_WRONLY | O_TRUNC
 defc XFS_CREATE_BC = $01B6       ; 0666
-defc XFS_DIR_SCRATCH = $662B     ; full 256-byte READDIR receive area
+defc XFS_ERR_EOF = $21
+IFNDEF SPXN_XFS_STATE_BASE
+    defc SPXN_XFS_STATE_BASE = $5B30
+ENDIF
+IFNDEF SPXN_XFS_DIR_SCRATCH
+    defc SPXN_XFS_DIR_SCRATCH = $662B
+ENDIF
+defc XFS_DIR_SCRATCH = SPXN_XFS_DIR_SCRATCH ; full 256-byte READDIR area
 defc KIND_FILE   = 1
 defc KIND_DIR    = 2
 
@@ -50,7 +63,7 @@ _esx_fopen:
     ld (active_mode), a
     ld de, XFS_RDONLY_DE
     ld bc, 0
-    jr xfs_open
+    jp xfs_open
 
 ; void esx_fcreate(const char *path) __z88dk_fastcall
 _esx_fcreate:
@@ -58,6 +71,202 @@ _esx_fcreate:
     ld (active_mode), a
     ld de, XFS_CREATE_DE
     ld bc, XFS_CREATE_BC
+    jp xfs_open
+
+; Positive new/existing discriminator for persistent files. Scan the parent
+; directory for the basename instead of probing a missing child with OPEN or
+; trusting O_EXCL (the physical RP2350 firmware accepts O_EXCL on an existing
+; ROM-layer path). Then use exactly one write OPEN on the target.
+; void esx_freplace(const char *path) __z88dk_fastcall
+; On success esx_handle is nonzero and esx_result is 0 for a new file or 1
+; for an existing file.
+_esx_freplace:
+    ld (replace_path), hl
+    ld (replace_name), hl
+    xor a
+    ld (replace_slash), a
+    ld (replace_slash + 1), a
+    ld hl, (_esx_buf)
+    ld (replace_buf), hl
+
+    ; Locate the final slash. replace_name always points just after it.
+    ld hl, (replace_path)
+xfs_replace_scan_path:
+    ld a, (hl)
+    or a
+    jr z, xfs_replace_path_scanned
+    cp '/'
+    jr nz, xfs_replace_scan_next
+    ld (replace_slash), hl
+    inc hl
+    ld (replace_name), hl
+    dec hl
+xfs_replace_scan_next:
+    inc hl
+    jr xfs_replace_scan_path
+
+xfs_replace_path_scanned:
+    ld hl, (replace_slash)
+    ld a, h
+    or l
+    jr z, xfs_replace_root_parent
+    ld de, (replace_path)
+    or a
+    sbc hl, de
+    jr z, xfs_replace_root_parent
+
+    ; Copy the parent, excluding the final slash, into the 256-byte scratch.
+    ld hl, (replace_path)
+    ld bc, (replace_slash)
+    ld de, XFS_DIR_SCRATCH
+xfs_replace_copy_parent:
+    ld a, h
+    cp b
+    jr nz, xfs_replace_copy_parent_byte
+    ld a, l
+    cp c
+    jr z, xfs_replace_parent_ready
+xfs_replace_copy_parent_byte:
+    ld a, (hl)
+    ld (de), a
+    inc hl
+    inc de
+    jr xfs_replace_copy_parent
+xfs_replace_parent_ready:
+    xor a
+    ld (de), a
+    jr xfs_replace_open_parent
+
+xfs_replace_root_parent:
+    ld hl, XFS_DIR_SCRATCH
+    ld (hl), '/'
+    inc hl
+    ld (hl), 0
+
+xfs_replace_open_parent:
+    ld hl, XFS_DIR_SCRATCH
+    call _esx_opendir
+    ld a, (_esx_handle)
+    or a
+    jp z, xfs_replace_result_zero
+
+    ; _esx_readdir synthesizes a bounded short dirent. Put it in the unused
+    ; half of the same scratch while the ROM filename occupies byte 0.
+    ld hl, XFS_DIR_SCRATCH + 32
+    ld (_esx_buf), hl
+xfs_replace_read_next:
+    call _esx_readdir
+    ld hl, (_esx_result)
+    ld a, h
+    or l
+    jr z, xfs_replace_end_or_error
+    call xfs_replace_name_matches
+    jr nz, xfs_replace_read_next
+
+    call _esx_fclose
+    ld a, l
+    or a
+    jr nz, xfs_replace_restore_zero
+    call xfs_replace_restore_buf
+    ld hl, (replace_path)
+    call _esx_fopen_write_trunc
+    ld a, (_esx_handle)
+    or a
+    jr z, xfs_replace_result_zero
+    ld hl, 1
+    ld (_esx_result), hl
+    ret
+
+xfs_replace_end_or_error:
+    call _spxn_rom_error
+    ld a, l
+    cp XFS_ERR_EOF
+    jr z, xfs_replace_missing
+    push hl
+    call _esx_fclose
+    pop hl
+    call _spxn_rom_error_set
+    jr xfs_replace_restore_zero
+
+xfs_replace_missing:
+    call _esx_fclose
+    ld a, l
+    or a
+    jr nz, xfs_replace_restore_zero
+
+    ; A committed directory is visible in the merged XFS tree but has no RAM
+    ; parent node for a new child. Hardware returns ENOENT from OPEN|O_CREAT
+    ; in that state. Re-MKDIR materializes the writable RAM view; if it was
+    ; already RAM-backed MKDIR may report EEXIST, and the following OPEN is
+    ; still the authoritative operation. Root children need no parent.
+    ld hl, (replace_slash)
+    ld a, h
+    or l
+    jr z, xfs_replace_parent_ready_for_create
+    ld de, (replace_path)
+    or a
+    sbc hl, de
+    jr z, xfs_replace_parent_ready_for_create
+
+    ld hl, (replace_path)
+    ld bc, (replace_slash)
+    ld de, XFS_DIR_SCRATCH
+xfs_replace_recopy_parent:
+    ld a, h
+    cp b
+    jr nz, xfs_replace_recopy_parent_byte
+    ld a, l
+    cp c
+    jr z, xfs_replace_rematerialize_parent
+xfs_replace_recopy_parent_byte:
+    ld a, (hl)
+    ld (de), a
+    inc hl
+    inc de
+    jr xfs_replace_recopy_parent
+xfs_replace_rematerialize_parent:
+    xor a
+    ld (de), a
+    ld hl, XFS_DIR_SCRATCH
+    call _esx_mkdir
+
+xfs_replace_parent_ready_for_create:
+    call xfs_replace_restore_buf
+    ld hl, (replace_path)
+    call _esx_fcreate
+    jr xfs_replace_result_zero
+
+xfs_replace_restore_zero:
+    call xfs_replace_restore_buf
+xfs_replace_result_zero:
+    ld hl, 0
+    ld (_esx_result), hl
+    ret
+
+xfs_replace_restore_buf:
+    ld hl, (replace_buf)
+    ld (_esx_buf), hl
+    ret
+
+; Z when the current synthesized dirent basename equals replace_name.
+xfs_replace_name_matches:
+    ld hl, (replace_name)
+    ld de, XFS_DIR_SCRATCH + 33
+xfs_replace_name_loop:
+    ld a, (de)
+    cp (hl)
+    ret nz
+    or a
+    ret z
+    inc de
+    inc hl
+    jr xfs_replace_name_loop
+
+_esx_fopen_write_trunc:
+    ld a, 2
+    ld (active_mode), a
+    ld de, XFS_WRITE_TRUNC_DE
+    ld bc, 0
 
 xfs_open:
     ; One live compatibility handle.  Preserve OPEN arguments while the
@@ -87,6 +296,8 @@ xfs_open_restore_args:
     ld (_spxn_regs + 5), hl
     ld (_spxn_regs + 3), de
     ld (_spxn_regs + 1), bc
+    ; Attribute the diagnostic byte to this OPEN, not an earlier lookup.
+    call _spxn_rom_error_clear
     ld hl, ROM_OPEN
     call _spxn_rom_ixcall
     bit 0, l
@@ -114,6 +325,7 @@ _esx_fread:
     ld (_spxn_regs + 3), hl
     ld hl, (_esx_count)
     ld (_spxn_regs + 1), hl
+    call _spxn_rom_error_clear
     ld hl, ROM_READ
     call _spxn_rom_hlcall
     bit 0, l
@@ -141,6 +353,7 @@ _esx_fwrite:
     ld (_spxn_regs + 5), hl
     ld hl, (_esx_count)
     ld (_spxn_regs + 1), hl
+    call _spxn_rom_error_clear
     ld hl, ROM_WRITE
     call _spxn_rom_ixcall
     bit 0, l
@@ -161,6 +374,7 @@ _esx_fclose:
 xfs_close_call:
     ld a, (active_fd)
     ld (_spxn_regs), a
+    call _spxn_rom_error_clear
     call _spxn_rom_hlcall
     ld a, l
     and 1
@@ -185,6 +399,7 @@ xfs_close_fail:
 _esx_funlink:
     call xfs_select_slot0
     ld (_spxn_regs + 5), hl
+    call _spxn_rom_error_clear
     ld hl, ROM_UNLINK
     call _spxn_rom_ixcall
     bit 0, l
@@ -198,6 +413,7 @@ _esx_funlink:
 _esx_mkdir:
     call xfs_select_slot0
     ld (_spxn_regs + 5), hl
+    call _spxn_rom_error_clear
     ld hl, ROM_MKDIR
     call _spxn_rom_ixcall
     jr xfs_path_result
@@ -209,6 +425,7 @@ _esx_commit:
     ld (_spxn_regs + 5), hl
     ld hl, $8000
     ld (_spxn_regs + 3), hl
+    call _spxn_rom_error_clear
     ld hl, ROM_CHMOD
     call _spxn_rom_ixcall
 xfs_path_result:
@@ -239,6 +456,7 @@ _spxn_xfs_fseek:
     ld (_spxn_regs + 2), a        ; B = 0
     ld (_spxn_regs + 3), a        ; DE = high word 0
     ld (_spxn_regs + 4), a
+    call _spxn_rom_error_clear
     ld hl, ROM_LSEEK
     call _spxn_rom_ixcall
     bit 0, l
@@ -263,6 +481,7 @@ xfs_opendir_no_previous:
     pop hl
     call xfs_select_slot0
     ld (_spxn_regs + 5), hl
+    call _spxn_rom_error_clear
     ld hl, ROM_OPENDIR
     call _spxn_rom_ixcall
     bit 0, l
@@ -286,6 +505,7 @@ _esx_readdir:
     ld (_spxn_regs), a
     ld hl, XFS_DIR_SCRATCH
     ld (_spxn_regs + 3), hl
+    call _spxn_rom_error_clear
     ld hl, ROM_READDIR
     call _spxn_rom_hlcall
     bit 0, l
@@ -355,17 +575,21 @@ PUBLIC _esx_buf
 PUBLIC _esx_count
 PUBLIC _esx_result
 
-; UART is absent in this build. Reuse its fixed printer-buffer page for the
-; compatibility globals instead of consuming the resident stack gap.
-defc _esx_handle = $5B30
-defc _esx_buf    = $5B31
-defc _esx_count  = $5B33
-defc _esx_result = $5B35
-defc active_path = $5B37
-defc active_fd   = $5B3B
-defc active_kind = $5B3C
-defc active_mode = $5B3D
-defc _spxn_xfs_state_end = $5B3E
+; Consumer-owned fixed RAM. Defaults preserve the original Sampleport ABI;
+; another port must bind both regions to its own documented memory map.
+defc _esx_handle = SPXN_XFS_STATE_BASE
+defc _esx_buf    = SPXN_XFS_STATE_BASE + 1
+defc _esx_count  = SPXN_XFS_STATE_BASE + 3
+defc _esx_result = SPXN_XFS_STATE_BASE + 5
+defc active_path = SPXN_XFS_STATE_BASE + 7
+defc replace_path = SPXN_XFS_STATE_BASE + 9
+defc active_fd   = SPXN_XFS_STATE_BASE + 11
+defc active_kind = SPXN_XFS_STATE_BASE + 12
+defc active_mode = SPXN_XFS_STATE_BASE + 13
+defc replace_name = SPXN_XFS_STATE_BASE + 14
+defc replace_slash = SPXN_XFS_STATE_BASE + 16
+defc replace_buf = SPXN_XFS_STATE_BASE + 18
+defc _spxn_xfs_state_end = SPXN_XFS_STATE_BASE + 20
 defc _spxn_xfs_dir_scratch = XFS_DIR_SCRATCH
 
 xfs_clear_state:

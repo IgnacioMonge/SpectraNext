@@ -1,64 +1,24 @@
-# Run a TAP in FuseX and return whatever the cart's console printed.
-#
-# The emulated cart forwards port $043B to the emulator's own stdout
-# (peripherals/nic/spectranext_stdout.c), so a test TAP can report its
-# results without anyone watching the screen. Run the explicit diagnostic
-# peer from docs/toolchain.md as well; this script only owns FuseX and stdout.
-#
-#   .\tools\fusex_run.ps1 -Tap driver\build\proof.tap
-#
-# This is an emulator diagnostic, not the binding proof. Attached-cart FuseX
-# can run the TAP, but its socket/report model is not binding hardware evidence
-# (docs/driver.md).
-# Exit code is 0 only if phase B saved the register dump and no check failed
-# anywhere in the run.
+# Compatibility wrapper for the generic, non-interactive FuseX TAP runner.
+# FuseX installation, private profile, menu-state ROM, timeout and stdout
+# verdict all belong to tools/dev.py. This script performs no UI automation.
 
 param(
     [Parameter(Mandatory = $true)][string]$Tap,
-    [int]$Seconds = 15,
+    [int]$Seconds = 30,
     [int]$Speed = 100,
     [ValidateSet('48', '128', 'plus2', 'plus2a', 'plus3')][string]$Machine = '48',
-    [string]$Exe = 'C:\Program Files (x86)\FuseX\fuse.exe'
+    [string[]]$Expect = @('PASS'),
+    [string[]]$Reject = @('FAIL'),
+    [string]$Exe
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Speed -ne 100) { throw 'FuseX speed is fixed at 100%' }
 
-if (-not (Test-Path $Exe)) { throw "FuseX not found at $Exe" }
-$tapPath = (Resolve-Path -LiteralPath $Tap).Path
+$argv = @('fusex-test', $Tap, '--timeout', $Seconds, '--machine', $Machine)
+foreach ($text in $Expect) { $argv += @('--expect', $text) }
+foreach ($text in $Reject) { $argv += @('--reject', $text) }
+if ($Exe) { $argv += @('--exe', $Exe) }
 
-$out = New-TemporaryFile
-$err = New-TemporaryFile
-
-$argv = @(
-    '--machine', $Machine,
-    '--spectranet',
-    '--auto-load',
-    '--traps',
-    '--no-sound',
-    '--speed', $Speed,
-    '--tape', $tapPath
-)
-
-$p = Start-Process -FilePath $Exe -ArgumentList $argv -PassThru `
-    -RedirectStandardOutput $out -RedirectStandardError $err
-
-if (-not $p.WaitForExit($Seconds * 1000)) {
-    # The TAP never exits on its own; it prints and then sits.
-    Stop-Process -Id $p.Id -Force
-    $p.WaitForExit(5000) | Out-Null
-}
-
-$text = Get-Content $out -Raw
-$errText = Get-Content $err -Raw
-Remove-Item $out, $err -Force
-
-if ($text) { Write-Output $text.TrimEnd() }
-if ($errText) { Write-Output "--- stderr ---"; Write-Output $errText.TrimEnd() }
-
-if (($text -match '(?m)^DONE register dump saved\r?$') -and
-    ($text -notmatch '(?m)^FAIL ')) {
-    exit 0
-} else {
-    Write-Warning "no clean register-dump verdict"
-    exit 1
-}
+& "$PSScriptRoot\dev.cmd" @argv
+exit $LASTEXITCODE

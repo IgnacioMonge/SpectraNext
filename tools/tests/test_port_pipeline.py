@@ -150,6 +150,62 @@ class PortPipelineTests(unittest.TestCase):
         ):
             port_pipeline.validate_seam(spec)
 
+    def test_consumer_direct_fusex_runner_fails(self) -> None:
+        self.raw["allowed_changes"].append("packaging/spectranext/**")
+        self.write_manifest()
+        runner = self.repo / "packaging/spectranext/run-fusex.ps1"
+        runner.write_text(
+            "Start-Process 'FuseX.exe' -ArgumentList '--auto-load','--tape'\n",
+            encoding="utf-8",
+        )
+        spec = port_pipeline.load_manifest(self.manifest)
+        with self.assertRaisesRegex(port_pipeline.PortError, "direct FuseX runner"):
+            port_pipeline.validate_seam(spec)
+
+    def test_manifest_may_not_launch_fusex_directly(self) -> None:
+        self.raw["checks"]["spectranext"] = [["fuse.exe", "--auto-load"]]
+        self.write_manifest()
+        with self.assertRaisesRegex(port_pipeline.PortError, "may not launch FuseX"):
+            port_pipeline.load_manifest(self.manifest)
+
+    def test_existing_stale_resource_does_not_block_source_seam_check(self) -> None:
+        output = self.repo / "build/public"
+        output.mkdir(parents=True)
+        (output / "package.json").write_text("{}", encoding="utf-8")
+        spec = port_pipeline.load_manifest(self.manifest)
+        self.assertEqual(port_pipeline.validate_seam(spec), [])
+
+    def test_resource_is_validated_after_the_installer_build(self) -> None:
+        spec = port_pipeline.load_manifest(self.manifest)
+        events: list[str] = []
+
+        def build(*args, **kwargs):
+            events.append("build")
+            output = args[1]
+            generated = output / "fresh.bin"
+            generated.write_bytes(b"fresh")
+            return [generated]
+
+        def validate(candidate, output=None):
+            self.assertIs(candidate, spec)
+            self.assertIsNotNone(output)
+            events.append("validate")
+
+        with (
+            patch.object(port_pipeline.build_installer, "build", side_effect=build),
+            patch.object(
+                port_pipeline,
+                "validate_resource_identity",
+                side_effect=validate,
+            ),
+        ):
+            written = port_pipeline.build_resource(
+                spec, zx0="zx0", assembler="asm"
+            )
+        self.assertEqual(events, ["build", "validate"])
+        self.assertEqual(written, [self.repo / "build/public/fresh.bin"])
+        self.assertEqual(written[0].read_bytes(), b"fresh")
+
     def test_run_requires_a_committed_candidate(self) -> None:
         (self.repo / "platform/backend.c").write_text(
             "int backend = 1;\n", encoding="utf-8"
@@ -240,6 +296,32 @@ class PortPipelineTests(unittest.TestCase):
             with self.assertRaisesRegex(port_pipeline.PortError, "exceeded 600s"):
                 port_pipeline.run_gates(spec)
 
+    def test_identical_gate_commands_run_once_and_cover_each_stage(self) -> None:
+        spec = port_pipeline.load_manifest(self.manifest)
+        spec.raw["checks"]["configuration"] = spec.raw["checks"]["host"]
+        with (
+            patch.object(port_pipeline, "validate_seam"),
+            patch.object(port_pipeline, "_git", return_value=""),
+            patch.object(port_pipeline.subprocess, "run") as run,
+        ):
+            results = port_pipeline.run_gates(spec)
+        self.assertEqual(run.call_count, 4)
+        self.assertEqual(
+            {item["stage"] for item in results},
+            {"host", "classic", "spectranext", "configuration", "network"},
+        )
+        reused = [item for item in results if item["stage"] == "configuration"]
+        self.assertEqual(reused[0]["reused_from"], "host")
+
+    def test_gate_expansion_exposes_the_current_python_for_shared_tools(self) -> None:
+        spec = port_pipeline.load_manifest(self.manifest)
+        expanded = port_pipeline._expand(
+            spec, "{python}|{spectranext}|{repo}"
+        ).split("|")
+        self.assertTrue(Path(expanded[0]).is_file())
+        self.assertEqual(Path(expanded[1]), Path(port_pipeline.__file__).parents[1])
+        self.assertEqual(Path(expanded[2]), self.repo)
+
     def test_intake_rejects_incomplete_installer_geometry(self) -> None:
         installer = json.loads(self.installer.read_text(encoding="utf-8"))
         del installer["screen"]["progress"]["width"]
@@ -261,6 +343,18 @@ class PortPipelineTests(unittest.TestCase):
         port_pipeline.write_hardware_template(spec, gate_path, hardware_path)
         hardware = json.loads(hardware_path.read_text(encoding="utf-8"))
         self.assertEqual(hardware["minimum_firmware"], "0.9-test")
+        self.assertEqual(hardware["resource_install"]["source_slot"], 2)
+        self.assertEqual(hardware["resource_install"]["destination_slot"], 0)
+        self.assertIn("--slot 2", hardware["resource_install"]["serve"])
+        self.assertEqual(
+            hardware["resource_install"]["spectrum"],
+            [
+                "%umount 2",
+                '%mount 2, "tnfs://<host-ip>/"',
+                "%fs 2",
+                '%load "boot.zx"',
+            ],
+        )
         self.assertEqual(
             hardware["artifact_bundle_sha256"],
             port_pipeline.artifact_bundle_sha256(records),

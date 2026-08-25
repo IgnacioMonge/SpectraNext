@@ -58,8 +58,8 @@ def main():
 
     require(symbol(map_text, "_esx_handle") == 0x5B30,
             "compatibility state moved from 0x5B30")
-    require(symbol(map_text, "_spxn_xfs_state_end") == 0x5B3E,
-            "compatibility state no longer ends at 0x5B3D")
+    require(symbol(map_text, "_spxn_xfs_state_end") == 0x5B44,
+            "compatibility state no longer ends at 0x5B43")
     require(symbol(map_text, "_spxn_xfs_dir_scratch") == 0x662B,
             "directory scratch moved")
 

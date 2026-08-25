@@ -18,10 +18,10 @@
    MINOR for backward-compatible surface additions, PATCH for fixes that
    restore the documented semantics without changing declarations. */
 #define SPXN_API_VERSION_MAJOR 0u
-#define SPXN_API_VERSION_MINOR 7u
-#define SPXN_API_VERSION_PATCH 1u
+#define SPXN_API_VERSION_MINOR 8u
+#define SPXN_API_VERSION_PATCH 0u
 /* Packed as 0xMMmmpp: major, minor, patch. */
-#define SPXN_API_VERSION 0x000701UL
+#define SPXN_API_VERSION 0x000800UL
 
 #ifdef SPXN_HOST
 #define SPXN_CALLEE
@@ -101,5 +101,9 @@ void spxn_close(void);
    it immediately: a later failing call through any shared ROM trampoline
    replaces it. */
 uint8_t spxn_rom_error(void);
+
+/* Clear the shared diagnostic byte before one ROM call whose own error must
+   be attributed precisely. This does not alter the ROM or VFS state. */
+void spxn_rom_error_clear(void);
 
 #endif

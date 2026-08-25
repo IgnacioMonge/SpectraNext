@@ -118,6 +118,33 @@ has a 600-second timeout and any timeout or non-zero exit fails closed. The
 generic installer compiler remains the sole authority for package staging and
 the 48K memory limit; the port wrapper does not duplicate that calculation.
 
+FuseX installation, configuration and execution belong to SpectraNext. A
+consumer that has a self-testing TAP delegates its emulator gate directly;
+`{python}` expands to the interpreter already running the pipeline and
+`{spectranext}` expands to this checkout:
+
+```json
+"spectranext": [
+  ["make", "tap-spectranext", "SPXN_DIR={spectranext}/driver"],
+  [
+    "{python}", "{spectranext}/tools/dev.py", "fusex-test",
+    "build/application-test.tap", "--expect", "PASS"
+  ]
+]
+```
+
+The consumer supplies only its TAP and textual verdict contract. It never
+finds FuseX, edits an emulator profile, selects Launcher versus Resource Index,
+or injects UI input. `fusex-test` uses the pinned repo-local distribution and a
+fresh menu-state profile. Physical hardware remains binding where required.
+`port check` rejects consumer scripts or manifest commands that launch FuseX
+directly.
+
+When the configured installer output already exists, `port check` also verifies
+its exact file set, hashes, boot program, loading screen, version and index. It
+decompresses the SPXI package and compares every installed payload with the
+current consumer artifacts; a stale copied resource fails closed.
+
 Generate the physical checklist only from that passing report:
 
 ```text
@@ -176,6 +203,16 @@ commit is available remotely.
   restart or remount when the transport already observes updates.
 - Emulator success never substitutes for a binding cartridge result, and host
   mocks never prove flash persistence.
+- Before a hardware cycle, run the emulated-ROM gates: they execute the exact
+  installer image and the XFS seam against the documented jump table and assert
+  registers, carry, mount point and paths. `driver/installer/harness_rom.asm`
+  is the mock; `make -C driver installer-check` and `make -C driver
+  adapter-check` run them. `python driver/installer/installer_harness.py
+  <STEM>.INS --package <STEM>.PKG --package-name <STEM>.PKG` prints the call
+  journal for one candidate.
+- The XFS harness models path ancestry, directory entries and the documented
+  ROM error bytes, but it is not a model of the cartridge's RAM/flash layers.
+  Hardware remains the causal check for firmware storage behaviour.
 
 ## What does not survive
 
@@ -399,6 +436,43 @@ row `y`, and progress `width`. Coordinates are 8x8 character cells on the
 32x24 screen and must satisfy `x + width <= 32`. Show the generated preview
 and get approval because the runtime owns and clears that rectangle.
 
+Start new artwork from the canonical template instead of guessing its lower
+UI geometry:
+
+```
+tools/dev installer-template build/installer-template.scr \
+  --preview build/installer-template.png --title APP
+```
+
+The complete source remains a 256x192 PNG or a 6912-byte SCR. In the standard
+template, replace only the top 256x168-pixel artwork rectangle (character rows
+0-20): this is the exact space above the bar, not the complete screen size.
+The NetChess-proven progress geometry is `x=10`, `y=21`, `width=13` cells
+(104 pixels); it owns rows 21-22. Row 23 is cleared and redrawn with the current
+installer status: `DOWNLOADING PACKAGE`, `CHECKING INSTALLED VERSION`,
+`ALREADY UP TO DATE`, `PREPARING INSTALLATION`, `INSTALLING FILES`,
+`FINISHING INSTALLATION`, `READY`, or `ERROR X XX` (phase plus ROM error). If a product deliberately
+changes this geometry, its manifest coordinates and reviewed preview become
+the authority together.
+
+For the physical installer case, emulate the Resource Index namespace even
+when the local transport is TNFS. From the consumer root, serve the generated
+resource and ask the tool to print slot-2 commands:
+
+```
+SPXN_DEV tnfs --root build/spectranext-resource --slot 2
+```
+
+On the Spectrum, use `%umount 2` to replace any stale binding, then `%mount 2`,
+`%fs 2`, and `%load "boot.zx"`. The remote
+entry is tokenized BASIC (`.zx`), not tape media: `%tapein` is wrong here. The
+two `%aload` commands inside `boot.zx` execute before the installer runtime can
+pin its source, so they inherit the current slot and make the preceding `%fs 2`
+mandatory. The installer then captures slot 2 as its source, writes the product-owned files to XFS
+slot 0, selects slot 0 and launches the installed TAP. Slot 3 remains the
+normal network mount for development assets; it is not the Resource Index
+installation context.
+
 PNG conversion is deterministic and uses only the Python standard library. It
 accepts non-interlaced 8-bit RGB, RGBA, grayscale and indexed PNG, requires
 exactly 256x192 pixels, quantizes each 8x8 attribute cell to Spectrum colours,
@@ -430,7 +504,13 @@ logic.
 
 The Index mounts that resource on slot 2 and leaves it selected (`$B420` in
 the Index module, `$D1E7` in the Launcher: `ld a,2 / MOUNT`, `ld a,2 /
-SETMOUNTPOINT`). The remote `boot.zx` therefore acts as an installer/launcher:
+SETMOUNTPOINT`). Slot 2 is therefore the installer's source namespace by
+contract, and the generic runtime selects it explicitly
+(`INSTALL_SOURCE_SLOT`, default 2). It does not read the global current mount
+point at `$3F6F` and does not page the cart in: BASIC, the launcher or the
+player can leave any value there, and a source lookup aimed at the wrong slot
+fails locally without ever reaching the server. The remote `boot.zx` acts as an
+installer/launcher:
 
 1. Detect whether the same or a newer local package is already installed.
 2. For installation or update, select slot 2 for each source lookup and slot
@@ -463,10 +543,22 @@ not require the player to prepare the state directory manually.
 #### Creating persistent state
 
 Before opening mutable state, select slot 0 explicitly. Check `/CFG` with
-`OPENDIR`; close it if present, otherwise create it with `MKDIR`. A missing or
-invalid versioned `APP.CFG` falls back to application defaults. Commit a new
-configuration file once; later writes update the flash-backed path in place,
-because a second commit of an existing flash path is an error.
+`OPENDIR`; close it if present. If absent, create it with `MKDIR`, verify it
+immediately with a successful `OPENDIR`, then close that directory handle. A
+missing or invalid versioned `APP.CFG` falls back to application defaults.
+Commit a new configuration file once; later writes update the flash-backed path
+in place, because a second commit of an existing flash path is an error.
+
+Distinguish the two write paths with a positive scan of the parent directory.
+If the basename exists, use one `OPEN` with `O_WRONLY|O_TRUNC`. If it is absent,
+close the scan and reissue `MKDIR` on the non-root parent before one `OPEN` with
+`O_WRONLY|O_CREAT|O_TRUNC`. A successful re-`MKDIR` materializes the RAM view
+of a flash-backed directory; `EEXIST` is harmless when that RAM view already
+exists. The child `OPEN` is authoritative. Do not use `O_EXCL` as the physical
+firmware accepts it on an existing path, and do not perform a negative
+read-only child lookup before creation. The isolated `xfs-adapter-proof.tap`
+in `storage.md` physically binds this transaction; host harnesses remain a
+register/path gate, not a substitute for RAM/flash-layer hardware evidence.
 
 Hardware proved both persistence paths on 2026-08-21. `CHMOD` with the XFS
 commit flag accepts and persists a directory created by `MKDIR`; independently,

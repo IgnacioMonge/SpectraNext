@@ -74,7 +74,11 @@ def target_validator_gate(assembler: str) -> None:
                 shutil.copy2(module, work / module.name)
             (work / "installer_config.asm").write_text(
                 f"defc INSTALL_PACKAGE_SIZE = {len(image)}\n"
-                "defc INSTALL_PACKAGE_CRC = 0\n"
+                "defc INSTALL_PACKAGE_CRC = 0\n",
+                encoding="ascii",
+            )
+            (work / "installer_paths.asm").write_text(
+                "SECTION data_user\n"
                 'INSTALL_PACKAGE_PATH: defm "DEMO.PKG", 0\n'
                 'INSTALL_TEMP_PATH: defm "DEMO.$$$", 0\n',
                 encoding="ascii",
@@ -85,8 +89,9 @@ def target_validator_gate(assembler: str) -> None:
                 "PUBLIC test_start\nPUBLIC test_done\nPUBLIC test_result\n"
                 "test_start:\n"
                 "    di\n    ld sp,$5FFF\n"
-                "    ld hl,test_package\n    ld de,COPY_BUFFER\n"
-                f"    ld bc,{len(image)}\n    ldir\n"
+                f"    ld hl,test_package+{len(image) - 1}\n"
+                f"    ld de,COPY_BUFFER+{len(image) - 1}\n"
+                f"    ld bc,{len(image)}\n    lddr\n"
                 "    call validate_package\n    ld a,0\n    jr nc,test_store\n"
                 "    inc a\n"
                 "test_store:\n    ld (test_result),a\n"
@@ -154,6 +159,7 @@ def main() -> int:
     text = "\n".join(path.read_text(encoding="ascii") for path in (SOURCE,) + MODULES)
     required = (
         'INCLUDE "installer_config.asm"',
+        'INCLUDE "installer_paths.asm"',
         "validate_package:",
         "validate_entry_loop:",
         "install_entry_loop:",
@@ -166,7 +172,9 @@ def main() -> int:
         "PROGRESS_X",
         "PROGRESS_Y",
         "PROGRESS_WIDTH",
-        "PROGRESS_ATTR = $70",
+        "PROGRESS_ATTR = $46",
+        "ui_status:",
+        "ui_font:",
         "entry_bound_exact:",
         "dec hl",
     )
@@ -176,6 +184,15 @@ def main() -> int:
     for forbidden in ("DEMOAPP1", "SJPK", "SJVR", "CLEAR42", "boot.zx", "/CFG"):
         if forbidden in text:
             raise SystemExit(f"product/full-screen/reserved string leaked: {forbidden}")
+    runtime = (ROOT / "installer_runtime.asm").read_text(encoding="ascii")
+    if "$3F6F" in text or "CURRENT_MOUNTPOINT" in text:
+        raise SystemExit(
+            "installer must select its source slot, not inherit the global one"
+        )
+    if "defc INSTALL_SOURCE_SLOT = 2" not in runtime:
+        raise SystemExit("installer source slot must default to the Resource Index")
+    if "ld a,INSTALL_SOURCE_SLOT" not in text:
+        raise SystemExit("fetch_package must select the declared source slot")
     if text.count("install_entry_loop:") != 1:
         raise SystemExit("entry installation is not a single table loop")
     if "defc PROGRESS_X = 7" not in (ROOT / "installer_config.asm").read_text(
@@ -199,8 +216,29 @@ def main() -> int:
         if not binary.is_file() or binary.stat().st_size < 256:
             raise SystemExit("installer artifact is missing or implausibly small")
         size = binary.stat().st_size
-        if size > 1900:
-            raise SystemExit(f"installer artifact exceeds 1900-byte bar: {size}")
+        if size > 3200:
+            raise SystemExit(f"installer artifact exceeds 3200-byte bar: {size}")
+        map_text = (Path(work) / "installer.map").read_text(encoding="utf-8")
+        package_path = map_symbol(map_text, "INSTALL_PACKAGE_PATH")
+        temp_path = map_symbol(map_text, "INSTALL_TEMP_PATH")
+        data_tail = map_symbol(map_text, "__data_user_tail")
+        copy_buffer = map_symbol(map_text, "COPY_BUFFER")
+        bar_targets = map_symbol(map_text, "bar_targets")
+        if package_path < 0x4000 or temp_path < 0x4000:
+            raise SystemExit(
+                "installer paths must live in Spectrum RAM "
+                f"(${package_path:04X}, ${temp_path:04X})"
+            )
+        if data_tail > copy_buffer:
+            raise SystemExit(
+                f"installer image ${data_tail:04X} overlaps COPY_BUFFER ${copy_buffer:04X}"
+            )
+        target_offset = bar_targets - 0x6000
+        target_bytes = binary.read_bytes()[target_offset : target_offset + 8]
+        if target_bytes != bytes((16, 32, 47, 63, 79, 95, 110, 126)):
+            raise SystemExit(
+                f"16-cell progress targets are not proportional: {target_bytes!r}"
+            )
     target_validator_gate(assembler)
     counts = ", ".join(
         f"{path.name}={len(path.read_text(encoding='ascii').splitlines())} lines"

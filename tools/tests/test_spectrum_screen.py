@@ -186,11 +186,15 @@ class SpectrumScreenTests(unittest.TestCase):
                 decode_png(p)
 
     def test_bar_bounds_and_overlay(self):
-        scr = bytes(SCR_SIZE)
+        scr = bytes([0xFF]) * SCR_SIZE
         out = apply_progress_bar(scr, 1, 2, 3)
-        self.assertEqual(out[6144 + 2 * 32 + 1 : 6144 + 2 * 32 + 4], b"GGG")
+        self.assertEqual(out[6144 + 2 * 32 + 1 : 6144 + 2 * 32 + 4], b"FFF")
+        self.assertEqual(out[6144 + 3 * 32 + 1 : 6144 + 3 * 32 + 4], b"FFF")
+        self.assertEqual(out[6144 + 4 * 32 : 6144 + 5 * 32], b"G" * 32)
         with self.assertRaises(ValueError):
             apply_progress_bar(scr, 31, 0, 2)
+        with self.assertRaisesRegex(ValueError, "status row"):
+            apply_progress_bar(scr, 1, 22, 3)
 
 
 if __name__ == "__main__":

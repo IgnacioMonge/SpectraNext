@@ -87,6 +87,16 @@ class BuildInstallerTests(unittest.TestCase):
                     self.fixture(root), output, preview=output / "preview.png"
                 )
 
+    def test_rejects_progress_without_two_bar_rows_and_status(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest = self.fixture(root)
+            data = json.loads(manifest.read_text())
+            data["screen"]["progress"]["y"] = 22
+            manifest.write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaisesRegex(build_installer.BuildError, "status row"):
+                build_installer.validate_inputs(manifest)
+
 
 if __name__ == "__main__":
     unittest.main()

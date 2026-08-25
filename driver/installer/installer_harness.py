@@ -1,0 +1,345 @@
+"""Host harness that runs a real SPXI installer image against a mock ROM.
+
+`harness_rom.asm` reproduces the documented jump table, trampolines and mount
+sysvars at their real addresses. This module assembles it, patches an emulated
+VFS into the low 16K, drops an unmodified installer binary at $6000 and runs the
+whole thing under `z88dk-ticks`. The journal it returns records every ROM call
+with its registers, the current mount point, the path bytes at HL and the ROM
+result, so a test can assert that the installer reaches `OPEN <PACKAGE>` with
+the right ABI instead of inferring it from the source.
+
+Only the emulated ROM is scaffolding: the installer bytes are the candidate's.
+"""
+
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+
+MOCK_SOURCE = ROOT / "harness_rom.asm"
+
+FILE_TABLE = 0x2100
+FILE_STRIDE = 32
+FILE_MAX = 24
+PRELOAD_BASE = 0x2400
+PRELOAD_END = 0x2C00
+HEAP_BASE = 0x2C00
+CUR_SLOT = 0x3F6F
+MOUNT_FLAGS = 0x3F97
+INSTALLER_ADDR = 0x6000
+LOG_BASE = 0x1000
+LOG_END = 0x2000
+LOG_STRIDE = 48
+
+CALL_NAMES = {
+    1: "OPENDIR",
+    2: "OPEN",
+    3: "UNLINK",
+    4: "MKDIR",
+    5: "CHMOD",
+    6: "READ",
+    7: "WRITE",
+    8: "LSEEK",
+    9: "VCLOSE",
+    10: "READDIR",
+    11: "CLOSEDIR",
+    12: "SETMOUNTPOINT",
+    13: "UNSUPPORTED",
+}
+
+
+class HarnessError(RuntimeError):
+    """The harness could not assemble, run or decode a candidate."""
+
+
+@dataclass
+class MockFile:
+    name: str
+    slot: int
+    data: bytes = b""
+    directory: bool = False
+    committed: bool = True
+    capacity: int | None = None
+    address: int | None = None
+
+
+@dataclass
+class Call:
+    index: int
+    name: str
+    a: int
+    bc: int
+    de: int
+    hl: int
+    slot: int
+    result: int
+    out_a: int
+    out_bc: int
+    path: str
+
+    @property
+    def failed(self) -> bool:
+        return self.result != 0
+
+
+@dataclass
+class Result:
+    calls: list[Call]
+    files: list[MockFile]
+    result_bc: int
+    result_hl: int
+    memory: bytes = field(repr=False, default=b"")
+
+    def first(self, name: str) -> Call | None:
+        for call in self.calls:
+            if call.name == name:
+                return call
+        return None
+
+    def named(self, name: str) -> list[Call]:
+        return [call for call in self.calls if call.name == name]
+
+    def file(self, name: str, slot: int = 0) -> MockFile | None:
+        for entry in self.files:
+            if entry.name == name and entry.slot == slot:
+                return entry
+        return None
+
+    def trace(self) -> str:
+        lines = []
+        for call in self.calls:
+            lines.append(
+                f"{call.index:3d} slot={call.slot} {call.name:<13} "
+                f"A=${call.a:02X} BC=${call.bc:04X} DE=${call.de:04X} "
+                f"HL=${call.hl:04X} -> {'ERR $%02X' % call.result if call.failed else 'OK'} "
+                f"A=${call.out_a:02X} BC=${call.out_bc:04X} {call.path!r}"
+            )
+        return "\n".join(lines)
+
+
+def _tool(name: str) -> str:
+    found = shutil.which(name)
+    if found is None:
+        raise HarnessError(f"{name} not found")
+    return found
+
+
+def _assemble_mock(work: Path) -> tuple[bytes, dict[str, int]]:
+    assembler = _tool("z88dk-z80asm")
+    shutil.copy2(MOCK_SOURCE, work / MOCK_SOURCE.name)
+    completed = subprocess.run(
+        [assembler, "-b", "-m", f"-O{work}", "-oharness", str(work / MOCK_SOURCE.name)],
+        cwd=work,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if completed.returncode:
+        raise HarnessError((completed.stdout + completed.stderr).strip())
+    binary = (work / "harness_code_user.bin").read_bytes()
+    map_text = (work / "harness.map").read_text(encoding="utf-8")
+    symbols = {
+        match.group(1): int(match.group(2), 16)
+        for match in re.finditer(
+            r"^(\w+)\s*=\s*\$([0-9A-Fa-f]+)\b", map_text, re.MULTILINE
+        )
+    }
+    return binary, symbols
+
+
+def _pack_files(image: bytearray, files: list[MockFile]) -> None:
+    if len(files) > FILE_MAX:
+        raise HarnessError("too many preloaded files for the mock table")
+    cursor = PRELOAD_BASE
+    for index, entry in enumerate(files):
+        capacity = entry.capacity or max(len(entry.data), 1)
+        # A candidate package is larger than the mock's low-memory heap. Placing
+        # it at the installer's own staging buffer makes the ROM read a
+        # self-copy, so a real artifact can still be validated end to end.
+        where = entry.address if entry.address is not None else cursor
+        if entry.address is None and cursor + capacity > PRELOAD_END:
+            raise HarnessError("preloaded file data does not fit below the mock heap")
+        base = FILE_TABLE + index * FILE_STRIDE
+        name = entry.name.encode("ascii")
+        if len(name) > 23:
+            raise HarnessError(f"mock file name too long: {entry.name}")
+        image[base : base + 24] = name.ljust(24, b"\0")
+        image[base + 24] = entry.slot
+        flags = 1
+        if entry.committed:
+            flags |= 2
+        if entry.directory:
+            flags |= 4
+            if not entry.committed:
+                flags |= 8
+        image[base + 25] = flags
+        image[base + 26] = len(entry.data) & 0xFF
+        image[base + 27] = len(entry.data) >> 8
+        image[base + 28] = capacity & 0xFF
+        image[base + 29] = capacity >> 8
+        image[base + 30] = where & 0xFF
+        image[base + 31] = where >> 8
+        image[where : where + len(entry.data)] = entry.data
+        if entry.address is None:
+            cursor += capacity
+
+
+def _decode_files(memory: bytes, count: int) -> list[MockFile]:
+    files: list[MockFile] = []
+    for index in range(count):
+        base = FILE_TABLE + index * FILE_STRIDE
+        raw = memory[base : base + 24]
+        name = raw.split(b"\0", 1)[0].decode("ascii", "replace")
+        flags = memory[base + 25]
+        size = memory[base + 26] | (memory[base + 27] << 8)
+        data_ptr = memory[base + 30] | (memory[base + 31] << 8)
+        files.append(
+            MockFile(
+                name=name,
+                slot=memory[base + 24],
+                data=bytes(memory[data_ptr : data_ptr + size]),
+                directory=bool(flags & 4),
+                committed=bool(flags & 2),
+            )
+        )
+        if not flags & 1:
+            files[-1].name = f"(unlinked){name}"
+    return files
+
+
+def _decode_log(memory: bytes, log_ptr: int) -> list[Call]:
+    calls: list[Call] = []
+    cursor = LOG_BASE
+    index = 0
+    while cursor + LOG_STRIDE <= min(log_ptr, LOG_END):
+        record = memory[cursor : cursor + LOG_STRIDE]
+        path = record[12:36].split(b"\0", 1)[0]
+        calls.append(
+            Call(
+                index=index,
+                name=CALL_NAMES.get(record[0], f"ID{record[0]}"),
+                a=record[1],
+                bc=record[2] | (record[3] << 8),
+                de=record[4] | (record[5] << 8),
+                hl=record[6] | (record[7] << 8),
+                slot=record[8],
+                result=record[9],
+                out_a=record[36],
+                out_bc=record[10] | (record[11] << 8),
+                path=path.decode("ascii", "replace"),
+            )
+        )
+        cursor += LOG_STRIDE
+        index += 1
+    return calls
+
+
+def run_installer(
+    installer: bytes,
+    files: list[MockFile],
+    *,
+    mounted: tuple[int, ...] = (0, 2),
+    start_slot: int = 2,
+    faults: dict[str, int] | None = None,
+    cycles: int = 400_000_000,
+) -> Result:
+    """Run `installer` (a raw $6000 image) against the emulated ROM."""
+
+    emulator = _tool("z88dk-ticks")
+    with tempfile.TemporaryDirectory(prefix="spxi-harness-") as raw_work:
+        work = Path(raw_work)
+        mock, symbols = _assemble_mock(work)
+        image = bytearray(0x10000)
+        image[: len(mock)] = mock
+        _pack_files(image, files)
+        image[symbols["harness_file_count"]] = len(files)
+        image[CUR_SLOT] = start_slot
+        for name, code in (faults or {}).items():
+            symbol = f"harness_fault_{name}"
+            if symbol not in symbols:
+                raise HarnessError(f"unknown fault injection point: {name}")
+            image[symbols[symbol]] = code or 1
+        for slot in mounted:
+            image[MOUNT_FLAGS + slot] = 1
+        end = INSTALLER_ADDR + len(installer)
+        if end > 0x10000:
+            raise HarnessError("installer image does not fit in RAM")
+        image[INSTALLER_ADDR:end] = installer
+        source = work / "image.bin"
+        source.write_bytes(bytes(image))
+        output = work / "out.bin"
+        executed = subprocess.run(
+            [
+                emulator,
+                "-mz80",
+                "-l",
+                "0x0000",
+                "-pc",
+                f"{symbols['harness_boot']:04x}",
+                "-end",
+                f"{symbols['harness_done']:04x}",
+                "-counter",
+                str(cycles),
+                "-output",
+                str(output),
+                str(source),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if executed.returncode:
+            raise HarnessError((executed.stdout + executed.stderr).strip())
+        memory = output.read_bytes()
+        log_ptr = memory[symbols["harness_log_ptr"]] | (
+            memory[symbols["harness_log_ptr"] + 1] << 8
+        )
+        return Result(
+            calls=_decode_log(memory, log_ptr),
+            files=_decode_files(memory, memory[symbols["harness_file_count"]]),
+            result_bc=memory[symbols["harness_result_bc"]]
+            | (memory[symbols["harness_result_bc"] + 1] << 8),
+            result_hl=memory[symbols["harness_result_hl"]]
+            | (memory[symbols["harness_result_hl"] + 1] << 8),
+            memory=memory,
+        )
+
+
+def _main() -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("installer", help="raw installer image loaded at $6000")
+    parser.add_argument("--package", help="package file served from the source slot")
+    parser.add_argument("--package-name", default="PACKAGE.BIN")
+    parser.add_argument("--slot", type=int, default=2)
+    parser.add_argument("--truncate", type=int, default=0)
+    args = parser.parse_args()
+
+    files: list[MockFile] = []
+    if args.package:
+        data = Path(args.package).read_bytes()
+        if args.truncate:
+            data = data[: args.truncate]
+        files.append(MockFile(args.package_name, args.slot, data))
+    result = run_installer(
+        Path(args.installer).read_bytes(), files, start_slot=args.slot
+    )
+    print(result.trace())
+    print(f"USR result BC=${result.result_bc:04X} HL=${result.result_hl:04X}")
+    for entry in result.files:
+        print(
+            f"file slot={entry.slot} {entry.name!r} {len(entry.data)} bytes "
+            f"committed={entry.committed}"
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_main())

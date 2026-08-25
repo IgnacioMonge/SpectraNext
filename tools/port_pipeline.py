@@ -6,15 +6,19 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
 import subprocess
+import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
 
 try:
-    from tools import build_installer
+    from tools import build_installer, installer_package
 except ImportError:  # Direct execution from tools/.
     import build_installer  # type: ignore[no-redef]
+    import installer_package  # type: ignore[no-redef]
 
 
 SCHEMA = 2
@@ -42,6 +46,7 @@ CAPABILITY_CHECK_STAGES = (
     "network",
     "clock",
 )
+SCRIPT_SUFFIXES = {".bat", ".cmd", ".ps1", ".py", ".sh"}
 
 
 class PortError(RuntimeError):
@@ -248,6 +253,13 @@ def load_manifest(path: Path) -> PortSpec:
                 or not all(isinstance(arg, str) and arg for arg in command)
             ):
                 raise PortError(f"checks.{stage} commands must be non-empty argv lists")
+            lowered = [arg.casefold() for arg in command]
+            executable_name = Path(lowered[0]).name
+            if executable_name in {"fuse", "fuse.exe", "fusex", "fusex.exe"}:
+                raise PortError(
+                    "consumer checks may not launch FuseX directly; use "
+                    "{spectranext}/tools/dev.py fusex-test"
+                )
 
     artifacts = raw["artifacts"]
     if not isinstance(artifacts, list) or not artifacts:
@@ -376,7 +388,129 @@ def validate_seam(spec: PortSpec) -> list[str]:
         raise PortError(
             "port changes paths outside the declared seam: " + ", ".join(outside)
         )
+    for path in paths:
+        candidate = spec.repo / path
+        if candidate.suffix.casefold() not in SCRIPT_SUFFIXES or not candidate.is_file():
+            continue
+        text = candidate.read_text(encoding="utf-8", errors="replace").casefold()
+        direct_fusex = (
+            "fuse.exe" in text
+            or "fusex.exe" in text
+            or ("--auto-load" in text and "--tape" in text)
+        )
+        if direct_fusex:
+            raise PortError(
+                "consumer port contains a direct FuseX runner: "
+                f"{path}; delegate emulator execution to SpectraNext tools/dev.py"
+            )
     return paths
+
+
+def _package_entries(package: bytes) -> tuple[tuple[str, str, bytes, int], ...]:
+    try:
+        installer_package.validate_package(package)
+        count = package[5]
+        entries: list[tuple[str, str, bytes, int]] = []
+        for index in range(count):
+            start = installer_package.HEADER_SIZE + index * installer_package.ENTRY_SIZE
+            record = package[start : start + installer_package.ENTRY_SIZE]
+            name_length = record[15]
+            name = record[16 : 16 + name_length].decode("ascii")
+            offset = int.from_bytes(record[8:10], "little")
+            packed_size = int.from_bytes(record[6:8], "little")
+            entries.append(
+                (
+                    record[:4].decode("ascii"),
+                    name,
+                    installer_package.decompress_zx0(
+                        package[offset : offset + packed_size]
+                    ),
+                    record[14],
+                )
+            )
+        return tuple(entries)
+    except (installer_package.PackageError, UnicodeDecodeError) as error:
+        raise PortError(f"invalid generated installer package: {error}") from error
+
+
+def validate_resource_identity(spec: PortSpec, output: Path | None = None) -> None:
+    """Bind an existing generated resource to the current consumer inputs."""
+    output = (output or spec.installer_output).resolve()
+    if not output.exists():
+        return
+    if not output.is_dir():
+        raise PortError(f"installer.output is not a directory: {output}")
+
+    stem = spec.product["stem"]
+    names = {
+        "boot.zx",
+        f"{stem}.INS",
+        f"{stem}.PKG",
+        f"{stem}.SCR",
+        "package.json",
+        "index.txt",
+    }
+    actual_names = {path.name for path in output.iterdir() if path.is_file()}
+    if actual_names != names:
+        raise PortError(
+            "generated resource file set does not match the current installer: "
+            f"{sorted(actual_names)!r}"
+        )
+
+    try:
+        inputs = build_installer.validate_inputs(spec.installer_manifest)
+        public = json.loads((output / "package.json").read_text(encoding="utf-8"))
+    except (build_installer.BuildError, OSError, json.JSONDecodeError) as error:
+        raise PortError(f"cannot validate generated resource: {error}") from error
+    if (
+        not isinstance(public, dict)
+        or public.get("resource") != inputs.manifest["resource"]
+        or public.get("version") != inputs.version_text
+        or public.get("minimum_firmware") != inputs.manifest["minimum_firmware"]
+        or not isinstance(public.get("files"), list)
+    ):
+        raise PortError("generated package.json does not match current installer metadata")
+
+    expected_public_names = names - {"package.json", "index.txt"}
+    listed: set[str] = set()
+    for item in public["files"]:
+        if not isinstance(item, dict) or set(item) != {"name", "size", "sha256"}:
+            raise PortError("generated package.json has an invalid file record")
+        name = item["name"]
+        if not isinstance(name, str) or name not in expected_public_names or name in listed:
+            raise PortError("generated package.json has an unexpected file name")
+        data = (output / name).read_bytes()
+        if item["size"] != len(data) or item["sha256"] != hashlib.sha256(data).hexdigest():
+            raise PortError(f"generated resource hash mismatch: {name}")
+        listed.add(name)
+    if listed != expected_public_names:
+        raise PortError("generated package.json does not list the complete resource")
+
+    if (output / f"{stem}.SCR").read_bytes() != inputs.screen:
+        raise PortError("generated loading screen is stale")
+    expected_boot = build_installer.build_remote_boot(
+        stem, f"{stem}.INS", f"{stem}.SCR", inputs.tap_name
+    )
+    if (output / "boot.zx").read_bytes() != expected_boot:
+        raise PortError("generated boot.zx is stale")
+
+    package = (output / f"{stem}.PKG").read_bytes()
+    actual_entries = _package_entries(package)
+    expected_entries = tuple(
+        (entry.role, entry.name, entry.data, entry.flags) for entry in inputs.entries
+    )
+    if actual_entries != expected_entries or package[8:11] != bytes(inputs.version):
+        raise PortError("generated installer package does not contain current artifacts")
+
+    expected_index = "".join(
+        f"type=file name={item['name']} size={item['size']}\n"
+        for item in public["files"]
+    ) + (
+        "type=file name=package.json size="
+        f"{(output / 'package.json').stat().st_size}\n"
+    )
+    if (output / "index.txt").read_text(encoding="ascii") != expected_index:
+        raise PortError("generated index.txt is stale")
 
 
 def required_hardware_cases(spec: PortSpec) -> list[str]:
@@ -400,8 +534,10 @@ def required_hardware_cases(spec: PortSpec) -> list[str]:
 
 
 def _expand(spec: PortSpec, value: str) -> str:
-    return value.replace("{repo}", str(spec.repo)).replace(
-        "{spectranext}", str(Path(__file__).resolve().parents[1])
+    return (
+        value.replace("{repo}", str(spec.repo))
+        .replace("{spectranext}", str(Path(__file__).resolve().parents[1]))
+        .replace("{python}", str(Path(sys.executable).resolve()))
     )
 
 
@@ -410,6 +546,7 @@ def run_gates(spec: PortSpec) -> list[dict[str, object]]:
     if _git(spec, "status", "--porcelain"):
         raise PortError("port run requires a committed, clean product worktree")
     results: list[dict[str, object]] = []
+    passed_commands: dict[tuple[str, ...], str] = {}
     stages = list(BASE_CHECK_STAGES)
     stages.extend(
         stage for stage in CAPABILITY_CHECK_STAGES if spec.raw["capabilities"][stage]
@@ -417,6 +554,18 @@ def run_gates(spec: PortSpec) -> list[dict[str, object]]:
     for stage in stages:
         for command in spec.raw["checks"][stage]:
             argv = [_expand(spec, arg) for arg in command]
+            key = tuple(argv)
+            reused_from = passed_commands.get(key)
+            if reused_from is not None:
+                results.append(
+                    {
+                        "stage": stage,
+                        "argv": argv,
+                        "status": "PASS",
+                        "reused_from": reused_from,
+                    }
+                )
+                continue
             try:
                 subprocess.run(
                     argv,
@@ -432,19 +581,46 @@ def run_gates(spec: PortSpec) -> list[dict[str, object]]:
                 raise PortError(
                     f"{stage} gate failed with exit {error.returncode}: {argv!r}"
                 ) from error
+            passed_commands[key] = stage
             results.append({"stage": stage, "argv": argv, "status": "PASS"})
     return results
 
 
 def build_resource(spec: PortSpec, *, zx0: str, assembler: str) -> list[Path]:
     validate_seam(spec)
-    return build_installer.build(
-        spec.installer_manifest,
-        spec.installer_output,
-        zx0=zx0,
-        assembler=assembler,
-        preview=spec.installer_preview,
-    )
+    output = spec.installer_output
+    output.parent.mkdir(parents=True, exist_ok=True)
+    backup = output.parent / f".{output.name}.previous"
+    if backup.exists():
+        raise PortError(f"stale installer output backup requires review: {backup}")
+
+    with tempfile.TemporaryDirectory(
+        prefix=f".{output.name}-", dir=output.parent
+    ) as raw_staging:
+        staging = Path(raw_staging)
+        written = build_installer.build(
+            spec.installer_manifest,
+            staging,
+            zx0=zx0,
+            assembler=assembler,
+            preview=spec.installer_preview,
+        )
+        validate_resource_identity(spec, staging)
+
+        had_output = output.exists()
+        if had_output:
+            if not output.is_dir():
+                raise PortError(f"installer.output is not a directory: {output}")
+            output.replace(backup)
+        try:
+            staging.replace(output)
+        except OSError:
+            if had_output and backup.exists() and not output.exists():
+                backup.replace(output)
+            raise
+        if had_output:
+            shutil.rmtree(backup)
+        return [output / path.name for path in written]
 
 
 def artifact_records(spec: PortSpec) -> list[dict[str, object]]:
@@ -489,6 +665,7 @@ def write_gate_report(
     validate_seam(spec)
     if _git(spec, "status", "--porcelain"):
         raise PortError("gate report requires a clean product worktree after build")
+    validate_resource_identity(spec)
     records = artifact_records(spec)
     report = {
         "schema": SCHEMA,
@@ -506,6 +683,7 @@ def write_hardware_template(spec: PortSpec, gate_report: Path, output: Path) -> 
     output = _inside(spec.repo, output.resolve(), "hardware report output")
     gate = _read_report(gate_report, "gate report")
     _validate_gate_identity(spec, gate)
+    resource_root = spec.installer_output.relative_to(spec.repo).as_posix()
     report = {
         "schema": SCHEMA,
         "product": spec.product["name"],
@@ -514,6 +692,19 @@ def write_hardware_template(spec: PortSpec, gate_report: Path, output: Path) -> 
         "artifact_bundle_sha256": gate["artifact_bundle_sha256"],
         "minimum_firmware": spec.minimum_firmware,
         "firmware": "",
+        "resource_install": {
+            "purpose": "local TNFS emulates the Resource Index slot-2 context",
+            "serve": f"SPXN_DEV tnfs --root {resource_root} --slot 2",
+            "source_slot": 2,
+            "destination_slot": 0,
+            "spectrum": [
+                "%umount 2",
+                '%mount 2, "tnfs://<host-ip>/"',
+                "%fs 2",
+                '%load "boot.zx"',
+            ],
+            "warning": "boot.zx is a BASIC .zx file; do not use %tapein",
+        },
         "results": {case: "PENDING" for case in required_hardware_cases(spec)},
     }
     _write_json(output, report)

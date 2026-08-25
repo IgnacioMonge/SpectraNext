@@ -33,8 +33,9 @@ first and falls back to `py -3`.
 
 | Command | Role |
 | --- | --- |
-| `doctor` | Detect OS, CPU, LAN IPv4, compiler, TNFS, SDK, FuseX and RAMFS. |
+| `doctor` | Detect OS, CPU, LAN IPv4, compiler, TNFS, SDK, repo-local FuseX and RAMFS. |
 | `bootstrap-tnfs` | Download the official native `tnfsd` into ignored `tools/tnfsd/`. |
+| `bootstrap-fusex` | Download, verify and extract pinned FuseX into ignored `tools/fusex/` (Windows x64). |
 | `build` | Run host tests and build the proof TAP for this host's collector IP; `--listen-port` can separate a same-host FuseX listener. |
 | `installer MANIFEST OUTPUT` | Compile a generic application installer, loading screen and publishable HTTPS resource. |
 | `build-accept` | Run host tests, both TAP builds, and static gates for the separate unsafe `ACCEPT` diagnostic. |
@@ -46,7 +47,8 @@ first and falls back to `py -3`.
 | `proof` | Run the TCP 2000 hardware proof collector. |
 | `accept-proof` | Hold the peer for the one-shot ROM `ACCEPT` diagnostic. |
 | `accept-data-proof` | Run the collector that connects back, sends `Q`, and requires `R` plus both traces. |
-| `fusex` | Launch FuseX with the cart and GDB server enabled. |
+| `fusex` | Launch repo-local FuseX at the Launcher menu with the cart and GDB enabled. |
+| `fusex-test TAP` | Run a TAP unattended and decide PASS/FAIL only from cart stdout. |
 
 Run this first on every checkout:
 
@@ -56,7 +58,12 @@ tools/dev doctor
 
 The command exits non-zero only when the build essentials (`make`, `gcc`, or
 `zcc`) are missing. TNFS, `spx`, and FuseX are reported separately because
-they are optional for different parts of the loop.
+they are optional for different parts of the loop. Before the first emulator
+gate on Windows x64, provision the pinned local copy once:
+
+```
+tools/dev bootstrap-fusex
+```
 
 ### Machine-local overrides
 
@@ -67,8 +74,8 @@ non-standard installations without editing a script or document:
 | --- | --- |
 | `SPXN_LAN_IP` | IPv4 advertised to the Spectrum and compiled into the proof. |
 | `TNFSD` | Full path to a manually installed TNFS daemon. |
-| `FUSEX_EXE` | Full path to the FuseX executable. |
-| `FUSEX_RAMFS` | Host directory backing FuseX `xfs://ram/`. |
+| `FUSEX_EXE` | Explicit custom FuseX executable; the repo-local pinned copy is the default. |
+| `FUSEX_RAMFS` | Explicit custom directory for deploy copies; repo-local profile RAMFS is the default. |
 
 Every command also accepts the relevant `--ip`, `--exe`, or `--ramfs` option
 for a one-off override.
@@ -293,9 +300,26 @@ run's later red was only a failed trace overwrite; carry/A were unknown there.
 
 ## FuseX
 
-FuseX is optional. Current prebuilt releases cover Windows and macOS; on Linux,
-install/build it separately and set `FUSEX_EXE`. Launch it without hard-coded
-paths:
+FuseX is SpectraNext-owned test infrastructure, not consumer setup. On Windows
+x64, `bootstrap-fusex` downloads the official Spectranext-enabled
+`1.8.0-fusex-0.7` release, verifies its pinned SHA-256 and extracts it under the
+ignored `tools/fusex/` tree. It does not run the installer or use the global
+FuseX installation. On macOS or Linux, supply a platform-native build through
+`FUSEX_EXE` until a local bootstrap is available.
+
+Every normal launch resets the repo-private mutable `spectranet.rom`, disables
+the Launcher's direct jump into Resource Index on that disposable copy, forces
+`autoload=0` and `autosavesettings=0`, and removes any stale `tapefile` from
+the repo-private `fuse.cfg`. This prevents an interactive close from poisoning
+the next launch. FuseX receives that repo-private Windows `USERPROFILE`;
+unrelated profile settings and XFS contents are preserved. The bootstrap and every reset
+parse the ROM configuration and fail unless slot 0 is
+`xfs://ram/` and autoboot is absent or zero. This is the binding start state:
+the Launcher menu runs; Resource Index does not. The private XFS directory is
+`tools/fusex/1.8.0-fusex-0.7/profile/xfs/`; no user-global FuseX ROM or XFS
+state participates.
+
+Launch the interactive emulator only when a person explicitly wants it:
 
 ```
 tools/dev fusex
@@ -303,8 +327,26 @@ tools/dev fusex --tap driver/build/proof.tap
 ```
 
 The launcher selects a 48K host at 100% speed, enables the
-Spectranext/Spectranet peripheral, and opens the GDB server on 1337. Set
-`FUSEX_RAMFS` if its `xfs://ram/` host folder is not discovered automatically.
+Spectranext/Spectranet peripheral, and opens the GDB server on 1337.
+
+Consumer and CI tests do not configure or operate the FuseX UI. A self-testing
+TAP writes newline-terminated diagnostics to cart stdout (`$043B`) and calls:
+
+```
+tools/dev fusex-test build/application-test.tap
+tools/dev fusex-test build/application-test.tap \
+  --expect "SESSION PASS" --reject "FAIL" --timeout 45
+```
+
+If the pinned local distribution is absent, this command bootstraps it first.
+The runner then creates a fresh temporary profile, pins Classic 48K and 100%
+speed, and uses a temporary XFS `boot.zx` to mount and load the TAP after cart
+startup; this avoids FuseX consuming tape autoload during its known Index/boot
+sequence. It captures stdout/stderr, terminates a
+TAP that deliberately sits after its verdict, and exits non-zero for missing
+expected text, rejected text or an early FuseX failure. Default verdicts are
+expected `PASS` and rejected `FAIL`. There is no external UI automation or
+persisted emulator state in this path.
 
 FuseX emulates real sockets, DNS, TLS on 443, XFS, HTTP(S) mounts, stdout, and
 the GDB link. Its Wi-Fi operations are stubs, and TNFS mounts are unsupported.
@@ -315,9 +357,9 @@ physical hardware. Hardware is the binding TLS proof.
 For this proof specifically, the cart boot consumes the keyboard and snapshots
 have no cart attached, so the complete ROM path runs on hardware only.
 
-The Windows-only unattended runner and UI injection helpers
-(`fusex_run.ps1`, `fusex_key.ps1`, `fusex_click.ps1`, and
-`fusex_shot.ps1`) remain diagnostic utilities, not part of the portable loop.
+`fusex_run.ps1` is only a compatibility wrapper over `fusex-test`. UI injection
+helpers (`fusex_key.ps1`, `fusex_click.ps1`, and `fusex_shot.ps1`) are not part
+of the port or test workflow.
 
 ### Mount-management proof
 

@@ -26,23 +26,23 @@ copy_marker_name:
     ld (source_open),a
     ld hl,7
     ld (remaining),hl
-    ld hl,VERSION_SCRATCH
+    ld hl,version_scratch
     ld (io_ptr),hl
     call read_exact
     jr c,version_close_missing
     call close_source_checked
     jr c,version_missing
-    ld hl,(VERSION_SCRATCH)
+    ld hl,(version_scratch)
     ld de,$5053               ; "SP"
     or a
     sbc hl,de
     jr nz,version_missing
-    ld hl,(VERSION_SCRATCH+2)
+    ld hl,(version_scratch+2)
     ld de,$5658               ; "XV"
     or a
     sbc hl,de
     jr nz,version_missing
-    ld hl,VERSION_SCRATCH+4
+    ld hl,version_scratch+4
     ld de,package_version
     call version_ge
     ret
@@ -160,13 +160,13 @@ load_entry_metadata:
     jr c,metadata_fail
     ld hl,32
     ld (remaining),hl
-    ld hl,ENTRY_SCRATCH
+    ld hl,entry_scratch
     ld (io_ptr),hl
     call read_exact
     jr c,metadata_fail
     call close_source_checked
     ret c
-    ld hl,ENTRY_SCRATCH+16
+    ld hl,entry_scratch+16
     ld de,name_buffer
     ld b,16
 copy_name:
@@ -175,7 +175,7 @@ copy_name:
     inc hl
     inc de
     djnz copy_name
-    ld hl,ENTRY_SCRATCH+4
+    ld hl,entry_scratch+4
     ld e,(hl)
     inc hl
     ld d,(hl)
@@ -195,7 +195,7 @@ copy_name:
     inc hl
     ld d,(hl)
     ld (expected_crc),de
-    ld hl,ENTRY_SCRATCH+12
+    ld hl,entry_scratch+12
     ld e,(hl)
     inc hl
     ld d,(hl)
@@ -289,8 +289,11 @@ store_target:
     ld ix,OPEN
     call IXCALL
     ret c
+    ; A is the new descriptor: record the create without spending it.
+    push af
     ld a,1
     ld (new_file),a
+    pop af
 target_open:
     ld (dest_fd),a
     ld a,1

@@ -17,7 +17,7 @@ manda la fuente especializada enlazada.
 | Dispositivo | Cartucho **Spectranext** para ZX Spectrum clásico |
 | No es | ZX Spectrum Next/TBBlue, UART, módem ESP-AT, DivMMC ni SD |
 | Máquina objetivo | Classic 48K; imagen y buffers en `$4000+` |
-| API pública | `0.7.1` (`SPXN_API_VERSION=0x000701`) |
+| API pública | `0.8.0` (`SPXN_API_VERSION=0x000800`) |
 | Firmware mínimo | `0.9-6fc153a3` o posterior |
 | Compilador objetivo | z88dk newlib, target `zx`, `sdcc_iy` |
 | Transporte normal de desarrollo | TNFS por Wi-Fi, UDP 16384 |
@@ -521,6 +521,13 @@ Lookup: ROMFS, flash, RAM. Los archivos nuevos nacen en RAM. Un commit los
 mueve a persistencia flash. Un path ya respaldado por flash se sobrescribe en
 sitio y **no** se commitea por segunda vez.
 
+Un directorio visible solo desde flash no sirve todavía como padre RAM para un
+hijo nuevo: tras confirmar por `READDIR` que el hijo no existe, cerrar el
+directorio y repetir `MKDIR` sobre el padre materializa su vista RAM. `EEXIST`
+es aceptable si esa vista ya estaba presente; el `OPEN O_CREAT` posterior es la
+operación autoritativa. Este orden pasó el proof físico del adaptador el
+2026-08-25. `O_EXCL` no discrimina existencia en el firmware probado.
+
 HTTP(S) es solo lectura. TNFS puede ser lectura/escritura. Toda búsqueda usa el
 slot actual salvo prefijo opcional `N:`. `spxf_select_slot()` solo selecciona;
 no monta. El producto debe fijar explícitamente su slot antes de cada lote de
@@ -771,8 +778,9 @@ tools\dev.cmd doctor
 
 | Comando | Función |
 | --- | --- |
-| `doctor` | Descubre OS, CPU, LAN, make, gcc, zcc, TNFS, SDK, FuseX y RAMFS |
+| `doctor` | Descubre OS, CPU, LAN, make, gcc, zcc, TNFS, SDK y FuseX local |
 | `bootstrap-tnfs` | Instala `tnfsd` oficial en ruta ignorada |
+| `bootstrap-fusex` | Descarga, verifica y extrae FuseX fijado en ruta ignorada |
 | `build` | Tests host + proof TAP con IP del collector |
 | `installer MANIFEST OUTPUT` | Compila instalador y recurso publicable |
 | `deploy PATH` | Copia atómicamente como TAP servido, índice y RAMFS FuseX |
@@ -780,7 +788,8 @@ tools\dev.cmd doctor
 | `probe` | Mount/list/write/verify/delete/unmount local contra TNFS |
 | `http` | Sirve `serve/` RO por TCP 8000 |
 | `proof` | Collector normal TCP 2000 |
-| `fusex` | Lanza 48K, cartucho, GDB 1337 y velocidad 100% |
+| `fusex` | Lanza FuseX local en Launcher/menu, 48K, GDB 1337 y 100% |
+| `fusex-test TAP` | Ejecuta TAP sin UI y decide por stdout del cartucho |
 
 Overrides locales: `SPXN_LAN_IP`, `TNFSD`, `FUSEX_EXE` y `FUSEX_RAMFS`.
 No se guardan IP ni paths de una máquina en código o docs.
@@ -832,8 +841,22 @@ FuseX emula sockets, DNS, TLS 443, XFS, HTTP(S), stdout y GDB. No emula Wi-Fi
 real ni TNFS. Su DNS del controlador no llena la reverse cache SNI, por lo que
 un TLS dependiente de SNI puede fallar allí y pasar en cartucho.
 
-El launcher del repositorio fija Classic 48K y velocidad **100%**, no 1000%.
-La interacción visual manual no sustituye los gates ni la autoridad física.
+En Windows x64, `bootstrap-fusex` instala la release oficial
+`1.8.0-fusex-0.7` bajo `tools/fusex/`, con SHA-256 fijado. No ejecuta el
+instalador global. El launcher usa un `USERPROFILE` privado, regenera la ROM
+mutable desde la ROM pristine y neutraliza en esa copia el salto del Launcher
+al Resource Index. Valida `xfs://ram/` y autoboot
+desactivado: empieza en Launcher/menu, nunca en Resource Index por estado
+heredado. Classic 48K y velocidad **100%**, no 1000%.
+
+`fusex-test` instala automáticamente la distribución local si falta, crea un
+perfil temporal y carga el TAP mediante un `boot.zx` XFS efímero después del
+arranque del cartucho, sin depender del autoload inicial que consume FuseX.
+Captura stdout del puerto `$043B` y comprueba
+textos esperados/rechazados. No usa automatización externa de UI ni persiste
+configuración. El consumidor declara sólo TAP y veredicto; la instalación y
+operación de FuseX pertenecen a SpectraNext. La interacción visual manual no
+sustituye gates ni hardware.
 
 ### Trampas BASIC
 
@@ -1031,11 +1054,13 @@ antes del experimento.
 | CONNECT 22/443 da EPORT | Comportamiento esperado del raw backend |
 | Archivo se pierde al apagar | Era nuevo y faltó commit |
 | Segundo commit da I/O Error | Path ya flash-backed; sobrescribir sin commit |
+| Crear hijo bajo directorio flash da `$02` | Re-`MKDIR` del padre para materializar RAM antes de `OPEN O_CREAT` |
 | Save aparece en host TNFS | Slot 3 seguía seleccionado; fijar slot 0 |
 | Apertura en slot falla `$23` | Slot seleccionado pero no montado |
 | Quinto archivo/directorio falla | Límite compartido de cuatro |
 | RENAME falla en stable 0.8 | Firmware no soportado; usar mínimo fijado |
 | FuseX TLS falla con servidor SNI | Limitación conocida de reverse DNS cache |
+| FuseX global/Index contamina una prueba | `bootstrap-fusex`; el runner usa distribución y perfil locales con autoboot off |
 | FuseX arranca demasiado rápido | Lanzar con `tools/dev fusex`; fija 100% |
 | TNFS no aparece en FuseX | No está emulado; usar cartucho o HTTP |
 | Overlay tarda mucho | Usar LSEEK nativo y assets locales en slot 0 |

@@ -26,6 +26,11 @@ Addresses from `spectranet.inc`. Registers from `rom/vfsinterface.txt`.
 Carry set = error, code in `A`. Invoke through `HLCALL` (`$3FFA`), or
 `IXCALL` (`$3FFD`) for the `IX`-argument calls, as in `sockets.md`.
 
+Relevant `include/errno.inc` values are `$02` `ENOENT`, `$11` `EEXIST`,
+`$21` end-of-directory and `$23` filesystem not mounted. A diagnostic must
+snapshot the byte from the call being diagnosed; an older carry byte is not
+evidence about a later call.
+
 | Call | Addr | In | Out (carry clear) |
 | --- | --- | --- | --- |
 | `MOUNT` | `$3EA8` | `IX` → 10-byte mount struct, `A` = slot 0–3 | Z and C reset. Z set, C reset = protocol unknown |
@@ -97,7 +102,23 @@ O_WRONLY  0x0002    O_APPEND  0x0008    O_TRUNC  0x0200
 O_RDWR    0x0003    O_ACCMODE 0x0003    O_EXCL   0x0400
 ```
 
-`O_CREAT` / `O_TRUNC` / `O_EXCL` therefore travel intact in `DE`.
+`O_CREAT` / `O_TRUNC` / `O_EXCL` therefore travel intact in `DE`. Do not use
+`O_EXCL` to distinguish new from existing paths: the physical RP2350 XFS
+accepted an exclusive create on an existing path on 2026-08-25.
+
+The compatibility seam exposes `esx_freplace`. It scans the parent directory
+for the basename, rather than probing a missing child with `OPEN`. If present,
+it opens the target once with `O_WRONLY|O_TRUNC` and reports existing through
+`esx_result=1`. If absent below a non-root parent, it closes the scan and issues
+`MKDIR` on that already-valid parent before opening the child once with
+`O_WRONLY|O_CREAT|O_TRUNC`; `esx_result=0` reports new. Reissuing `MKDIR`
+materializes the writable RAM view of a directory that was visible only from
+flash. `EEXIST` is harmless when the RAM view already exists; the following
+child `OPEN` is authoritative.
+
+The seam clears its shared ROM diagnostic immediately before each operation,
+so a reported error belongs to that operation. `spxn_rom_error_clear()` exposes
+the same bounded diagnostic primitive to proof code.
 
 ## `STAT` buffer and file mode
 
@@ -190,8 +211,17 @@ in DE to `WRITE` compiles and looks right.
 
 `spxf_select_slot(slot)` binds `$3EE7` for slots 0–3. Selection is global ROM
 state and is never implicit: call it before each product-controlled batch of
-path lookups. `spxn_rom_error()` retains the last ROM carry byte across this
-surface too.
+path lookups. `spxn_rom_error()` otherwise retains the last ROM carry byte
+across this surface; call `spxn_rom_error_clear()` immediately before one
+diagnostic operation when attribution matters.
+
+The compact `esx_*` adapter owns exactly one live compatibility handle. Opening
+another file or directory closes the predecessor; `_esx_fclose()` closes that
+owned handle and does not use a caller-assigned `esx_handle` as a descriptor.
+Its fixed state and 256-byte `READDIR` scratch are consumer memory-map inputs:
+define `SPXN_XFS_STATE_BASE` and `SPXN_XFS_DIR_SCRATCH` at assembly time. The
+documented defaults (`$5B30`, `$662B`) preserve the original consumer ABI but
+are not universal free RAM.
 
 Native close calls reject unknown handles and wrong handle kinds locally; they
 never hand an arbitrary descriptor from another owner to `VCLOSE` or
@@ -266,6 +296,18 @@ failure. The proof deliberately leaves `/q9-control`, `/q9-dir`, and
 `/q9-parent/child` intact so the observation remains inspectable.
 The accepted hardware run reported `YES` for both commit calls and all three
 persistence checks, followed by `CFG DURABLE YES` and `PASS OBSERVED`.
+
+Build `driver/build/xfs-adapter-proof.tap` with `make xfs-adapter-proof`. It
+uses the actual compatibility adapter on isolated `/q10-adapter/child`. It
+creates and commits the parent first, verifies that flash-backed directory,
+then exercises the absent-child path: positive directory scan, re-`MKDIR` to
+materialize the RAM parent, one creating `OPEN`, write, close and child commit.
+It then scans the existing child and exercises one non-creating truncate. It
+removes the temporary child and directory and never touches product state.
+The exact TAP (`8713` bytes, SHA-256
+`7aef5496a33391830b67f6fbe23aa7b30ac7cfbc38bb4a7a21b3fcd9a3fccbaa`)
+reported `FLASH PARENT OK`, `DIR VERIFY OK`, `FLASH CHILD OK`,
+`DIR SCAN EXIST OK`, `PASS` on the physical cartridge on 2026-08-25.
 
 ## Not files
 

@@ -1,0 +1,189 @@
+; Host-harness driver for adapters/sampleport_xfs.asm.
+;
+; Replays the portable configuration-save transaction from docs/porting.md
+; ("Creating persistent state") through the compatibility seam, against the
+; emulated ROM in driver/installer/harness_rom.asm. The stage codes match the
+; ones a consumer reports, so a failure here names the same step the product
+; would name on hardware.
+
+SECTION code_user
+ORG $6000
+
+PUBLIC xfs_test_start
+PUBLIC xfs_stage
+PUBLIC xfs_failed
+PUBLIC xfs_existed
+PUBLIC xfs_record
+PUBLIC xfs_test_mode
+
+EXTERN _esx_freplace
+EXTERN _esx_fwrite
+EXTERN _esx_fclose
+EXTERN _esx_funlink
+EXTERN _esx_opendir
+EXTERN _esx_mkdir
+EXTERN _esx_commit
+EXTERN _esx_handle
+EXTERN _esx_buf
+EXTERN _esx_count
+EXTERN _esx_result
+EXTERN _spxn_rom_error
+
+defc STAGE_OK          = 0
+defc STAGE_DATA        = 1
+defc STAGE_DIR_CLOSE   = 2
+defc STAGE_DIR_CREATE  = 3
+defc STAGE_DIR_VERIFY  = 4
+defc STAGE_OLD_CLOSE   = 5
+defc STAGE_FILE_CREATE = 6
+defc STAGE_FILE_WRITE  = 7
+defc STAGE_FILE_CLOSE  = 8
+defc STAGE_FILE_COMMIT = 9
+defc RECORD_SIZE       = 32
+
+xfs_test_start:
+    ld a,(xfs_test_mode)
+    or a
+    jp nz,xfs_missing_parent_start
+    ld a,STAGE_DATA
+    ld (xfs_stage),a
+    xor a
+    ld (xfs_existed),a
+
+    ld hl,cfg_dir
+    call _esx_opendir
+    ld a,(_esx_handle)
+    or a
+    jr z,make_dir
+close_dir:
+    ld a,STAGE_DIR_CLOSE
+    ld (xfs_stage),a
+    call _esx_fclose
+    ld a,l
+    or a
+    jp nz,fail
+    jr have_dir
+make_dir:
+    ld a,STAGE_DIR_CREATE
+    ld (xfs_stage),a
+    ld hl,cfg_dir
+    call _esx_mkdir
+    call result_zero
+    jp z,fail
+    ld a,STAGE_DIR_VERIFY
+    ld (xfs_stage),a
+    ld hl,cfg_dir
+    call _esx_opendir
+    ld a,(_esx_handle)
+    or a
+    jp z,fail
+    jr close_dir
+have_dir:
+    ld a,STAGE_FILE_CREATE
+    ld (xfs_stage),a
+    ld hl,cfg_path
+    call _esx_freplace
+    ld a,(_esx_handle)
+    or a
+    jp z,fail
+    ld a,(_esx_result)
+    ld (xfs_existed),a
+
+file_open:
+
+    ld hl,xfs_record
+    ld (_esx_buf),hl
+    ld hl,RECORD_SIZE
+    ld (_esx_count),hl
+    ld a,STAGE_FILE_WRITE
+    ld (xfs_stage),a
+    call _esx_fwrite
+    ld hl,(_esx_result)
+    ld de,RECORD_SIZE
+    or a
+    sbc hl,de
+    jr z,written
+    ; A short or failed write removes only the file this call created.
+    call _esx_fclose
+    ld a,STAGE_FILE_WRITE
+    ld (xfs_stage),a
+    call unlink_if_new
+    jp fail
+
+written:
+    ld a,STAGE_FILE_CLOSE
+    ld (xfs_stage),a
+    call _esx_fclose
+    ld a,l
+    or a
+    jr z,file_closed
+    call unlink_if_new
+    jp fail
+file_closed:
+    ld a,(xfs_existed)
+    or a
+    jr nz,done
+    ld a,STAGE_FILE_COMMIT
+    ld (xfs_stage),a
+    ld hl,cfg_path
+    call _esx_commit
+    call result_zero
+    jr nz,done
+    call unlink_if_new
+    jp fail
+
+done:
+    xor a
+    ld (xfs_stage),a
+    ld (xfs_failed),a
+    ret
+
+xfs_missing_parent_start:
+    ld a,STAGE_FILE_CREATE
+    ld (xfs_stage),a
+    ld hl,missing_parent_path
+    call _esx_freplace
+    ld a,(_esx_handle)
+    or a
+    jr nz,fail
+    call _spxn_rom_error
+    ld a,l
+    cp $02
+    jr nz,fail
+    jp done
+fail:
+    ld a,1
+    ld (xfs_failed),a
+    ret
+
+unlink_if_new:
+    ld a,(xfs_existed)
+    or a
+    ret nz
+    ld hl,cfg_path
+    jp _esx_funlink
+
+; Z when esx_result is zero.
+result_zero:
+    ld hl,(_esx_result)
+    ld a,h
+    or l
+    ret
+
+cfg_dir:    defm "/CFG",0
+cfg_path:   defm "/CFG/APP.CFG",0
+missing_parent_path: defm "/MISSING/CHILD.CFG",0
+xfs_test_mode: defb 0
+xfs_stage:  defb $FF
+xfs_failed: defb $FF
+xfs_existed: defb 0
+xfs_record: defm "MSCF"
+            defs RECORD_SIZE - 4, $A5
+
+; The comms driver's detect path is the only user of these; the storage seam
+; never reaches them from this harness.
+PUBLIC asm_z80_push_di
+PUBLIC asm_z80_pop_ei
+asm_z80_push_di:
+asm_z80_pop_ei:
+    ret

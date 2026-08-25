@@ -16,6 +16,23 @@ dev = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(dev)
 
 
+def fusex_rom(*, autoboot=None) -> bytes:
+    rom = bytearray(b"\xff" * dev.SPECTRANET_ROM_LENGTH)
+    rom[0xD438 : 0xD441] = dev.SPECTRANET_INDEX_HANDLER
+    section_data = bytearray(b"\x00xfs://ram/\0")
+    if autoboot is not None:
+        section_data.extend((dev.SPECTRANET_AUTO_BOOT_ITEM, autoboot))
+    section = (
+        dev.SPECTRANET_AUTO_MOUNT_SECTION.to_bytes(2, "little")
+        + len(section_data).to_bytes(2, "little")
+        + section_data
+    )
+    config = (2 + len(section)).to_bytes(2, "little") + section + b"\xff\xff"
+    start = dev.SPECTRANET_CONFIG_OFFSET
+    rom[start : start + len(config)] = config
+    return bytes(rom)
+
+
 class PlatformTests(unittest.TestCase):
     def test_windows_arch_falls_back_when_machine_is_empty(self) -> None:
         with mock.patch.object(dev.platform, "machine", return_value=""):
@@ -52,10 +69,119 @@ class PlatformTests(unittest.TestCase):
     def test_fusex_launcher_pins_realtime_speed(self) -> None:
         with mock.patch.object(dev, "find_fusex", return_value=Path("fusex")):
             with mock.patch.object(dev, "find_ramfs", return_value=None):
-                with mock.patch.object(dev.subprocess, "Popen") as popen:
-                    dev.launch_fusex(None, "48", 1337, None)
+                with mock.patch.object(dev, "prepare_fusex_profile") as profile:
+                    with mock.patch.object(dev.subprocess, "Popen") as popen:
+                        profile.return_value = Path("profile")
+                        dev.launch_fusex(None, "48", 1337, None)
         argv = popen.call_args.args[0]
         self.assertEqual(argv[argv.index("--speed") + 1], "100")
+
+    def test_fusex_profile_is_pristine_menu_state(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            binary = root / "distribution/fuse.exe"
+            source = binary.parent / "roms/spectranet.rom"
+            source.parent.mkdir(parents=True)
+            source.write_bytes(fusex_rom())
+            profile_dir = root / "profile"
+            profile_dir.mkdir()
+            (profile_dir / "fuse.cfg").write_text(
+                "speed=80\nautoload=1\ntapefile=C:\\stale.tap\nautosavesettings=1\n",
+                encoding="utf-8",
+            )
+            profile = dev.prepare_fusex_profile(binary, profile_dir)
+            local = (profile / "spectranet.rom").read_bytes()
+            config = (profile / "fuse.cfg").read_text(encoding="utf-8")
+        self.assertEqual(local[:8], b"FSNROM01")
+        self.assertEqual(
+            int.from_bytes(local[12:16], "big"), dev.SPECTRANET_ROM_LENGTH
+        )
+        expected = bytearray(fusex_rom())
+        expected[0xD438] = 0xC9
+        self.assertEqual(local[16:], expected)
+        self.assertIn("speed=80\n", config)
+        self.assertIn("autoload=0\n", config)
+        self.assertIn("autosavesettings=0\n", config)
+        self.assertNotIn("tapefile=", config)
+
+    def test_fusex_profile_rejects_index_autoboot(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            binary = root / "distribution/fuse.exe"
+            source = binary.parent / "roms/spectranet.rom"
+            source.parent.mkdir(parents=True)
+            source.write_bytes(fusex_rom(autoboot=1))
+            with self.assertRaisesRegex(RuntimeError, "autoboot disabled"):
+                dev.prepare_fusex_profile(binary, root / "profile")
+
+    def test_windows_fusex_discovery_does_not_use_global_install(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with (
+                mock.patch.object(dev, "FUSEX_INSTALL", Path(temp_dir) / "missing"),
+                mock.patch.object(dev, "host_system", return_value="win"),
+                mock.patch.dict(os.environ, {"FUSEX_EXE": ""}),
+                mock.patch.object(dev, "executable") as executable,
+            ):
+                self.assertIsNone(dev.find_fusex())
+        executable.assert_not_called()
+
+    def test_fusex_requirement_bootstraps_the_local_copy(self) -> None:
+        binary = Path("local/fuse.exe")
+        with (
+            mock.patch.object(dev, "find_fusex", return_value=None),
+            mock.patch.object(dev, "install_fusex", return_value=binary) as install,
+            mock.patch.dict(os.environ, {"FUSEX_EXE": ""}),
+        ):
+            self.assertEqual(dev.require_fusex(), binary)
+        install.assert_called_once_with()
+
+    def test_fusex_test_is_stdout_driven_and_uses_isolated_profile(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            binary = root / "distribution/fuse.exe"
+            source = binary.parent / "roms/spectranet.rom"
+            source.parent.mkdir(parents=True)
+            binary.write_bytes(b"")
+            source.write_bytes(fusex_rom())
+            tap = root / "test.tap"
+            tap.write_bytes(b"TAP")
+            process = mock.Mock()
+            process.communicate.return_value = ("PASS\n", "")
+            process.returncode = 0
+            with (
+                mock.patch.object(dev, "find_fusex", return_value=binary),
+                mock.patch.object(dev, "host_system", return_value="win"),
+                mock.patch.object(dev.subprocess, "Popen", return_value=process) as popen,
+            ):
+                dev.run_fusex_test(tap.as_posix(), 5, ["PASS"], ["FAIL"], "48", None)
+        argv = popen.call_args.args[0]
+        self.assertNotIn("--auto-load", argv)
+        self.assertNotIn("--tape", argv)
+        self.assertEqual(argv[argv.index("--speed") + 1], "100")
+        self.assertIn("USERPROFILE", popen.call_args.kwargs["env"])
+
+    def test_fusex_test_profile_autoboots_an_xfs_tap_launcher(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            binary = root / "distribution/fuse.exe"
+            source = binary.parent / "roms/spectranet.rom"
+            source.parent.mkdir(parents=True)
+            source.write_bytes(fusex_rom())
+            tap = root / "application.tap"
+            tap.write_bytes(b"TAP")
+            profile = dev.prepare_fusex_profile(binary, root / "profile", tap)
+            wrapped = (profile / "spectranet.rom").read_bytes()
+            staged_tap = (profile / "xfs/FUSEX.tap").read_bytes()
+            boot = (profile / "xfs/boot.zx").read_bytes()
+        self.assertEqual(staged_tap, b"TAP")
+        self.assertTrue(boot)
+        self.assertEqual(
+            dev._spectranet_config_items(wrapped[16:]).get(
+                (dev.SPECTRANET_AUTO_MOUNT_SECTION, dev.SPECTRANET_AUTO_BOOT_ITEM)
+            ),
+            1,
+        )
+        self.assertEqual(wrapped[16 + 0xD438], 0xED)
 
     def test_firewall_guidance_is_selected_by_platform(self) -> None:
         with mock.patch.object(dev, "host_system", return_value="win"):
@@ -116,6 +242,43 @@ class PlatformTests(unittest.TestCase):
         self.assertEqual(args.zx0, "zx0-tool")
         self.assertEqual(args.assembler, "asm-tool")
         self.assertEqual(args.preview, "preview.png")
+
+    def test_installer_template_exposes_geometry_and_title(self) -> None:
+        args = dev.parser().parse_args(
+            [
+                "installer-template",
+                "template.scr",
+                "--preview",
+                "template.png",
+                "--title",
+                "DEMO",
+            ]
+        )
+        self.assertEqual(args.output, "template.scr")
+        self.assertEqual(args.preview, "template.png")
+        self.assertEqual(args.title, "DEMO")
+
+    def test_tnfs_mount_slot_is_explicit_and_defaults_to_development(self) -> None:
+        self.assertEqual(dev.parser().parse_args(["tnfs"]).slot, 3)
+        self.assertEqual(
+            dev.parser().parse_args(["tnfs", "--slot", "2"]).slot, 2
+        )
+
+    def test_tnfs_prints_selected_slot(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with (
+                mock.patch.object(dev, "find_tnfsd", return_value=Path("tnfsd")),
+                mock.patch.object(dev, "lan_ip", return_value="192.0.2.4"),
+                mock.patch.object(dev, "firewall_hint", return_value="firewall"),
+                mock.patch.object(dev.subprocess, "run"),
+                mock.patch("builtins.print") as output,
+            ):
+                dev.serve_tnfs(temp_dir, 16384, None, None, 2)
+        rendered = "\n".join(
+            " ".join(map(str, call.args)) for call in output.call_args_list
+        )
+        self.assertIn('%mount 2, "tnfs://192.0.2.4/"', rendered)
+        self.assertIn("%fs 2", rendered)
 
     def test_port_commands_require_explicit_evidence_paths(self) -> None:
         request = dev.parser().parse_args(["port", "request"])

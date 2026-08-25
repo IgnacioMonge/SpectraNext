@@ -16,6 +16,7 @@ serve/SJINST.ZX
 serve/SJPK.BIN
 serve/SJUPD.ZX
 tools/tnfsd/
+tools/fusex/
 driver/build/
 .ruff_cache/
 **/.ruff_cache/
