@@ -18,6 +18,152 @@ The target firmware is **`0.9-6fc153a3` or later**. Do not weaken the backend
 or add fallbacks for stable 0.8; package metadata and release notes state this
 minimum once for the whole platform.
 
+## Canonical port pipeline
+
+The **consumer repository is always the active project and working directory**.
+It owns its manifest, installer inputs, builds, previews, gate reports, hardware
+evidence, handoff and Git history. SpectraNext supplies and executes generic
+orchestrator code against that checkout; it does not become the port workspace
+and stores no consumer file. This is execution isolation, not read-only access:
+the tool may build and test in the consumer, but product state never belongs in
+the SpectraNext checkout.
+
+Copy `docs/port-manifest.example.json` from SpectraNext into the consumer and
+run the external `tools/dev port` entry point while the current directory is
+the consumer root. In the commands below, `SPXN_DEV` means
+`/path/to/SpectraNext/tools/dev`; on Windows it means the absolute path to
+`SpectraNext\tools\dev.cmd`. The manifest contains product data and
+project-owned seams; it never names another application as an implementation
+source. Every `REPLACE/WITH/...` entry in the example is an explicit intake
+placeholder, not a suggested consumer directory layout.
+
+Before code changes, obtain and record:
+
+- product name, lowercase slug and 1–8 character installed stem;
+- authorized repository, base ref, branch and worktree directory names;
+- whether the product uses network, configuration, mutable files or a clock;
+- the exact path globs allowed to change and the product paths that remain
+  protected (rules, UI, session and protocol at minimum);
+- host, unchanged Classic and Spectranext build/test commands;
+- installer artwork, progress rectangle, version, firmware and installed files;
+- the exact artifacts that will be exercised on hardware.
+
+Recommended names are `port/<product-slug>-spectranext` and
+`<product-slug>-spectranext`, but repository topology is project-owned. The
+manifest declares the exact branch and worktree directory; the tool verifies
+the checkout against those values instead of deriving names. It rejects an
+allowlist covering the whole tree, missing gates, installer/port stem
+disagreement and changes outside the declared seam. The declared base ref must
+resolve in the local checkout; `check` remains deterministic and does not make
+a network request.
+
+All port-manifest and installer paths must resolve inside the consumer checkout
+or intake fails. `repository.path`, `installer.manifest`, `installer.output`
+and `installer.preview` are relative to the port manifest. Installer source
+paths are relative to the installer manifest. `artifacts[].path` is relative to
+the consumer root. Every report path supplied on the command line must also be
+inside that checkout. Declared artifacts use only `TAPE`, `OVLY`, `DATA`,
+`BOOT`, `MANIFEST`, `PKG`, `SCR` or `ZX` roles.
+Every installer input must appear in `artifacts` with the same path and role;
+the installer separately proves that `launch.tap` names one installed file.
+
+Change seams use normalized POSIX paths. `*` and `?` stay within one path
+segment; `**` may cross `/`; input backslashes are normalized to `/`.
+`platform/*` therefore excludes `platform/sub/file.c`, while `platform/**`
+includes it.
+
+Run the intake and seam gate before a build:
+
+```text
+SPXN_DEV port check packaging/spectranext/port.json
+```
+
+The check compares the complete consumer diff against its base ref, including
+untracked files not ignored by Git. Protected paths win over the allowlist.
+Ignored build outputs are not part of the seam diff, but every declared
+hardware artifact is read and hashed explicitly. Added proof/backend labels
+such as `CLOCK WAIT`, `CLOCK OK` and `TIME FAIL`, plus product-declared
+forbidden text, fail the gate in text and binary files. `check` may inspect a
+dirty development state; `run` deliberately requires a committed, clean
+candidate.
+
+Commit the candidate on its port branch, then build it and bind the checks to
+its bytes:
+
+```text
+SPXN_DEV port run packaging/spectranext/port.json build/port-gates.json \
+  --zx0 z88dk-zx0 --assembler z88dk-z80asm
+```
+
+`run` executes the declared host, Classic and Spectranext commands followed by
+the checks derived from enabled capabilities (configuration, mutable storage,
+network and clock), then invokes the generic manifest-driven installer
+compiler. It writes the successful argv list, base/consumer commits and
+aggregate SHA-256 of every declared hardware artifact. It does not contain
+product installer ASM or a product storage transaction. Each declared command
+has a 600-second timeout and any timeout or non-zero exit fails closed. The
+generic installer compiler remains the sole authority for package staging and
+the 48K memory limit; the port wrapper does not duplicate that calculation.
+
+Generate the physical checklist only from that passing report:
+
+```text
+SPXN_DEV port hardware-template packaging/spectranext/port.json \
+  build/port-gates.json build/port-hardware.json
+```
+
+The capabilities derive the required cases. Every product installs, launches
+and starts without backend diagnostics. Configuration adds save, physical
+power-cycle reload and update-preservation. Mutable storage adds save/load and
+power-cycle persistence. Network adds a real two-instance session; clock use
+adds an authoritative-source check. Fill in the tested firmware and change
+each result from `PENDING` to `PASS` only against the bound artifact set. The
+firmware identity must start with `MAJOR.MINOR[.PATCH]`; its numeric prefix must
+be at least the installer manifest's `minimum_firmware`. The generated report
+also binds that declared minimum so it cannot be silently edited later.
+
+After committing and pushing the exact tested state, create the handoff:
+
+```text
+SPXN_DEV port handoff packaging/spectranext/port.json \
+  build/port-gates.json build/port-hardware.json build/port-handoff.json
+```
+
+Handoff fails unless the worktree is clean, all required hardware cases are
+`PASS`, report commit and hashes still match, an upstream exists and local HEAD
+equals `origin/<declared-branch>`. The output records origin, branch, base/head
+commits, minimum/tested firmware, artifact sizes/hashes and physical results.
+
+The exact state transition is:
+
+```text
+intake/check -> implement -> commit -> run -> hardware-template
+             -> fill firmware + PASS on hardware -> push -> handoff
+```
+
+Do not reorder `commit`, `run`, hardware validation and `push`: the reports bind
+the tested bytes to the exact consumer commit, while handoff proves that exact
+commit is available remotely.
+
+### Stop rules
+
+- No installer work starts before artwork and progress geometry exist. Use the
+  generic compiler below; never fork or copy its runtime into a consumer.
+- A diff touching protected product code is not a port. Split an independently
+  authorized product bug into another branch/commit or repair the seam.
+- No hardware cycle begins before `port run` succeeds and the preview is
+  approved. One candidate has one version and one immutable artifact digest.
+- Exercise persistence before higher-level network/gameplay behavior: install,
+  configuration save, power-cycle load, update preservation, mutable files,
+  then the real session.
+- Change one causal axis per failed hardware gate. After two failed fixes for
+  the same gate, stop editing, re-check the reproduction and compare the
+  operation against the canonical driver/storage/installer contract.
+- Keep one development server lease. Replacing served files does not justify a
+  restart or remount when the transport already observes updates.
+- Emulator success never substitutes for a binding cartridge result, and host
+  mocks never prove flash persistence.
+
 ## What does not survive
 
 | Existing dependency | On this cart | Cost |
@@ -28,7 +174,7 @@ minimum once for the whole platform.
 | RX ring fed by polling a UART port | `POLLFD` then `RECV` | Ring can stay as the parser's buffer, fed by `RECV` |
 | "one send writes the whole buffer" | `SEND` returns `0…len`; zero is backpressure | Link `spxn_stream.c`, provide `spxn_send_idle()`, and call bounded `spxn_send_all()` |
 | Blocking-free reads | `RECV` and `ACCEPT` block until their events occur | Poll before `RECV`; call `ACCEPT` only when ready to wait for a peer |
-| SNTP over the modem (`AT+CIPSNTP*`) | No time syscall. Link `spxtime.c` + `spxudp.c` + `spxresolve.c` and call `spxtime_sntp()` before the session socket opens | Driver returns UTC; product supplies server, scratch, timeout, idle hook, result application, and any civil-time policy |
+| SNTP over the modem (`AT+CIPSNTP*`) | No time syscall. Link `spxtime.c` + `spxudp.c` + `spxresolve.c` and call `spxtime_sntp()` before the session socket opens | Driver returns UTC; product supplies server, scratch, timeout, idle hook, result application, and any civil-time policy. The port does not add clock/debug UI |
 | esxDOS / NextZXOS RTC via `RST 8` | Same. No RTC is exposed to the Z80 | Same |
 | Own NMI handler | Forbidden. Magic is their NMI | Treat NMI as a hard pause |
 | 128K RAM banks | Assume unavailable (`memory.md`) | 48K budget only |
@@ -100,11 +246,10 @@ rest are properties the tree must already satisfy.
 
 ### Multi-file applications (TAP + OVL + DAT)
 
-Both families ship a loader plus an overlay atlas and a data file
-(Samplechat: 35 KB + 15.7 KB + 14.8 KB; sampleboard: 34 KB + 20 KB +
-1.7 KB). Delivery of all three is already solved — they sit in the served
-folder and the mount makes them visible. What differs is where they live
-at run time:
+A multi-file product may ship a loader, overlay atlas and data files. Delivery
+is independent of those project-specific names and sizes: declared inputs are
+packaged by the generic installer, while the selected mount determines where
+they live at run time.
 
 | Model | Where OVL/DAT live | Cost |
 | --- | --- | --- |
@@ -135,10 +280,10 @@ can still stage bytes directly through RAM:
 
 ```
 %fs 3
-%aload "APP_CHAT.OVL" CODE 24576
+%aload "APP.OVL" CODE 24576
 %fs 0
-%asave "APP_CHAT.OVL" CODE 24576,15704
-%chmod "APP_CHAT.OVL", 32768
+%asave "APP.OVL" CODE 24576,16384
+%chmod "APP.OVL", 32768
 ```
 
 The installer must show progress around every potentially slow phase and must
@@ -165,7 +310,7 @@ route from an end-user package.
 
 A published resource, an installed program and its mutable state are three
 different namespaces. `APP` below is a product-owned, filesystem-compatible
-stem such as `DEMOAPP1`.
+stem such as `APP`.
 
 | Namespace | Location | Contents |
 | --- | --- | --- |
@@ -234,6 +379,12 @@ On Windows PowerShell use `tools\dev.cmd`. The output is already the flat
 publishable resource: reserved remote `boot.zx`, product-named installer code,
 `SPXI v1` package, compiled `.SCR`, `package.json` and `index.txt`. The preview
 is a local review artifact and is not added to the resource.
+
+Before installer work starts, obtain four explicit product inputs from the
+owner: the 256x192 PNG or 6912-byte SCR artwork, progress column `x`, progress
+row `y`, and progress `width`. Coordinates are 8x8 character cells on the
+32x24 screen and must satisfy `x + width <= 32`. Show the generated preview
+and get approval because the runtime owns and clears that rectangle.
 
 PNG conversion is deterministic and uses only the Python standard library. It
 accepts non-interlaced 8-bit RGB, RGBA, grayscale and indexed PNG, requires
@@ -352,6 +503,8 @@ A tree is ready for a Spectranext build when all of these are true:
 - [ ] Resource and USB installs produce the same slot-0 layout and preserve
       `/CFG/APP.CFG` during updates
 - [ ] No absolute-time requirement, or a fallback exists
+- [ ] No proof or backend diagnostic text appears during product startup;
+      optional clock synchronization is silent and non-fatal
 - [ ] No own NMI handler, no ISR-time network or file calls
 - [ ] Plaintext port on the peer side, or explicit hostname-based TLS on 443
 

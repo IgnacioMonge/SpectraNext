@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -40,6 +41,17 @@ TOKEN_BORDER = 0xE7
 
 class BuildError(RuntimeError):
     """Invalid installer manifest or failed host/target build step."""
+
+
+@dataclass(frozen=True)
+class InstallerInputs:
+    manifest: dict[str, Any]
+    version_text: str
+    version: tuple[int, int, int]
+    tap_name: str
+    progress: tuple[int, int, int]
+    screen: bytes
+    entries: tuple[installer_package.InputEntry, ...]
 
 
 def _zx_integer(value: int) -> bytes:
@@ -200,6 +212,86 @@ def _source(manifest_path: Path, value: object) -> Path:
     return path
 
 
+def validate_inputs(manifest_path: Path) -> InstallerInputs:
+    """Validate every product-owned installer input without assembling it."""
+    manifest_path = manifest_path.resolve()
+    manifest = load_manifest(manifest_path)
+    stem = manifest["stem"]
+    version_text, version = _read_version(manifest["version"], manifest_path)
+
+    launch = manifest["launch"]
+    if not isinstance(launch, dict) or set(launch) != {"tap"}:
+        raise BuildError("launch needs exactly one tap name")
+    tap_name = launch["tap"]
+    try:
+        installer_package.validate_name(tap_name)
+    except (installer_package.PackageError, TypeError) as error:
+        raise BuildError(f"invalid launch TAP name: {error}") from error
+
+    screen_spec = manifest["screen"]
+    if not isinstance(screen_spec, dict) or set(screen_spec) != {"source", "progress"}:
+        raise BuildError("screen needs exactly source and progress")
+    progress_spec = screen_spec["progress"]
+    if not isinstance(progress_spec, dict) or set(progress_spec) != {"x", "y", "width"}:
+        raise BuildError("screen progress needs exactly x, y and width")
+    progress_values = tuple(progress_spec[key] for key in ("x", "y", "width"))
+    if not all(isinstance(value, int) for value in progress_values):
+        raise BuildError("progress coordinates must be integers")
+    if progress_values[2] < 1:
+        raise BuildError("installer progress width must be at least one cell")
+    progress = progress_values  # type: ignore[assignment]
+    screen_path = _source(manifest_path, screen_spec["source"])
+    try:
+        screen = spectrum_screen.compile_screen(screen_path, progress=progress)
+    except ValueError as error:
+        raise BuildError(f"invalid loading screen: {error}") from error
+
+    entries: list[installer_package.InputEntry] = [
+        installer_package.InputEntry(
+            "LOAD",
+            f"{stem}.ZX",
+            build_local_launcher(stem, tap_name),
+            installer_package.FLAG_LAUNCHER,
+        )
+    ]
+    installed_names: set[str] = set()
+    for item in manifest["files"]:
+        if not isinstance(item, dict) or set(item) != {"source", "name", "role"}:
+            raise BuildError("each file needs exactly source, name and role")
+        name = item["name"]
+        role = item["role"]
+        try:
+            installer_package.validate_name(name)
+            installer_package.validate_role(role)
+        except (installer_package.PackageError, TypeError) as error:
+            raise BuildError(str(error)) from error
+        entries.append(
+            installer_package.InputEntry(
+                role, name, _source(manifest_path, item["source"]).read_bytes()
+            )
+        )
+        installed_names.add(name.casefold())
+    if tap_name.casefold() not in installed_names:
+        raise BuildError("launch TAP must be one of the installed files")
+    entries.append(
+        installer_package.InputEntry(
+            "VERS",
+            f"{stem}.VER",
+            b"SPXV" + bytes(version),
+            installer_package.FLAG_VERSION,
+        )
+    )
+    return InstallerInputs(
+        manifest,
+        version_text,
+        version,
+        tap_name,
+        progress,
+        screen,
+        tuple(entries),
+    )
+
+
 def _config_text(
     package: bytes, package_name: str, temp_name: str, progress: tuple[int, int, int]
 ) -> str:
@@ -294,71 +386,13 @@ def build(
         preview = preview.resolve()
         if preview == output or output in preview.parents:
             raise BuildError("preview must stay outside the publishable resource")
-    manifest = load_manifest(manifest_path)
+    inputs = validate_inputs(manifest_path)
+    manifest = inputs.manifest
     stem = manifest["stem"]
-    version_text, version = _read_version(manifest["version"], manifest_path)
-
-    launch = manifest["launch"]
-    if not isinstance(launch, dict) or set(launch) != {"tap"}:
-        raise BuildError("launch needs exactly one tap name")
-    tap_name = launch["tap"]
     try:
-        installer_package.validate_name(tap_name)
-    except (installer_package.PackageError, TypeError) as error:
-        raise BuildError(f"invalid launch TAP name: {error}") from error
-
-    screen_spec = manifest["screen"]
-    if not isinstance(screen_spec, dict) or set(screen_spec) != {"source", "progress"}:
-        raise BuildError("screen needs exactly source and progress")
-    progress_spec = screen_spec["progress"]
-    if not isinstance(progress_spec, dict) or set(progress_spec) != {"x", "y", "width"}:
-        raise BuildError("screen progress needs exactly x, y and width")
-    progress_values = tuple(progress_spec[key] for key in ("x", "y", "width"))
-    if not all(isinstance(value, int) for value in progress_values):
-        raise BuildError("progress coordinates must be integers")
-    if progress_values[2] < 1:
-        raise BuildError("installer progress width must be at least one cell")
-    progress = progress_values  # type: ignore[assignment]
-    screen_path = _source(manifest_path, screen_spec["source"])
-    try:
-        screen = spectrum_screen.compile_screen(screen_path, progress=progress)
-    except ValueError as error:
-        raise BuildError(f"invalid loading screen: {error}") from error
-
-    entries: list[installer_package.InputEntry] = [
-        installer_package.InputEntry(
-            "LOAD",
-            f"{stem}.ZX",
-            build_local_launcher(stem, tap_name),
-            installer_package.FLAG_LAUNCHER,
+        package, _ = installer_package.build_package(
+            inputs.entries, inputs.version, zx0=zx0
         )
-    ]
-    installed_names: set[str] = set()
-    for item in manifest["files"]:
-        if not isinstance(item, dict) or set(item) != {"source", "name", "role"}:
-            raise BuildError("each file needs exactly source, name and role")
-        name = item["name"]
-        role = item["role"]
-        try:
-            installer_package.validate_name(name)
-            installer_package.validate_role(role)
-        except (installer_package.PackageError, TypeError) as error:
-            raise BuildError(str(error)) from error
-        data = _source(manifest_path, item["source"]).read_bytes()
-        entries.append(installer_package.InputEntry(role, name, data))
-        installed_names.add(name.casefold())
-    if tap_name.casefold() not in installed_names:
-        raise BuildError("launch TAP must be one of the installed files")
-    entries.append(
-        installer_package.InputEntry(
-            "VERS",
-            f"{stem}.VER",
-            b"SPXV" + bytes(version),
-            installer_package.FLAG_VERSION,
-        )
-    )
-    try:
-        package, _ = installer_package.build_package(entries, version, zx0=zx0)
     except installer_package.PackageError as error:
         raise BuildError(str(error)) from error
 
@@ -366,9 +400,9 @@ def build(
     package_name = f"{stem}.PKG"
     screen_name = f"{stem}.SCR"
     temp_name = f"{stem}.$$$"
-    config = _config_text(package, package_name, temp_name, progress)
+    config = _config_text(package, package_name, temp_name, inputs.progress)
     installer = assemble_installer(config, assembler)
-    boot = build_remote_boot(stem, code_name, screen_name, tap_name)
+    boot = build_remote_boot(stem, code_name, screen_name, inputs.tap_name)
 
     with tempfile.TemporaryDirectory(prefix="spxi-resource-") as raw_temp:
         staging = Path(raw_temp)
@@ -376,7 +410,7 @@ def build(
             "boot.zx": boot,
             code_name: installer,
             package_name: package,
-            screen_name: screen,
+            screen_name: inputs.screen,
         }
         for name, data in artifacts.items():
             (staging / name).write_bytes(data)
@@ -385,7 +419,7 @@ def build(
             json.dumps(
                 {
                     "resource": manifest["resource"],
-                    "version": version_text,
+                    "version": inputs.version_text,
                     "minimum_firmware": manifest["minimum_firmware"],
                     "files": [{"source": name, "name": name} for name in artifacts],
                 }
@@ -399,7 +433,7 @@ def build(
     if preview is not None:
         try:
             preview.parent.mkdir(parents=True, exist_ok=True)
-            spectrum_screen.write_preview(screen, preview)
+            spectrum_screen.write_preview(inputs.screen, preview)
         except OSError as error:
             raise BuildError(f"cannot write preview {preview}: {error}") from error
     return written

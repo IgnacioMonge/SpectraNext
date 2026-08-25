@@ -117,6 +117,27 @@ class PlatformTests(unittest.TestCase):
         self.assertEqual(args.assembler, "asm-tool")
         self.assertEqual(args.preview, "preview.png")
 
+    def test_port_commands_require_explicit_evidence_paths(self) -> None:
+        check = dev.parser().parse_args(["port", "check", "port.json"])
+        self.assertEqual(check.port_command, "check")
+        run = dev.parser().parse_args(["port", "run", "port.json", "gate.json"])
+        self.assertEqual(run.report, "gate.json")
+        hardware = dev.parser().parse_args(
+            ["port", "hardware-template", "port.json", "gate.json", "hardware.json"]
+        )
+        self.assertEqual(hardware.output, "hardware.json")
+        handoff = dev.parser().parse_args(
+            [
+                "port",
+                "handoff",
+                "port.json",
+                "gate.json",
+                "hardware.json",
+                "handoff.json",
+            ]
+        )
+        self.assertEqual(handoff.output, "handoff.json")
+
     def test_accept_build_selects_explicit_unsafe_target(self) -> None:
         with mock.patch.object(dev, "lan_ip", return_value="10.2.3.4"):
             with mock.patch.object(dev.subprocess, "run") as run:
@@ -257,8 +278,7 @@ class DeployTests(unittest.TestCase):
 
             self.assertEqual(
                 (root / "index.txt").read_text(encoding="ascii"),
-                "type=file name=a.txt size=1\n"
-                "type=file name=z.tap size=3\n",
+                "type=file name=a.txt size=1\ntype=file name=z.tap size=3\n",
             )
 
 

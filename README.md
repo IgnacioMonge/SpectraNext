@@ -34,8 +34,17 @@ SpectraNext/
     adapters/      driver-owned compatibility seams
     proof/         hardware proof program
   tools/dev.py     Windows/Linux/macOS development entry point
+  tools/port_pipeline.py  fail-closed consumer port orchestration
   tools/package_resource.py  deterministic HTTPS resource staging
 ```
 
 Start with `tools/dev doctor` (`tools\dev doctor` on Windows). Full setup and
 hardware-safe delivery: [docs/toolchain.md](docs/toolchain.md).
+
+Application ports are run from the consumer repository, which owns every
+product manifest, input, output, report and commit. Copy
+`docs/port-manifest.example.json` there, fill its seams and commands, then call
+this repository's `tools/dev port check` by absolute path. SpectraNext executes
+the generic orchestration but does not become the product workspace or retain
+product artifacts. The complete pipeline is binding in
+[docs/porting.md](docs/porting.md#canonical-port-pipeline).

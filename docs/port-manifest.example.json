@@ -1,0 +1,81 @@
+{
+  "schema": 1,
+  "product": {
+    "name": "Example application",
+    "slug": "example-application",
+    "stem": "APP"
+  },
+  "repository": {
+    "path": "../..",
+    "base": "main",
+    "branch": "port/example-application-spectranext",
+    "worktree": "example-application-spectranext"
+  },
+  "capabilities": {
+    "network": true,
+    "configuration": true,
+    "mutable_storage": true,
+    "clock": false
+  },
+  "installer": {
+    "manifest": "installer.json",
+    "output": "../../build/spectranext-resource",
+    "preview": "../../build/installer-preview.png"
+  },
+  "allowed_changes": [
+    "REPLACE/WITH/BUILD-DEFINITION",
+    "packaging/spectranext/**",
+    "REPLACE/WITH/NETWORK-SEAM/**",
+    "REPLACE/WITH/STORAGE-SEAM/**",
+    "REPLACE/WITH/PORT-TESTS/**"
+  ],
+  "protected_changes": [
+    "REPLACE/WITH/RULES/**",
+    "REPLACE/WITH/PROTOCOL/**",
+    "REPLACE/WITH/SESSION/**",
+    "REPLACE/WITH/UI/**"
+  ],
+  "forbidden_new_text": [],
+  "checks": {
+    "host": [
+      ["make", "test"]
+    ],
+    "classic": [
+      ["make", "tap"]
+    ],
+    "spectranext": [
+      ["make", "tap-spectranext", "SPXN_DIR={spectranext}/driver"]
+    ],
+    "configuration": [
+      ["make", "test-config"]
+    ],
+    "mutable_storage": [
+      ["make", "test-storage"]
+    ],
+    "network": [
+      ["make", "test-session"]
+    ]
+  },
+  "artifacts": [
+    {
+      "path": "release/Spectranext/APP.tap",
+      "role": "TAPE"
+    },
+    {
+      "path": "release/Spectranext/APP.OVL",
+      "role": "OVLY"
+    },
+    {
+      "path": "release/Spectranext/APP.DAT",
+      "role": "DATA"
+    },
+    {
+      "path": "build/spectranext-resource/boot.zx",
+      "role": "BOOT"
+    },
+    {
+      "path": "build/spectranext-resource/package.json",
+      "role": "MANIFEST"
+    }
+  ]
+}

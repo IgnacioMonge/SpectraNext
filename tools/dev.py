@@ -506,6 +506,52 @@ def build_installer_resource(
         print(f"{path.name}: {path.stat().st_size} bytes")
 
 
+def port_check(manifest: str) -> None:
+    from port_pipeline import load_manifest, required_hardware_cases, validate_seam
+
+    spec = load_manifest(Path(manifest))
+    paths = validate_seam(spec)
+    print(f"product   : {spec.product['name']}")
+    print(f"branch    : {spec.repository['branch']}")
+    print(f"changes   : {len(paths)} within declared seam")
+    print("hardware  : " + ", ".join(required_hardware_cases(spec)))
+
+
+def port_run(manifest: str, report: str, zx0: str, assembler: str) -> None:
+    from port_pipeline import (
+        build_resource,
+        load_manifest,
+        run_gates,
+        write_gate_report,
+    )
+
+    spec = load_manifest(Path(manifest))
+    commands = run_gates(spec)
+    written = build_resource(spec, zx0=zx0, assembler=assembler)
+    for path in written:
+        print(f"{path.name}: {path.stat().st_size} bytes")
+    write_gate_report(spec, Path(report), commands)
+    print(f"gate report: {Path(report).resolve()}")
+
+
+def port_hardware_template(manifest: str, gate_report: str, output: str) -> None:
+    from port_pipeline import load_manifest, write_hardware_template
+
+    spec = load_manifest(Path(manifest))
+    write_hardware_template(spec, Path(gate_report), Path(output))
+    print(f"hardware checklist: {Path(output).resolve()}")
+
+
+def port_handoff(
+    manifest: str, gate_report: str, hardware_report: str, output: str
+) -> None:
+    from port_pipeline import load_manifest, write_handoff
+
+    spec = load_manifest(Path(manifest))
+    write_handoff(spec, Path(gate_report), Path(hardware_report), Path(output))
+    print(f"PASS handoff: {Path(output).resolve()}")
+
+
 def doctor() -> int:
     print(f"platform  : {host_system()}-{host_arch()}")
     print(f"workspace : {ROOT}")
@@ -546,6 +592,35 @@ def parser() -> argparse.ArgumentParser:
     installer.add_argument("--zx0", default="z88dk-zx0")
     installer.add_argument("--assembler", default="z88dk-z80asm")
     installer.add_argument("--preview")
+
+    port = commands.add_parser(
+        "port", help="run the fail-closed application porting pipeline"
+    )
+    port_commands = port.add_subparsers(dest="port_command", required=True)
+    port_check_parser = port_commands.add_parser(
+        "check", help="validate intake, checkout identity and the consumer seam"
+    )
+    port_check_parser.add_argument("manifest")
+    port_run_parser = port_commands.add_parser(
+        "run", help="run host/Classic/Spectranext gates and build the installer"
+    )
+    port_run_parser.add_argument("manifest")
+    port_run_parser.add_argument("report")
+    port_run_parser.add_argument("--zx0", default="z88dk-zx0")
+    port_run_parser.add_argument("--assembler", default="z88dk-z80asm")
+    port_hw_parser = port_commands.add_parser(
+        "hardware-template", help="create the exact hardware checklist"
+    )
+    port_hw_parser.add_argument("manifest")
+    port_hw_parser.add_argument("gate_report")
+    port_hw_parser.add_argument("output")
+    port_handoff_parser = port_commands.add_parser(
+        "handoff", help="emit a final PASS handoff from matching evidence"
+    )
+    port_handoff_parser.add_argument("manifest")
+    port_handoff_parser.add_argument("gate_report")
+    port_handoff_parser.add_argument("hardware_report")
+    port_handoff_parser.add_argument("output")
 
     accept_build = commands.add_parser(
         "build-accept", help="build the unsafe one-shot ROM ACCEPT diagnostic"
@@ -616,6 +691,20 @@ def main(argv: Optional[list[str]] = None) -> int:
             build_installer_resource(
                 args.manifest, args.output, args.zx0, args.assembler, args.preview
             )
+        elif args.command == "port":
+            if args.port_command == "check":
+                port_check(args.manifest)
+            elif args.port_command == "run":
+                port_run(args.manifest, args.report, args.zx0, args.assembler)
+            elif args.port_command == "hardware-template":
+                port_hardware_template(args.manifest, args.gate_report, args.output)
+            elif args.port_command == "handoff":
+                port_handoff(
+                    args.manifest,
+                    args.gate_report,
+                    args.hardware_report,
+                    args.output,
+                )
         elif args.command == "build-accept":
             run_accept_build(args.collector)
         elif args.command == "build-accept-data":
