@@ -234,23 +234,33 @@ class SpectrumScreenTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "top.*bottom"):
             installer_overlay(source, "middle")
 
-    def test_fixed_overlay_supports_offset_black_on_white_panel(self):
+    def test_fixed_overlay_supports_offset_and_independent_palettes(self):
         source = bytes(range(256)) * 27
         out = installer_overlay(
-            source, "top", row_offset=1, palette="black-on-white"
+            source,
+            "top",
+            row_offset=1,
+            bar_palette="yellow-on-black",
+            text_palette="white-on-black",
         )
         for row in range(24):
             for col in range(32):
                 actual = out[6144 + row * 32 + col]
-                if row in (1, 2) and INSTALLER_PANEL_X <= col < (
+                if row == 1 and INSTALLER_PANEL_X <= col < (
                     INSTALLER_PANEL_X + INSTALLER_PANEL_WIDTH
                 ):
                     self.assertEqual(
-                        actual, INSTALLER_PANEL_PALETTES["black-on-white"]
+                        actual, INSTALLER_PANEL_PALETTES["yellow-on-black"]
+                    )
+                elif row == 2 and INSTALLER_PANEL_X <= col < (
+                    INSTALLER_PANEL_X + INSTALLER_PANEL_WIDTH
+                ):
+                    self.assertEqual(
+                        actual, INSTALLER_PANEL_PALETTES["white-on-black"]
                     )
                 else:
                     self.assertEqual(actual, source[6144 + row * 32 + col])
-        with self.assertRaisesRegex(ValueError, "white-on-black.*black-on-white"):
+        with self.assertRaisesRegex(ValueError, "ink.*paper.*ZX"):
             installer_overlay(source, "top", palette="invalid")
         with self.assertRaisesRegex(ValueError, "outside"):
             installer_overlay(source, "bottom", row_offset=1)

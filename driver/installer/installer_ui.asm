@@ -1,9 +1,9 @@
 ; Fixed, centred 64x16 overlay. The source SCR remains untouched on disk;
 ; runtime owns only these eight cells on the selected top/bottom two rows.
 
-defc BAR_ATTR = SCREEN_ATTR + PROGRESS_Y * 32 + PROGRESS_X
+defc BAR_ATTR_ADDR = SCREEN_ATTR + PROGRESS_Y * 32 + PROGRESS_X
 defc STATUS_ROW = PROGRESS_Y + 1
-defc STATUS_ATTR = SCREEN_ATTR + STATUS_ROW * 32
+defc STATUS_ATTR_ADDR = SCREEN_ATTR + STATUS_ROW * 32
 defc BAR_PIXEL_Y = PROGRESS_Y * 8
 defc BAR_CLEAR_BITMAP = $4000 + ((BAR_PIXEL_Y & $07) * 256) + ((BAR_PIXEL_Y & $38) * 4) + ((BAR_PIXEL_Y & $C0) * 32) + PROGRESS_X
 defc BAR_TOP_Y = BAR_PIXEL_Y + 2
@@ -18,6 +18,12 @@ defc STATUS_TEXT_Y = STATUS_PIXEL_Y + 1
 defc STATUS_TEXT_BITMAP = $4000 + ((STATUS_TEXT_Y & $07) * 256) + ((STATUS_TEXT_Y & $38) * 4) + ((STATUS_TEXT_Y & $C0) * 32)
 IFNDEF UI_ATTR
     defc UI_ATTR = $47
+ENDIF
+IFNDEF BAR_UI_ATTR
+    defc BAR_UI_ATTR = UI_ATTR
+ENDIF
+IFNDEF STATUS_UI_ATTR
+    defc STATUS_UI_ATTR = UI_ATTR
 ENDIF
 defc BAR_INTERIOR = PROGRESS_WIDTH * 8 - 10
 defc BAR_START_X = PROGRESS_X * 8 + 5
@@ -95,9 +101,9 @@ ui_init:
     ld (bar_pixels),a
     call ui_clear_bar
     call ui_clear_status
-    ld hl,BAR_ATTR
+    ld hl,BAR_ATTR_ADDR
     ld b,PROGRESS_WIDTH
-    ld a,UI_ATTR
+    ld a,BAR_UI_ATTR
 ui_bar_attrs:
     ld (hl),a
     inc hl
@@ -171,9 +177,9 @@ ui_clear_status_pixels:
     inc h
     pop bc
     djnz ui_clear_status_scanline
-    ld hl,STATUS_ATTR + PROGRESS_X
+    ld hl,STATUS_ATTR_ADDR + PROGRESS_X
     ld b,PROGRESS_WIDTH
-    ld a,UI_ATTR
+    ld a,STATUS_UI_ATTR
 ui_clear_status_attrs:
     ld (hl),a
     inc hl

@@ -102,33 +102,55 @@ class BuildInstallerTests(unittest.TestCase):
             with self.assertRaisesRegex(build_installer.BuildError, "top.*bottom"):
                 build_installer.validate_inputs(manifest)
 
-    def test_accepts_offset_black_on_white_panel_style(self) -> None:
+    def test_accepts_offset_and_independent_panel_palettes(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             manifest = self.fixture(root)
             data = json.loads(manifest.read_text())
             data["screen"]["placement"] = "top"
             data["screen"].update(
-                {"row_offset": 1, "palette": "black-on-white"}
+                {
+                    "row_offset": 1,
+                    "bar_palette": "yellow-on-black",
+                    "text_palette": "white-on-black",
+                }
             )
             manifest.write_text(json.dumps(data), encoding="utf-8")
             inputs = build_installer.validate_inputs(manifest)
             self.assertEqual(inputs.row_offset, 1)
-            self.assertEqual(inputs.palette, "black-on-white")
+            self.assertEqual(inputs.palette, "white-on-black")
+            self.assertEqual(inputs.bar_palette, "yellow-on-black")
+            self.assertEqual(inputs.text_palette, "white-on-black")
             config = build_installer._config_text(
                 b"",
                 inputs.placement,
                 palette=inputs.palette,
                 row_offset=inputs.row_offset,
+                bar_palette=inputs.bar_palette,
+                text_palette=inputs.text_palette,
             )
             self.assertIn("defc PROGRESS_Y = 1", config)
-            self.assertIn("defc UI_ATTR = $78", config)
-            data["screen"]["palette"] = "invalid"
+            self.assertIn("defc BAR_UI_ATTR = $46", config)
+            self.assertIn("defc STATUS_UI_ATTR = $47", config)
+            data["screen"]["bar_palette"] = "invalid"
             manifest.write_text(json.dumps(data), encoding="utf-8")
             with self.assertRaisesRegex(
-                build_installer.BuildError, "white-on-black.*black-on-white"
+                build_installer.BuildError, "ink.*paper.*ZX"
             ):
                 build_installer.validate_inputs(manifest)
+
+    def test_legacy_palette_still_applies_to_bar_and_text(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest = self.fixture(root)
+            data = json.loads(manifest.read_text())
+            data["screen"]["palette"] = "black-on-white"
+            manifest.write_text(json.dumps(data), encoding="utf-8")
+
+            inputs = build_installer.validate_inputs(manifest)
+
+            self.assertEqual(inputs.bar_palette, "black-on-white")
+            self.assertEqual(inputs.text_palette, "black-on-white")
 
     def test_assembles_split_staging_installer_with_complex_screen_backup(self) -> None:
         block = random.Random(0).randbytes(2048)

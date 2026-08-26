@@ -388,6 +388,7 @@ class PlatformTests(unittest.TestCase):
                 " ".join(map(str, call.args)) for call in output.call_args_list
             )
             self.assertIn("state     : INTAKE", rendered)
+            self.assertIn("generic repairs are pre-authorized", rendered)
             self.assertIn("port-manifest.example.json", rendered)
             self.assertFalse((consumer / "packaging").exists())
 

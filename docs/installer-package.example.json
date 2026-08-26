@@ -9,7 +9,8 @@
     "source": "../assets/loading.png",
     "placement": "bottom",
     "row_offset": 0,
-    "palette": "white-on-black"
+    "bar_palette": "white-on-black",
+    "text_palette": "white-on-black"
   },
   "launch": {
     "tap": "APP.tap"

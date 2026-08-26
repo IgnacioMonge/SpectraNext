@@ -14,9 +14,20 @@ SCR_SIZE = 6912
 INSTALLER_PANEL_X = 12
 INSTALLER_PANEL_WIDTH = 8
 INSTALLER_PANEL_ROWS = {"top": 0, "bottom": 22}
+ZX_COLOR_CODES = {
+    "black": 0,
+    "blue": 1,
+    "red": 2,
+    "magenta": 3,
+    "green": 4,
+    "cyan": 5,
+    "yellow": 6,
+    "white": 7,
+}
 INSTALLER_PANEL_PALETTES = {
-    "white-on-black": 0x47,
-    "black-on-white": 0x78,
+    f"{ink}-on-{paper}": 0x40 | ink_code | (paper_code << 3)
+    for ink, ink_code in ZX_COLOR_CODES.items()
+    for paper, paper_code in ZX_COLOR_CODES.items()
 }
 INSTALLER_ATTR = INSTALLER_PANEL_PALETTES["white-on-black"]
 _SIG = b"\x89PNG\r\n\x1a\n"
@@ -305,6 +316,8 @@ def installer_overlay(
     *,
     row_offset: int = 0,
     palette: str = "white-on-black",
+    bar_palette: str | None = None,
+    text_palette: str | None = None,
     status: str = "INSTALLING",
     progress: int = 5,
 ) -> bytes:
@@ -312,10 +325,13 @@ def installer_overlay(
     if len(scr) != SCR_SIZE:
         raise ValueError("SCR must be 6912 bytes")
     panel_row = installer_panel_row(placement, row_offset)
-    if palette not in INSTALLER_PANEL_PALETTES:
-        raise ValueError(
-            "installer palette must be 'white-on-black' or 'black-on-white'"
-        )
+    bar_palette = palette if bar_palette is None else bar_palette
+    text_palette = palette if text_palette is None else text_palette
+    for value in (bar_palette, text_palette):
+        if value not in INSTALLER_PANEL_PALETTES:
+            raise ValueError(
+                "installer palette must be '<ink>-on-<paper>' using a ZX colour"
+            )
     status = status.upper()
     if len(status) > INSTALLER_PANEL_WIDTH * 2 or any(
         not 32 <= ord(char) < 91 for char in status
@@ -326,10 +342,15 @@ def installer_overlay(
 
     result = bytearray(scr)
     blank_pixels = bytes(INSTALLER_PANEL_WIDTH)
-    panel_attrs = bytes((INSTALLER_PANEL_PALETTES[palette],)) * INSTALLER_PANEL_WIDTH
-    for row in (panel_row, panel_row + 1):
+    panel_attrs = (
+        INSTALLER_PANEL_PALETTES[bar_palette],
+        INSTALLER_PANEL_PALETTES[text_palette],
+    )
+    for row, attribute in zip((panel_row, panel_row + 1), panel_attrs):
         start = 6144 + row * 32 + INSTALLER_PANEL_X
-        result[start : start + INSTALLER_PANEL_WIDTH] = panel_attrs
+        result[start : start + INSTALLER_PANEL_WIDTH] = bytes(
+            (attribute,)
+        ) * INSTALLER_PANEL_WIDTH
         for y in range(row * 8, row * 8 + 8):
             offset = _bitmap_offset(y, INSTALLER_PANEL_X)
             result[offset : offset + INSTALLER_PANEL_WIDTH] = blank_pixels

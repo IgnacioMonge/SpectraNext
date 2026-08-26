@@ -496,11 +496,13 @@ publishable resource: reserved remote `boot.zx`, product-named installer code,
 is a local review artifact and is not added to the resource.
 
 Before installer work starts, obtain the artwork, whether installer information
-belongs at `top` or `bottom`, any character-row offset, and the panel palette.
+belongs at `top` or `bottom`, any character-row offset, and the bar/text palettes.
 The overlay remains centred and 64x16 pixels, with a 56x4 progress bar and the
-condensed Ikkle font embedded in the installer. `white-on-black` is the default;
-`black-on-white` is the inverse palette. Products do not choose horizontal
-coordinates, dimensions or a font.
+condensed Ikkle font embedded in the installer. `white-on-black` is the default
+for both elements. `bar_palette` and `text_palette` independently accept any
+`ink-on-paper` combination of the eight ZX colours; the legacy `palette` field
+still sets both. Panel attributes are always BRIGHT and never FLASH. Products
+do not choose horizontal coordinates, dimensions or a font.
 
 Start new artwork from the canonical template instead of guessing its lower
 UI geometry:
@@ -516,7 +518,8 @@ bitmap or changes colour, PAPER, INK, BRIGHT or FLASH attributes. The installer
 overlays its fixed panel only in live VRAM. Without an offset, `top` uses
 character rows 0-1 and `bottom` uses rows 22-23; `row_offset` moves both rows
 while rejecting any placement outside the screen. The panel occupies columns
-12-19 and applies the selected palette to both bar and status. Runtime statuses
+12-19; its first row uses `bar_palette` and its second uses `text_palette`.
+Runtime statuses
 are `DOWNLOADING`, `CHECKING VERSION`, `UP TO DATE`, `PREPARING`, `INSTALLING`,
 `FINISHING`, `READY`, or `ERROR X XX`.
 
