@@ -384,11 +384,13 @@ banking: the packed package is the network-stage payload, and one entry at a
 time expands into the reusable output buffer after the package has moved to
 XFS. Packages up to 38,112 bytes use `$6B20..$FFFF` without touching the
 display. Larger packages use `$6C00..$FFFF` first and may spill at most 6 KiB
-into the screen bitmap `$4000..$57FF`. The embedded ZX0 loading-screen backup occupies
-the unused tail after that spill and may extend through the attributes up to
+into the screen bitmap `$4000..$57FF`. The embedded ZX0 backup contains only
+the screen prefix actually overwritten by that spill; the untouched suffix and
+all attributes remain live and need no copy. The packed prefix occupies the
+unused tail after the spill and may extend through the attributes up to
 `$5AFF`; package spill plus backup must fit below `$5B00`. The installer
-restores the screen before drawing progress and never borrows system variables
-or installer code/data. A manual one-file transfer can still stage bytes
+restores the exact prefix before drawing progress and never borrows system
+variables or installer code/data. A manual one-file transfer can still stage bytes
 directly through RAM:
 
 ```

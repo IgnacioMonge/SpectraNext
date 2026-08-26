@@ -489,8 +489,11 @@ def build(
     screen_packed = b""
     if len(package) > installer_package.PRIMARY_PACKAGE_SIZE:
         try:
+            screen_backup = inputs.screen[
+                : installer_package.screen_spill_size(len(package))
+            ]
             screen_packed, _ = installer_package._compress_zx0(
-                zx0, inputs.screen, screen_name
+                zx0, screen_backup, screen_name
             )
             installer_package.validate_split_staging(
                 len(package), len(screen_packed)

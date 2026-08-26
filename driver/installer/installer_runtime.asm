@@ -54,9 +54,10 @@ IF INSTALL_PACKAGE_SIZE > COPY_STAGING_SIZE
     ERROR "SPXI package exceeds split staging RAM"
 ENDIF
 IF INSTALL_PACKAGE_SIZE > COPY_PRIMARY_SIZE
-    ; The package spill grows up from $4000. Keep the packed loading screen in
-    ; the unused tail through the end of attributes; both regions are restored
-    ; before visible UI work resumes.
+    ; The package spill grows up from $4000. The embedded ZX0 stream contains
+    ; exactly that overwritten screen prefix, not the untouched remainder.
+    ; Keep it in the unused tail through the end of attributes and restore the
+    ; prefix before visible UI work resumes.
     defc SCREEN_BACKUP_BUFFER = COPY_SPILL_BUFFER + INSTALL_PACKAGE_SIZE - COPY_PRIMARY_SIZE
     defc SCREEN_BACKUP_SIZE = SCREEN_STAGING_END - SCREEN_BACKUP_BUFFER
     IF INSTALL_SCREEN_PACKED_SIZE = 0

@@ -104,8 +104,9 @@ def build_split_fixture() -> tuple[bytes, bytes]:
         "split fixture did not cross the primary staging boundary",
     )
     screen = bytes(6912)
+    screen_backup = screen[: installer_package.screen_spill_size(len(package))]
     packed_screen, _ = installer_package._compress_zx0(
-        "z88dk-zx0", screen, "DEMO.SCR"
+        "z88dk-zx0", screen_backup, "DEMO.SCR"
     )
     installer_package.validate_split_staging(len(package), len(packed_screen))
     installer = build_installer.assemble_installer(

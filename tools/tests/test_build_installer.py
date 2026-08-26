@@ -133,11 +133,14 @@ class BuildInstallerTests(unittest.TestCase):
     def test_assembles_split_staging_installer_with_complex_screen_backup(self) -> None:
         block = random.Random(0).randbytes(2048)
         screen = (block * 4)[:6912]
-        packed, _ = installer_package._compress_zx0(
-            "z88dk-zx0", screen, "loading.scr"
-        )
-        self.assertGreater(len(packed), 0x300)
         package = bytes(installer_package.PRIMARY_PACKAGE_SIZE + 1)
+        screen_backup = screen[
+            : installer_package.screen_spill_size(len(package))
+        ]
+        packed, _ = installer_package._compress_zx0(
+            "z88dk-zx0", screen_backup, "loading.scr"
+        )
+        self.assertGreater(len(packed), 0)
         image = build_installer.assemble_installer(
             build_installer._config_text(
                 package, "bottom", len(packed)
@@ -146,6 +149,9 @@ class BuildInstallerTests(unittest.TestCase):
             screen=packed,
         )
         self.assertGreater(len(image), 2700)
+
+    def test_split_build_selects_only_the_overwritten_screen_prefix(self) -> None:
+        self.assertEqual(installer_package.screen_spill_size(43287), 5399)
 
     def test_rejects_combined_package_spill_and_screen_overflow(self) -> None:
         block = random.Random(0).randbytes(2048)

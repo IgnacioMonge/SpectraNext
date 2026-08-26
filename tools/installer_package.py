@@ -49,6 +49,15 @@ def primary_size_for_package(package_size: int) -> int:
     )
 
 
+def screen_spill_size(package_size: int) -> int:
+    """Return the screen prefix overwritten by split package staging."""
+    return (
+        0
+        if package_size <= PRIMARY_PACKAGE_SIZE
+        else package_size - SPLIT_PRIMARY_PACKAGE_SIZE
+    )
+
+
 class PackageError(ValueError):
     """Invalid manifest input, compressor output, or SPXI package."""
 
@@ -57,7 +66,7 @@ def validate_split_staging(package_size: int, packed_screen_size: int) -> None:
     """Reject split packages whose spill leaves no room for the screen backup."""
     if package_size <= PRIMARY_PACKAGE_SIZE:
         return
-    spill_size = package_size - SPLIT_PRIMARY_PACKAGE_SIZE
+    spill_size = screen_spill_size(package_size)
     backup_capacity = SCREEN_STAGING_SIZE - spill_size
     if packed_screen_size <= 0 or packed_screen_size > backup_capacity:
         maximum = min(
