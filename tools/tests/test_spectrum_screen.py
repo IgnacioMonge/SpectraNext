@@ -18,7 +18,9 @@ from tools.spectrum_screen import (
     compile_screen_report,
     convert_pixels,
     decode_png,
+    fit_pixels,
     installer_overlay,
+    rcs_screen,
     write_preview,
 )
 
@@ -112,6 +114,21 @@ class SpectrumScreenTests(unittest.TestCase):
                 result.notice,
                 "adapted PNG 320x200 to 256x160, centred on a 256x192 black canvas",
             )
+
+    def test_smaller_png_keeps_its_natural_size(self):
+        pixels = [[(255, 0, 0)] * 64 for _ in range(48)]
+        fitted, notice = fit_pixels(pixels)
+
+        self.assertEqual(notice, "adapted PNG 64x48 to 64x48, centred on a 256x192 black canvas")
+        self.assertEqual(fitted[72][96], (255, 0, 0))
+        self.assertEqual(fitted[71][96], (0, 0, 0))
+
+    def test_rcs_screen_is_a_complete_bitmap_permutation(self):
+        source = bytes(range(256)) * 27
+        transformed = rcs_screen(source)
+
+        self.assertEqual(sorted(transformed[:6144]), sorted(source[:6144]))
+        self.assertEqual(transformed[6144:], source[6144:])
 
     def test_png_all_filters_and_color_types(self):
         # Exercise each unfilter branch using a deliberately varying row.
@@ -225,7 +242,7 @@ class SpectrumScreenTests(unittest.TestCase):
         for row in range(24):
             for col in range(32):
                 actual = out[6144 + row * 32 + col]
-                if row in (22, 23) and INSTALLER_PANEL_X <= col < (
+                if row in (21, 22) and INSTALLER_PANEL_X <= col < (
                     INSTALLER_PANEL_X + INSTALLER_PANEL_WIDTH
                 ):
                     self.assertEqual(actual, INSTALLER_ATTR)
@@ -239,7 +256,6 @@ class SpectrumScreenTests(unittest.TestCase):
         out = installer_overlay(
             source,
             "top",
-            row_offset=1,
             bar_palette="yellow-on-black",
             text_palette="white-on-black",
         )
@@ -263,7 +279,7 @@ class SpectrumScreenTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ink.*paper.*ZX"):
             installer_overlay(source, "top", palette="invalid")
         with self.assertRaisesRegex(ValueError, "outside"):
-            installer_overlay(source, "bottom", row_offset=1)
+            installer_overlay(source, "bottom", row_offset=2)
 
 
 if __name__ == "__main__":

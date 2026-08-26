@@ -62,12 +62,16 @@ class PackageError(ValueError):
     """Invalid manifest input, compressor output, or SPXI package."""
 
 
-def validate_split_staging(package_size: int, packed_screen_size: int) -> None:
+def validate_split_staging(
+    package_size: int, packed_screen_size: int, resident_screen_size: int = 0
+) -> None:
     """Reject split packages whose spill leaves no room for the screen backup."""
     if package_size <= PRIMARY_PACKAGE_SIZE:
         return
+    if not 0 <= resident_screen_size <= packed_screen_size:
+        raise PackageError("invalid resident loading-screen backup size")
     spill_size = screen_spill_size(package_size)
-    backup_capacity = SCREEN_STAGING_SIZE - spill_size
+    backup_capacity = SCREEN_STAGING_SIZE - spill_size + resident_screen_size
     if packed_screen_size <= 0 or packed_screen_size > backup_capacity:
         maximum = min(
             MAX_PACKAGE_SIZE,

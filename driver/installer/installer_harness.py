@@ -269,6 +269,7 @@ def run_installer(
     *,
     mounted: tuple[int, ...] = (0, 2),
     start_slot: int = 2,
+    initial_screen: bytes | None = None,
     faults: dict[str, int] | None = None,
     cycles: int = 400_000_000,
 ) -> Result:
@@ -280,6 +281,10 @@ def run_installer(
         mock, symbols = _assemble_mock(work)
         image = bytearray(0x10000)
         image[: len(mock)] = mock
+        if initial_screen is not None:
+            if len(initial_screen) != 6912:
+                raise HarnessError("initial SCR must be exactly 6912 bytes")
+            image[0x4000:0x5B00] = initial_screen
         end = INSTALLER_ADDR + len(installer)
         if end > 0x10000:
             raise HarnessError("installer image does not fit in RAM")

@@ -13,7 +13,7 @@ WIDTH, HEIGHT = 256, 192
 SCR_SIZE = 6912
 INSTALLER_PANEL_X = 12
 INSTALLER_PANEL_WIDTH = 8
-INSTALLER_PANEL_ROWS = {"top": 0, "bottom": 22}
+INSTALLER_PANEL_ROWS = {"top": 1, "bottom": 21}
 ZX_COLOR_CODES = {
     "black": 0,
     "blue": 1,
@@ -214,14 +214,16 @@ def decode_png(path_or_data: Path | str | bytes) -> list[list[tuple[int, int, in
 def fit_pixels(
     pixels: list[list[tuple[int, int, int]]]
 ) -> tuple[list[list[tuple[int, int, int]]], str | None]:
-    """Contain arbitrary RGB artwork in 256x192 without changing its aspect ratio."""
+    """Place artwork on a 256x192 canvas, shrinking only when it is too large."""
     source_h = len(pixels)
     source_w = len(pixels[0]) if pixels else 0
     if source_w < 1 or source_h < 1 or any(len(row) != source_w for row in pixels):
         raise ValueError("image rows must have consistent positive dimensions")
     if (source_w, source_h) == (WIDTH, HEIGHT):
         return pixels, None
-    if WIDTH * source_h <= HEIGHT * source_w:
+    if source_w <= WIDTH and source_h <= HEIGHT:
+        fitted_w, fitted_h = source_w, source_h
+    elif WIDTH * source_h <= HEIGHT * source_w:
         fitted_w = WIDTH
         fitted_h = max(1, source_h * WIDTH // source_w)
     else:
@@ -240,6 +242,23 @@ def fit_pixels(
         f"centred on a {WIDTH}x{HEIGHT} black canvas"
     )
     return fitted, notice
+
+
+def rcs_screen(scr: bytes) -> bytes:
+    """Reorder a SCR for the integrated RCS+ZX0 screen decoder."""
+    if len(scr) != SCR_SIZE:
+        raise ValueError("SCR must be 6912 bytes")
+    result = bytearray(SCR_SIZE)
+    for logical in range(6144):
+        address = 0x4000 + logical
+        high, low = address >> 8, address & 0xFF
+        physical_high = ((high ^ low) & 0xF8) ^ low
+        physical_low = physical_high ^ high ^ low
+        physical_low = ((physical_low << 2) | (physical_low >> 6)) & 0xFF
+        physical = (physical_high << 8) | physical_low
+        result[logical] = scr[physical - 0x4000]
+    result[6144:] = scr[6144:]
+    return bytes(result)
 
 
 def _bitmap_offset(y: int, xb: int) -> int:

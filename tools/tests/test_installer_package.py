@@ -144,7 +144,7 @@ class InstallerPackageTests(unittest.TestCase):
         with self.assertRaisesRegex(package.PackageError, "screen staging RAM"):
             package.validate_split_staging(package.MAX_PACKAGE_SIZE, 0x301)
 
-    def test_screen_backup_covers_only_the_overwritten_prefix(self) -> None:
+    def test_screen_spill_reports_only_package_bytes_below_copy_buffer(self) -> None:
         self.assertEqual(package.screen_spill_size(package.PRIMARY_PACKAGE_SIZE), 0)
         self.assertEqual(package.screen_spill_size(43287), 5399)
 

@@ -244,11 +244,11 @@ def validate_inputs(manifest_path: Path) -> InstallerInputs:
     }
     if (
         not isinstance(screen_spec, dict)
-        or not {"source", "placement"}.issubset(screen_spec)
+        or "source" not in screen_spec
         or not set(screen_spec).issubset(screen_keys)
     ):
-        raise BuildError("screen needs source, placement and optional panel style")
-    placement = screen_spec["placement"]
+        raise BuildError("screen needs a source and optional panel style")
+    placement = screen_spec.get("placement", "bottom")
     if placement not in spectrum_screen.INSTALLER_PANEL_ROWS:
         raise BuildError("screen placement must be 'top' or 'bottom'")
     row_offset = screen_spec.get("row_offset", 0)
@@ -340,6 +340,7 @@ def _config_text(
             f"defc INSTALL_PACKAGE_SIZE = {len(package)}",
             f"defc INSTALL_PACKAGE_CRC = ${installer_package.crc16_ccitt(package):04X}",
             f"defc INSTALL_SCREEN_PACKED_SIZE = {screen_packed_size}",
+            "defc INSTALL_SCREEN_RESIDENT_SIZE = 0",
             f"defc PROGRESS_X = {spectrum_screen.INSTALLER_PANEL_X}",
             f"defc PROGRESS_Y = {y}",
             f"defc PROGRESS_WIDTH = {spectrum_screen.INSTALLER_PANEL_WIDTH}",
@@ -391,48 +392,59 @@ def assemble_installer(
                 "installer_screen.asm",
             }:
                 shutil.copy2(source, work / source.name)
-        (work / "installer_config.asm").write_text(config, encoding="ascii")
         (work / "installer_paths.asm").write_text(paths, encoding="ascii")
         (work / "installer_screen.asm").write_text(
             _screen_text(screen), encoding="ascii"
         )
-        try:
-            result = subprocess.run(
-                (
-                    assembler,
-                    "-b",
-                    "-m",
-                    "-s",
-                    f"-O{work}",
-                    "-oinstaller",
-                    str(work / INSTALLER_SOURCE),
-                ),
-                cwd=work,
-                capture_output=True,
-                text=True,
-                errors="replace",
-                check=False,
+
+        resident_pattern = re.compile(
+            r"^defc INSTALL_SCREEN_RESIDENT_SIZE = \d+$", re.MULTILINE
+        )
+        if resident_pattern.search(config) is None:
+            raise BuildError("installer config is missing screen resident size")
+
+        def assemble(resident_size: int) -> tuple[bytes, str]:
+            configured = resident_pattern.sub(
+                f"defc INSTALL_SCREEN_RESIDENT_SIZE = {resident_size}", config
             )
-        except OSError as error:
-            raise BuildError(
-                f"cannot execute assembler {assembler!r}: {error}"
-            ) from error
-        if result.returncode:
-            raise BuildError(
-                "installer assembly failed: " + (result.stdout + result.stderr).strip()
+            (work / "installer_config.asm").write_text(configured, encoding="ascii")
+            try:
+                result = subprocess.run(
+                    (
+                        assembler,
+                        "-b",
+                        "-m",
+                        "-s",
+                        f"-O{work}",
+                        "-oinstaller",
+                        str(work / INSTALLER_SOURCE),
+                    ),
+                    cwd=work,
+                    capture_output=True,
+                    text=True,
+                    errors="replace",
+                    check=False,
+                )
+            except OSError as error:
+                raise BuildError(
+                    f"cannot execute assembler {assembler!r}: {error}"
+                ) from error
+            if result.returncode:
+                raise BuildError(
+                    "installer assembly failed: "
+                    + (result.stdout + result.stderr).strip()
+                )
+            binary = work / "installer_code_user.bin"
+            if not binary.is_file():
+                raise BuildError("assembler did not emit installer CODE binary")
+            return (
+                binary.read_bytes(),
+                (work / "installer.map").read_text(encoding="utf-8"),
             )
-        binary = work / "installer_code_user.bin"
-        if not binary.is_file():
-            raise BuildError("assembler did not emit installer CODE binary")
-        image = binary.read_bytes()
-        map_text = (work / "installer.map").read_text(encoding="utf-8")
-        symbols = {}
-        for name in (
-            "__code_user_head",
-            "__code_user_tail",
-            "__data_user_head",
-            "__data_user_tail",
-        ):
+
+        image, map_text = assemble(len(screen))
+
+        def symbol(name: str) -> int:
             match = re.search(
                 rf"^{re.escape(name)}\s*=\s*\$([0-9A-Fa-f]+)\b",
                 map_text,
@@ -440,7 +452,35 @@ def assemble_installer(
             )
             if match is None:
                 raise BuildError(f"installer map is missing {name}")
-            symbols[name] = int(match.group(1), 16)
+            return int(match.group(1), 16)
+
+        if screen:
+            screen_start = symbol("INSTALL_SCREEN_PACKED")
+            copy_buffer = symbol("COPY_BUFFER")
+            if screen_start > copy_buffer:
+                raise BuildError("installer runtime overlaps COPY_BUFFER")
+            resident_size = min(len(screen), copy_buffer - screen_start)
+            package_match = re.search(
+                r"^defc INSTALL_PACKAGE_SIZE = (\d+)$", config, re.MULTILINE
+            )
+            if package_match is None:
+                raise BuildError("installer config is missing package size")
+            try:
+                installer_package.validate_split_staging(
+                    int(package_match.group(1)), len(screen), resident_size
+                )
+            except installer_package.PackageError as error:
+                raise BuildError(str(error)) from error
+            image, map_text = assemble(resident_size)
+
+        symbols = {}
+        for name in (
+            "__code_user_head",
+            "__code_user_tail",
+            "__data_user_head",
+            "__data_user_tail",
+        ):
+            symbols[name] = symbol(name)
         path_match = re.search(
             r"^INSTALL_PACKAGE_PATH\s*=\s*\$([0-9A-Fa-f]+)\b",
             map_text,
@@ -454,14 +494,7 @@ def assemble_installer(
             or len(image) != symbols["__data_user_tail"] - INSTALLER_ADDR
         ):
             raise BuildError("installer CODE image does not contain contiguous DATA")
-        buffer_match = re.search(
-            r"^COPY_BUFFER\s*=\s*\$([0-9A-Fa-f]+)\b",
-            map_text,
-            re.MULTILINE,
-        )
-        if buffer_match is None:
-            raise BuildError("installer map is missing COPY_BUFFER")
-        copy_buffer = int(buffer_match.group(1), 16)
+        copy_buffer = symbol("COPY_BUFFER")
         if symbols["__data_user_tail"] > copy_buffer:
             screen_match = re.search(
                 r"^INSTALL_SCREEN_PACKED\s*=\s*\$([0-9A-Fa-f]+)\b",
@@ -510,14 +543,8 @@ def build(
     screen_packed = b""
     if len(package) > installer_package.PRIMARY_PACKAGE_SIZE:
         try:
-            screen_backup = inputs.screen[
-                : installer_package.screen_spill_size(len(package))
-            ]
             screen_packed, _ = installer_package._compress_zx0(
-                zx0, screen_backup, screen_name
-            )
-            installer_package.validate_split_staging(
-                len(package), len(screen_packed)
+                zx0, spectrum_screen.rcs_screen(inputs.screen), screen_name
             )
         except installer_package.PackageError as error:
             raise BuildError(str(error)) from error

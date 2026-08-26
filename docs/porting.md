@@ -384,13 +384,13 @@ banking: the packed package is the network-stage payload, and one entry at a
 time expands into the reusable output buffer after the package has moved to
 XFS. Packages up to 38,112 bytes use `$6B20..$FFFF` without touching the
 display. Larger packages use `$6C00..$FFFF` first and may spill at most 6 KiB
-into the screen bitmap `$4000..$57FF`. The embedded ZX0 backup contains only
-the screen prefix actually overwritten by that spill; the untouched suffix and
-all attributes remain live and need no copy. The packed prefix occupies the
-unused tail after the spill and may extend through the attributes up to
-`$5AFF`; package spill plus backup must fit below `$5B00`. The installer
-restores the exact prefix before drawing progress and never borrows system
-variables or installer code/data. A manual one-file transfer can still stage bytes
+into the screen bitmap `$4000..$57FF`. The embedded RCS+ZX0 backup represents
+the complete 6912-byte screen. Its resident prefix remains below `$6C00`; only
+the part that the package would overwrite is relocated after the spill and may
+extend through the attributes up to `$5AFF`. Package spill plus that relocated
+tail must fit below `$5B00`. The installer reconstructs the packed stream and
+restores the complete bitmap and attributes before drawing progress; it never
+borrows system variables. A manual one-file transfer can still stage bytes
 directly through RAM:
 
 ```
@@ -497,6 +497,7 @@ is a local review artifact and is not added to the resource.
 
 Before installer work starts, obtain the artwork, whether installer information
 belongs at `top` or `bottom`, any character-row offset, and the bar/text palettes.
+When placement is omitted, the panel defaults to `bottom`.
 The overlay remains centred and 64x16 pixels, with a 56x4 progress bar and the
 condensed Ikkle font embedded in the installer. `white-on-black` is the default
 for both elements. `bar_palette` and `text_palette` independently accept any
@@ -516,7 +517,7 @@ The artwork owns the complete 256x192 screen. A native 6912-byte SCR is copied
 byte-for-byte into the published resource: the compiler never clears its
 bitmap or changes colour, PAPER, INK, BRIGHT or FLASH attributes. The installer
 overlays its fixed panel only in live VRAM. Without an offset, `top` uses
-character rows 0-1 and `bottom` uses rows 22-23; `row_offset` moves both rows
+character rows 1-2 and `bottom` uses rows 21-22; `row_offset` moves both rows
 while rejecting any placement outside the screen. The panel occupies columns
 12-19; its first row uses `bar_palette` and its second uses `text_palette`.
 Runtime statuses
@@ -542,9 +543,10 @@ normal network mount for development assets; it is not the Resource Index
 installation context.
 
 PNG conversion is deterministic and uses only the Python standard library. It
-accepts non-interlaced 8-bit RGB, RGBA, grayscale and indexed PNG. Inputs that
-are not 256x192 are scaled proportionally by nearest neighbour, centred on a
-black 256x192 canvas and reported explicitly by the build. The result is then
+accepts non-interlaced 8-bit RGB, RGBA, grayscale and indexed PNG. Smaller
+inputs retain their natural size; larger inputs are reduced proportionally by
+nearest neighbour. Both are centred on a black 256x192 canvas and reported
+explicitly by the build. The result is then
 quantized per 8x8 Spectrum attribute cell and never sets FLASH. Native `.scr`
 input must be exactly 6912 bytes and is preserved byte-for-byte. The generated
 preview shows the runtime overlay without modifying the published SCR.

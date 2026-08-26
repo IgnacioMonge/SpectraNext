@@ -17,7 +17,7 @@ REPOSITORY = ROOT.parents[1]
 sys.path.insert(0, str(REPOSITORY))
 sys.path.insert(0, str(ROOT))
 
-from tools import build_installer, installer_package  # noqa: E402
+from tools import build_installer, installer_package, spectrum_screen  # noqa: E402
 from installer_harness import MockFile, run_installer  # noqa: E402
 
 STEM = "DEMO"
@@ -82,7 +82,7 @@ def split_source(package: bytes) -> MockFile:
     )
 
 
-def build_split_fixture() -> tuple[bytes, bytes]:
+def build_split_fixture() -> tuple[bytes, bytes, bytes]:
     launcher = build_installer.build_local_launcher(STEM, "DEMO.tap")
     random_bytes = random.Random(0x53505849).randbytes
     entries = (
@@ -104,11 +104,9 @@ def build_split_fixture() -> tuple[bytes, bytes]:
         "split fixture did not cross the primary staging boundary",
     )
     screen = bytes(6912)
-    screen_backup = screen[: installer_package.screen_spill_size(len(package))]
     packed_screen, _ = installer_package._compress_zx0(
-        "z88dk-zx0", screen_backup, "DEMO.SCR"
+        "z88dk-zx0", spectrum_screen.rcs_screen(screen), "DEMO.SCR"
     )
-    installer_package.validate_split_staging(len(package), len(packed_screen))
     installer = build_installer.assemble_installer(
         build_installer._config_text(
             package,
@@ -118,7 +116,7 @@ def build_split_fixture() -> tuple[bytes, bytes]:
         build_installer._paths_text(PACKAGE_NAME, TEMP_NAME),
         screen=packed_screen,
     )
-    return installer, package
+    return installer, package, screen
 
 
 def assert_slot_discipline(result) -> None:
@@ -373,7 +371,7 @@ def case_wrong_current_slot(installer: bytes, package: bytes) -> None:
 
 
 def case_split_staging_executes_and_restores_screen() -> int:
-    installer, package = build_split_fixture()
+    installer, package, screen = build_split_fixture()
     result = run_installer(
         installer,
         [
@@ -381,6 +379,7 @@ def case_split_staging_executes_and_restores_screen() -> int:
             MockFile(MARKER, 0, b"SPXV" + bytes(VERSION)),
         ],
         start_slot=SOURCE_SLOT,
+        initial_screen=screen,
     )
     check(result.result_bc == 0, "split up-to-date run reported failure")
     reads = [call for call in result.named("READ") if call.slot == SOURCE_SLOT]
@@ -390,10 +389,32 @@ def case_split_staging_executes_and_restores_screen() -> int:
         "split package tail was not read into bitmap staging",
     )
     check(not result.named("WRITE"), "split up-to-date run wrote to XFS")
-    check(
-        result.memory[0x4000:0x4100] == bytes(0x100),
-        "split staging did not restore the supplied loading screen",
-    )
+    panel = set()
+    panel_row = spectrum_screen.installer_panel_row("bottom")
+    for row in (panel_row, panel_row + 1):
+        panel.update(
+            range(
+                0x5800 + row * 32 + spectrum_screen.INSTALLER_PANEL_X,
+                0x5800
+                + row * 32
+                + spectrum_screen.INSTALLER_PANEL_X
+                + spectrum_screen.INSTALLER_PANEL_WIDTH,
+            )
+        )
+        for y in range(row * 8, row * 8 + 8):
+            start = 0x4000 + spectrum_screen._bitmap_offset(
+                y, spectrum_screen.INSTALLER_PANEL_X
+            )
+            panel.update(
+                range(start, start + spectrum_screen.INSTALLER_PANEL_WIDTH)
+            )
+    for offset, expected in enumerate(screen):
+        address = 0x4000 + offset
+        if address not in panel:
+            check(
+                result.memory[address] == expected,
+                f"split staging corrupted SCR byte ${address:04X}",
+            )
     return len(package)
 
 

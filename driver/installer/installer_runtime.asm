@@ -7,6 +7,9 @@ ENDIF
 IFNDEF INSTALL_SCREEN_PACKED_SIZE
     defc INSTALL_SCREEN_PACKED_SIZE = 0
 ENDIF
+IFNDEF INSTALL_SCREEN_RESIDENT_SIZE
+    defc INSTALL_SCREEN_RESIDENT_SIZE = 0
+ENDIF
 
 defc HLCALL = $3FFA
 defc IXCALL = $3FFD
@@ -54,16 +57,19 @@ IF INSTALL_PACKAGE_SIZE > COPY_STAGING_SIZE
     ERROR "SPXI package exceeds split staging RAM"
 ENDIF
 IF INSTALL_PACKAGE_SIZE > COPY_PRIMARY_SIZE
-    ; The package spill grows up from $4000. The embedded ZX0 stream contains
-    ; exactly that overwritten screen prefix, not the untouched remainder.
-    ; Keep it in the unused tail through the end of attributes and restore the
-    ; prefix before visible UI work resumes.
+    ; The package spill grows up from $4000. Keep the prefix of the complete
+    ; RCS+ZX0 screen backup below COPY_BUFFER and relocate only the tail that
+    ; the package would overwrite into the unused screen suffix.
     defc SCREEN_BACKUP_BUFFER = COPY_SPILL_BUFFER + INSTALL_PACKAGE_SIZE - COPY_PRIMARY_SIZE
     defc SCREEN_BACKUP_SIZE = SCREEN_STAGING_END - SCREEN_BACKUP_BUFFER
+    defc SCREEN_BACKUP_RELOCATED_SIZE = INSTALL_SCREEN_PACKED_SIZE-INSTALL_SCREEN_RESIDENT_SIZE
     IF INSTALL_SCREEN_PACKED_SIZE = 0
         ERROR "split staging requires a loading-screen backup"
     ENDIF
-    IF INSTALL_SCREEN_PACKED_SIZE > SCREEN_BACKUP_SIZE
+    IF INSTALL_SCREEN_RESIDENT_SIZE > INSTALL_SCREEN_PACKED_SIZE
+        ERROR "invalid resident loading-screen backup size"
+    ENDIF
+    IF SCREEN_BACKUP_RELOCATED_SIZE > SCREEN_BACKUP_SIZE
         ERROR "package plus loading-screen backup exceeds screen staging RAM"
     ENDIF
 ENDIF
@@ -243,27 +249,37 @@ IF INSTALL_PACKAGE_SIZE > COPY_PRIMARY_SIZE
 save_staging_screen:
     xor a
     ld (screen_restored),a
-    ld hl,INSTALL_SCREEN_PACKED
+    ld hl,INSTALL_SCREEN_PACKED+INSTALL_SCREEN_RESIDENT_SIZE
     ld de,SCREEN_BACKUP_BUFFER
-    ld bc,INSTALL_SCREEN_PACKED_SIZE
-    ldir
-    ret
+    ld bc,SCREEN_BACKUP_RELOCATED_SIZE
+    jr copy_screen_backup
 
 restore_staging_screen:
     ld a,(screen_restored)
     or a
     ret nz
-    ; First move the packed backup out of its own output range. Package RAM is
-    ; dead after fetch failure/version check/cache, so its top is safe here.
-    ld hl,SCREEN_BACKUP_BUFFER
+    ; Rejoin the resident prefix and relocated tail above dead package RAM,
+    ; then restore the complete bitmap and attributes in physical SCR order.
+    ld hl,INSTALL_SCREEN_PACKED
     ld de,$10000-INSTALL_SCREEN_PACKED_SIZE
-    ld bc,INSTALL_SCREEN_PACKED_SIZE
-    ldir
+    ld bc,INSTALL_SCREEN_RESIDENT_SIZE
+    call copy_screen_backup
+    ld hl,SCREEN_BACKUP_BUFFER
+    ld de,$10000-INSTALL_SCREEN_PACKED_SIZE+INSTALL_SCREEN_RESIDENT_SIZE
+    ld bc,SCREEN_BACKUP_RELOCATED_SIZE
+    call copy_screen_backup
     ld hl,$10000-INSTALL_SCREEN_PACKED_SIZE
     ld de,$4000
-    call dzx0_standard
+    call dzx0_smartrcs
     ld a,1
     ld (screen_restored),a
+    ret
+
+copy_screen_backup:
+    ld a,b
+    or c
+    ret z
+    ldir
     ret
 ENDIF
 

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools import build_installer, installer_package
+from tools import build_installer, installer_package, spectrum_screen
 
 
 class BuildInstallerTests(unittest.TestCase):
@@ -102,6 +102,18 @@ class BuildInstallerTests(unittest.TestCase):
             with self.assertRaisesRegex(build_installer.BuildError, "top.*bottom"):
                 build_installer.validate_inputs(manifest)
 
+    def test_screen_defaults_to_bottom_placement(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest = self.fixture(root)
+            data = json.loads(manifest.read_text())
+            del data["screen"]["placement"]
+            manifest.write_text(json.dumps(data), encoding="utf-8")
+
+            self.assertEqual(
+                build_installer.validate_inputs(manifest).placement, "bottom"
+            )
+
     def test_accepts_offset_and_independent_panel_palettes(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -110,14 +122,14 @@ class BuildInstallerTests(unittest.TestCase):
             data["screen"]["placement"] = "top"
             data["screen"].update(
                 {
-                    "row_offset": 1,
+                    "row_offset": 0,
                     "bar_palette": "yellow-on-black",
                     "text_palette": "white-on-black",
                 }
             )
             manifest.write_text(json.dumps(data), encoding="utf-8")
             inputs = build_installer.validate_inputs(manifest)
-            self.assertEqual(inputs.row_offset, 1)
+            self.assertEqual(inputs.row_offset, 0)
             self.assertEqual(inputs.palette, "white-on-black")
             self.assertEqual(inputs.bar_palette, "yellow-on-black")
             self.assertEqual(inputs.text_palette, "white-on-black")
@@ -156,11 +168,8 @@ class BuildInstallerTests(unittest.TestCase):
         block = random.Random(0).randbytes(2048)
         screen = (block * 4)[:6912]
         package = bytes(installer_package.PRIMARY_PACKAGE_SIZE + 1)
-        screen_backup = screen[
-            : installer_package.screen_spill_size(len(package))
-        ]
         packed, _ = installer_package._compress_zx0(
-            "z88dk-zx0", screen_backup, "loading.scr"
+            "z88dk-zx0", spectrum_screen.rcs_screen(screen), "loading.scr"
         )
         self.assertGreater(len(packed), 0)
         image = build_installer.assemble_installer(
@@ -172,7 +181,7 @@ class BuildInstallerTests(unittest.TestCase):
         )
         self.assertGreater(len(image), 2700)
 
-    def test_split_build_selects_only_the_overwritten_screen_prefix(self) -> None:
+    def test_split_build_computes_the_package_screen_spill(self) -> None:
         self.assertEqual(installer_package.screen_spill_size(43287), 5399)
 
     def test_rejects_combined_package_spill_and_screen_overflow(self) -> None:
