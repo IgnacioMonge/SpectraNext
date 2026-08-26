@@ -18,13 +18,31 @@ ENTRY_SIZE = 32
 MAX_ENTRIES = 15
 MAX_NAME = 15
 COPY_BUFFER = 0x6C00
-PRIMARY_PACKAGE_SIZE = 0x10000 - COPY_BUFFER
+COMPACT_COPY_BUFFER = 0x6B20
+PRIMARY_PACKAGE_SIZE = 0x10000 - COMPACT_COPY_BUFFER
+SPLIT_PRIMARY_PACKAGE_SIZE = 0x10000 - COPY_BUFFER
 SCREEN_SPILL_SIZE = 0x1800
-MAX_PACKAGE_SIZE = PRIMARY_PACKAGE_SIZE + SCREEN_SPILL_SIZE
+MAX_PACKAGE_SIZE = SPLIT_PRIMARY_PACKAGE_SIZE + SCREEN_SPILL_SIZE
 VERSION_RE = re.compile(r"^(\d+)\.(\d+)(?:\.(\d+))?(?:-[-A-Za-z0-9.]+)?$")
 
 FLAG_VERSION = 0x01
 FLAG_LAUNCHER = 0x02
+
+
+def copy_buffer_for_package(package_size: int) -> int:
+    return (
+        COMPACT_COPY_BUFFER
+        if package_size <= PRIMARY_PACKAGE_SIZE
+        else COPY_BUFFER
+    )
+
+
+def primary_size_for_package(package_size: int) -> int:
+    return (
+        PRIMARY_PACKAGE_SIZE
+        if package_size <= PRIMARY_PACKAGE_SIZE
+        else SPLIT_PRIMARY_PACKAGE_SIZE
+    )
 
 
 class PackageError(ValueError):

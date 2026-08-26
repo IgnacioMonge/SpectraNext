@@ -122,9 +122,19 @@ class InstallerPackageTests(unittest.TestCase):
             package.parse_version("1.256.0")
 
     def test_split_staging_capacity_includes_bitmap_spill(self) -> None:
-        self.assertEqual(package.PRIMARY_PACKAGE_SIZE, 0x9400)
+        self.assertEqual(
+            package.PRIMARY_PACKAGE_SIZE,
+            0x10000 - package.COMPACT_COPY_BUFFER,
+        )
+        self.assertEqual(
+            package.SPLIT_PRIMARY_PACKAGE_SIZE,
+            0x10000 - package.COPY_BUFFER,
+        )
         self.assertEqual(package.SCREEN_SPILL_SIZE, 0x1800)
-        self.assertEqual(package.MAX_PACKAGE_SIZE, 0xAC00)
+        self.assertEqual(
+            package.MAX_PACKAGE_SIZE,
+            package.SPLIT_PRIMARY_PACKAGE_SIZE + package.SCREEN_SPILL_SIZE,
+        )
 
 
 if __name__ == "__main__":

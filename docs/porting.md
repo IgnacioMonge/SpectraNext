@@ -338,8 +338,9 @@ The raw TAP/OVL/DAT set may exceed the installer's contiguous high-memory
 staging area. Independently compressed ZX0 entries solve that without host
 banking: the packed package is the network-stage payload, and one entry at a
 time expands into the reusable output buffer after the package has moved to
-XFS. Packages use `$6C00..$FFFF` first and may spill at most 6 KiB into the
-screen bitmap `$4000..$57FF`. The embedded ZX0 loading-screen backup occupies
+XFS. Packages up to 38,112 bytes use `$6B20..$FFFF` without touching the
+display. Larger packages use `$6C00..$FFFF` first and may spill at most 6 KiB
+into the screen bitmap `$4000..$57FF`. The embedded ZX0 loading-screen backup occupies
 the unused tail after that spill and may extend through the attributes up to
 `$5AFF`; package spill plus backup must fit below `$5B00`. The installer
 restores the screen before drawing progress and never borrows system variables
