@@ -1,14 +1,7 @@
-serve/*.tap
+build/
+serve/*
+!serve/hello.txt
 !serve/ok.tap
-serve/index.txt
-serve/tnfs-write-test.txt
-serve/desde-spectrum.zx
-serve/boot.zx
-serve/spxn-proof.txt
-serve/spxn-regdump.bin
-serve/spxn-accept.bin
-serve/spxn-accept-return.bin
-serve/spxn-accept-data.bin
 tools/tnfsd/
 tools/fusex/
 driver/build/
