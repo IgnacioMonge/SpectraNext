@@ -372,7 +372,8 @@ def authority_commit(*, require_clean: bool = False) -> str:
         raise PortError(
             "PLATFORM_AUTHORITY_DIRTY: consumer port requires a committed, "
             "clean SpectraNext authority; consumer work may not modify the "
-            "backend or canon. Request a separate platform change."
+            "backend or canon. Finish and commit the current platform change, "
+            "or use a clean authority checkout."
         )
     return _authority_git("rev-parse", "HEAD")
 
