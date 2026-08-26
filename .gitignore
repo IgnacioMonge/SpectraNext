@@ -12,6 +12,8 @@ serve/spxn-accept-data.bin
 tools/tnfsd/
 tools/fusex/
 driver/build/
+*.lis
+*.sym
 .ruff_cache/
 **/.ruff_cache/
 **/__pycache__/

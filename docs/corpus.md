@@ -141,12 +141,16 @@ adaptabilidad se resuelve en tres niveles:
 1. opciones declaradas del manifest/build y seams autorizadas del consumidor;
 2. cambios específicos del producto, autorizados y realizados por separado en
    el repositorio del producto;
-3. una nueva capacidad genérica, detenida como `PLATFORM_CHANGE_REQUIRED` y
-   desarrollada aquí solo tras autorización independiente.
+3. una capacidad genérica bloqueante, implementada aquí como cambio mínimo,
+   agnóstico, compatible y con commit propio antes de reanudar el consumidor.
 
 Que una idea parezca reutilizable no le concede autoridad para entrar en el
-canon. Una vez aceptada, probada y publicada una extensión genérica, el port
-puede reanudarse contra el nuevo commit de autoridad.
+canon. Sin embargo, una reparación genérica que cumpla esas condiciones tiene
+autorización permanente y no requiere interrumpir al usuario. Reserve
+`PLATFORM_CHANGE_REQUIRED` para cambios incompatibles, decisiones globales de
+UX, firmware/hardware, acciones destructivas o alternativas de diseño reales.
+Una vez probada y comprometida la extensión, el port continúa contra el nuevo
+commit de autoridad.
 
 Cambios permitidos en el producto:
 

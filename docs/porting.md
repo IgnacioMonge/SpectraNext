@@ -30,11 +30,12 @@ the entire consumer task.
 
 ### Authority boundary and adaptability
 
-A request to modify or port a consumer grants no authority to edit SpectraNext,
-even when a proposed change appears reusable. Every `port request`, `check`,
-`run`, `hardware-template` and `handoff` fails while the tracked authority
-surface has local changes. Platform work requires a separate explicit request,
-review and commit in this repository before the consumer pipeline resumes.
+A consumer may not edit SpectraNext through its product seam, even when a
+proposed change appears reusable. Every `port request`, `check`, `run`,
+`hardware-template` and `handoff` fails while the tracked authority surface has
+local changes. This prevents an uncommitted backend from becoming an implicit
+consumer dependency; it does not require a user round trip for every generic
+repair.
 
 This boundary does not freeze product behavior:
 
@@ -43,14 +44,19 @@ This boundary does not freeze product behavior:
 2. **Product-specific change.** A requested dialog position, rule, menu or other
    game detail is changed separately in the consumer repository. It is not
    smuggled through the port seam.
-3. **New generic capability.** If no declared extension point can express the
-   requirement, stop with `PLATFORM_CHANGE_REQUIRED`, describe the missing
-   contract and request independent authorization to evolve SpectraNext.
+3. **New generic capability.** A directly blocking change may be completed as a
+   nested platform task without another confirmation when it is minimal,
+   consumer-agnostic, backward-compatible, contains no product names, paths or
+   assets, and has focused regression coverage. Commit that platform change
+   independently before resuming the consumer gates.
 
-After that generic change is accepted, tested and committed, the consumer
-restarts its gates against the new authority commit. It never patches or copies
-the platform runtime as a workaround. Reusability is a design criterion, not
-write authorization.
+Use `PLATFORM_CHANGE_REQUIRED` only when the missing capability needs a
+breaking ABI or artifact-format change, a cross-product UX/default decision,
+firmware or hardware mutation, destructive action, or a choice between
+materially different platform designs. After a generic change is tested and
+committed, the consumer restarts its gates against the new authority commit. It
+never patches or copies the platform runtime as a workaround. Separation is a
+Git and ownership boundary, not mandatory conversational ceremony.
 
 Copy `docs/port-manifest.example.json` from SpectraNext into the consumer and
 run the external `tools/dev port` entry point while the current directory is
