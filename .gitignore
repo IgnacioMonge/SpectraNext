@@ -9,12 +9,6 @@ serve/spxn-regdump.bin
 serve/spxn-accept.bin
 serve/spxn-accept-return.bin
 serve/spxn-accept-data.bin
-serve/DEMOAPP1.DAT
-serve/DEMOAPP1.OVL
-serve/SJCP.BIN
-serve/SJINST.ZX
-serve/SJPK.BIN
-serve/SJUPD.ZX
 tools/tnfsd/
 tools/fusex/
 driver/build/

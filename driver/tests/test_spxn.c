@@ -402,6 +402,15 @@ static void test_resolve(void)
     assert(fake_rom_drained());
 }
 
+static void test_rom_error_latch_controls(void)
+{
+    fake_rom_reset(1);
+    spxn_rom_error_set(0xE6u);
+    assert(spxn_rom_error() == 0xE6u);
+    spxn_rom_error_clear();
+    assert(spxn_rom_error() == 0u);
+}
+
 int main(void)
 {
     test_detect_gates_everything();
@@ -417,6 +426,7 @@ int main(void)
     test_offloaded_ports_refused();
     test_listen_close_listen();
     test_resolve();
+    test_rom_error_latch_controls();
 
     printf("all driver rules hold\n");
     return 0;

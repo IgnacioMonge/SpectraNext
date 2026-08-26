@@ -150,7 +150,7 @@ los servicios del ROM.
 | VFS | `spxf.c` | Archivos, directorios, seek, slot y commit |
 | Montajes | `spxmount.c`, `spxmount_rom.asm` | Crear/eliminar bindings de slots |
 | Extras | `spxinfo.c`, `spxengine.c` | Info opaca y engine del controlador |
-| Compatibilidad | `adapters/sampleport_xfs.asm` | Seam compacta para familia existente |
+| Compatibilidad | `adapters/xfs_compat.asm` | Seam compacta `esx_*` para consumidores existentes |
 | Operación | `tools/dev.py` | Descubrimiento, build, deploy, servidores y collectors |
 | Distribución | `tools/package_resource.py`, `driver/installer/` | Recurso HTTPS e instalador genérico SPXI |
 
@@ -654,10 +654,9 @@ El Makefile debe rechazar `spectranext+esxdos` y `xfs` sin Spectranext.
 `SPXN_DIR` apunta a `driver/` y se normaliza a path absoluto antes de cambiar
 el directorio de build.
 
-En la familia de referencia, el target define
-`SAMPLEPORT_SPECTRANEXT` y `SAMPLEPORT_FS_XFS`, conserva
-`SAMPLEPORT_SDCC_IY` y rechaza su combinación con `SAMPLEPORT_NEXT`. Otro
-producto usa su propio prefijo; no copia esos nombres por reflejo.
+Cada consumidor usa su propio prefijo para los defines de selección y rechaza
+las combinaciones incompatibles en parseo. El backend no prescribe ni hereda
+nombres de otro producto.
 
 ### Composición mínima de fuentes
 
@@ -668,7 +667,7 @@ producto usa su propio prefijo; no copia esos nombres por reflejo.
 | UDP temporal | `spxudp.c` |
 | SNTP | `spxudp.c spxtime.c spxresolve.c spxn_rom.asm` |
 | VFS nativa | `spxf.c` y puente ROM común |
-| Seam compacta familiar | `adapters/sampleport_xfs.asm` |
+| Seam compacta `esx_*` | `adapters/xfs_compat.asm` |
 | Montar/desmontar | `spxmount.c spxmount_rom.asm` |
 | TLS | `spxtls.c` sobre el núcleo TCP |
 | Info | `spxinfo.c` |
@@ -971,7 +970,11 @@ mutación XFS.
 
 Los nombres instalados son ASCII planos de hasta 15 bytes. El manifest no puede
 instalar `boot.zx`, paths, `/CFG`, duplicados, entradas de 16 bits demasiado
-grandes ni paquetes que excedan la ventana de staging 48K.
+grandes ni paquetes que excedan `min(44.032, 44.800 - S)` bytes, donde `S` es
+el tamaño ZX0 de la pantalla de carga.
+(`$AC00`: 37.888 bytes primarios y hasta 6.144 bytes de bitmap compartido). En
+el caso dividido, ese spill y el backup ZX0 deben caber juntos en los 6.912
+bytes de pantalla `$4000..$5AFF`; el generador lo valida antes de ensamblar.
 
 Actualizaciones reemplazan solo loader/assets inmutables y preservan
 `/CFG/APP.CFG`. Un config inválido, truncado o de versión desconocida vuelve a
@@ -1101,7 +1104,7 @@ antes del experimento.
 | [spxmount.h](../driver/spxmount.h) | Gestión de mounts |
 | [spxinfo.h](../driver/spxinfo.h) | Info opaca |
 | [spxengine.h](../driver/spxengine.h) | Engine y errores |
-| [sampleport_xfs.asm](../driver/adapters/sampleport_xfs.asm) | Adaptador compacto de referencia |
+| [xfs_compat.asm](../driver/adapters/xfs_compat.asm) | Adaptador compacto `esx_*` |
 | [Makefile](../driver/Makefile) | Composición y gates |
 
 Los `.c` correspondientes a cada header contienen la implementación. Los

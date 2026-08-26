@@ -125,6 +125,28 @@ class PlatformTests(unittest.TestCase):
                 self.assertIsNone(dev.find_fusex())
         executable.assert_not_called()
 
+    def test_posix_fusex_discovery_rejects_generic_fuse_command(self) -> None:
+        with (
+            mock.patch.object(dev, "FUSEX_INSTALL", Path("missing")),
+            mock.patch.object(dev, "host_system", return_value="linux"),
+            mock.patch.dict(os.environ, {"FUSEX_EXE": ""}),
+            mock.patch.object(dev, "executable", return_value=None) as executable,
+        ):
+            self.assertIsNone(dev.find_fusex())
+        executable.assert_called_once_with(("fusex",))
+
+    def test_ramfs_discovery_does_not_use_global_fuse_state(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            global_xfs = root / ".fuse/xfs"
+            global_xfs.mkdir(parents=True)
+            with (
+                mock.patch.object(dev, "FUSEX_PROFILE", root / "repo-profile"),
+                mock.patch.object(dev.Path, "home", return_value=root),
+                mock.patch.dict(os.environ, {"FUSEX_RAMFS": ""}),
+            ):
+                self.assertIsNone(dev.find_ramfs())
+
     def test_fusex_requirement_bootstraps_the_local_copy(self) -> None:
         binary = Path("local/fuse.exe")
         with (
@@ -159,6 +181,43 @@ class PlatformTests(unittest.TestCase):
         self.assertNotIn("--tape", argv)
         self.assertEqual(argv[argv.index("--speed") + 1], "100")
         self.assertIn("USERPROFILE", popen.call_args.kwargs["env"])
+
+    def test_fusex_test_accepts_resident_timeout_only_after_verdict(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            binary = root / "fuse.exe"
+            binary.write_bytes(b"")
+            source = binary.parent / "roms/spectranet.rom"
+            source.parent.mkdir(parents=True)
+            source.write_bytes(fusex_rom())
+            tap = root / "test.tap"
+            tap.write_bytes(b"TAP")
+            process = mock.Mock()
+            process.communicate.side_effect = [
+                subprocess.TimeoutExpired([str(binary)], 5),
+                ("PASS\n", ""),
+            ]
+            process.returncode = -9
+            with (
+                mock.patch.object(dev, "host_system", return_value="win"),
+                mock.patch.object(dev, "find_fusex", return_value=binary),
+                mock.patch.object(dev.subprocess, "Popen", return_value=process),
+                mock.patch("builtins.print") as printed,
+            ):
+                dev.run_fusex_test(tap.as_posix(), 5, ["PASS"], ["FAIL"], "48", None)
+        process.kill.assert_called_once_with()
+        printed.assert_any_call(
+            "PASS FuseX stdout verdict (resident TAP stopped after verdict)"
+        )
+
+    def test_fusex_test_fails_closed_outside_windows(self) -> None:
+        with (
+            mock.patch.object(dev, "host_system", return_value="macos"),
+            mock.patch.object(dev, "require_fusex") as require,
+            self.assertRaisesRegex(RuntimeError, "currently requires Windows"),
+        ):
+            dev.run_fusex_test("test.tap", 5, ["PASS"], ["FAIL"], "48", None)
+        require.assert_not_called()
 
     def test_fusex_test_profile_autoboots_an_xfs_tap_launcher(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -252,11 +311,14 @@ class PlatformTests(unittest.TestCase):
                 "template.png",
                 "--title",
                 "DEMO",
+                "--placement",
+                "top",
             ]
         )
         self.assertEqual(args.output, "template.scr")
         self.assertEqual(args.preview, "template.png")
         self.assertEqual(args.title, "DEMO")
+        self.assertEqual(args.placement, "top")
 
     def test_tnfs_mount_slot_is_explicit_and_defaults_to_development(self) -> None:
         self.assertEqual(dev.parser().parse_args(["tnfs"]).slot, 3)
@@ -387,6 +449,28 @@ class PlatformTests(unittest.TestCase):
 
 
 class DeployTests(unittest.TestCase):
+    def test_deploy_can_isolate_a_consumer_serve_root(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            base = Path(temp_dir)
+            source = base / "proof.tap"
+            default_serve = base / "serve"
+            consumer_serve = base / "consumer-serve"
+            source.write_bytes(b"consumer")
+            consumer_serve.mkdir()
+            with (
+                mock.patch.object(dev, "SERVE", default_serve),
+                mock.patch.object(dev, "find_ramfs", return_value=None),
+            ):
+                dev.deploy(str(source), "game.tap", None, str(consumer_serve))
+            self.assertFalse(default_serve.exists())
+            self.assertEqual(
+                (consumer_serve / "game.tap").read_bytes(), b"consumer"
+            )
+            self.assertIn(
+                "name=game.tap",
+                (consumer_serve / "index.txt").read_text(encoding="ascii"),
+            )
+
     def test_deploy_copies_serve_and_ramfs(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             base = Path(temp_dir)

@@ -167,13 +167,13 @@ load_entry_metadata:
     ld de,0
     ld ix,LSEEK
     call IXCALL
-    jr c,metadata_fail
+    jp c,metadata_fail
     ld hl,32
     ld (remaining),hl
     ld hl,entry_scratch
     ld (io_ptr),hl
     call read_exact
-    jr c,metadata_fail
+    jp c,metadata_fail
     call close_source_checked
     ret c
     ld hl,entry_scratch+16
@@ -210,12 +210,45 @@ copy_name:
     inc hl
     ld d,(hl)
     ld (entry_delta),de
+    ld hl,(entry_raw)
+    ld a,h
+    or l
+    jr z,metadata_invalid
+    ld hl,(entry_packed)
+    ld a,h
+    or l
+    jr z,metadata_invalid
+    ld hl,(entry_offset)
+    ld de,(entry_packed)
+    add hl,de
+    jr c,metadata_invalid
+    ld de,INSTALL_PACKAGE_SIZE
+    or a
+    sbc hl,de
+    jr c,metadata_payload_ok
+    jr z,metadata_payload_ok
+    jr metadata_invalid
+metadata_payload_ok:
+    ; Revalidate the in-place ZX0 destination bound after re-reading the
+    ; cached table. COPY_BUFFER + raw_size - 1 + delta must not wrap.
+    ld hl,(entry_raw)
+    dec hl
+    ld de,COPY_BUFFER
+    add hl,de
+    jr c,metadata_invalid
+    ld de,(entry_delta)
+    add hl,de
+    jr c,metadata_invalid
     ld hl,name_buffer
     ld (current_path),hl
     ld a,(entry_index)
     inc a
     ld (entry_index),a
     or a
+    ret
+metadata_invalid:
+    ld a,$FE
+    scf
     ret
 metadata_fail:
     push af

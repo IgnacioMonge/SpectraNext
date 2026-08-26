@@ -24,6 +24,7 @@ entry_count:      defb 0
 entries_left:     defb 0
 entry_index:      defb 0
 marker_seen:      defb 0
+launcher_seen:    defb 0
 name_left:        defb 0
 error_code:       defb 0
 error_stage:      defb 0

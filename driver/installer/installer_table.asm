@@ -65,6 +65,7 @@ validate_package:
     jp nz,package_invalid
     xor a
     ld (marker_seen),a
+    ld (launcher_seen),a
     ld hl,COPY_BUFFER+12
     ld (entry_ptr),hl
     ld hl,(header_size)
@@ -83,6 +84,9 @@ validate_entry_loop:
     ld (entries_left),a
     jr nz,validate_entry_loop
     ld a,(marker_seen)
+    or a
+    jp z,package_invalid
+    ld a,(launcher_seen)
     or a
     jp z,package_invalid
     ld hl,(expected_offset)
@@ -138,12 +142,7 @@ entry_payload_ok:
     jp c,entry_invalid
     ld de,(entry_delta)
     add hl,de
-    jr c,entry_bound_exact
-    jr entry_bound_ok
-entry_bound_exact:
-    ld a,h
-    or l
-    jp nz,entry_invalid
+    jp c,entry_invalid
 entry_bound_ok:
     ld a,(ix+14)
     and $FC
@@ -195,7 +194,13 @@ name_next:
     ld a,(ix+14)
     bit 1,a
     jr z,not_launcher
+    ld a,(launcher_seen)
+    or a
+    jp nz,entry_invalid
+    ld a,1
+    ld (launcher_seen),a
 not_launcher:
+    ld a,(ix+14)
     bit 0,a
     jr z,entry_ok
     ld a,(entries_left)
@@ -225,52 +230,55 @@ reject_boot_name:
     cp 'b'
     jr z,boot_b
     cp 'B'
-    ret nz
+    jr nz,boot_name_allowed
 boot_b:
     inc hl
     ld a,(hl)
     cp 'o'
     jr z,boot_o1
     cp 'O'
-    ret nz
+    jr nz,boot_name_allowed
 boot_o1:
     inc hl
     ld a,(hl)
     cp 'o'
     jr z,boot_o2
     cp 'O'
-    ret nz
+    jr nz,boot_name_allowed
 boot_o2:
     inc hl
     ld a,(hl)
     cp 't'
     jr z,boot_dot
     cp 'T'
-    ret nz
+    jr nz,boot_name_allowed
 boot_dot:
     inc hl
     ld a,(hl)
     cp '.'
-    ret nz
+    jr nz,boot_name_allowed
     inc hl
     ld a,(hl)
     cp 'z'
     jr z,boot_z
     cp 'Z'
-    ret nz
+    jr nz,boot_name_allowed
 boot_z:
     inc hl
     ld a,(hl)
     cp 'x'
     jr z,boot_x
     cp 'X'
-    ret nz
+    jr nz,boot_name_allowed
 boot_x:
     inc hl
     ld a,(hl)
     or a
-    ret z
+    jr nz,boot_name_allowed
     scf
+    ret
+boot_name_allowed:
+    or a
     ret
 
 entry_invalid:

@@ -13,14 +13,9 @@ except ImportError:  # Direct execution from tools/.
     import spectrum_screen  # type: ignore[no-redef]
 
 
-WIDTH = 256
-HEIGHT = 192
-ARTWORK_WIDTH = 256
-ARTWORK_HEIGHT = 168
-ABOVE_BAR_HEIGHT = 168
-PROGRESS_X = 10
-PROGRESS_Y = 21
-PROGRESS_WIDTH = 13
+ARTWORK_HEIGHT = spectrum_screen.HEIGHT
+PANEL_X = spectrum_screen.INSTALLER_PANEL_X
+PANEL_WIDTH = spectrum_screen.INSTALLER_PANEL_WIDTH
 
 _GLYPHS = {
     " ": (0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00),
@@ -79,49 +74,25 @@ def _put_text(screen: bytearray, row: int, text: str, attr: int) -> None:
             screen[_bitmap_offset(row * 8 + line, col)] = bits << 1
 
 
-def _put_pixel(screen: bytearray, x: int, y: int) -> None:
-    screen[_bitmap_offset(y, x // 8)] |= 0x80 >> (x & 7)
-
-
-def _draw_empty_bar(screen: bytearray) -> None:
-    left = PROGRESS_X * 8
-    right = left + PROGRESS_WIDTH * 8 - 1
-    top = PROGRESS_Y * 8 + 5
-    bottom = top + 3
-    for x in range(left, right + 1):
-        _put_pixel(screen, x, top)
-        _put_pixel(screen, x, bottom)
-    for y in range(top + 1, bottom):
-        _put_pixel(screen, left, y)
-        _put_pixel(screen, right, y)
-
-
-def build_template(title: str = "APPLICATION") -> bytes:
+def build_template(title: str = "APPLICATION", placement: str = "bottom") -> bytes:
     title = title.strip().upper()
-    status = f"INSTALLING {title}"
-    if not title or len(status) > 32:
-        raise ValueError("title must produce an INSTALLING line of at most 32 characters")
+    label = f"{title} 256 X 192"
+    if not title or len(label) > 32:
+        raise ValueError("title must produce a template label of at most 32 characters")
 
     screen = bytearray(spectrum_screen.SCR_SIZE)
-    for row in range(21):
-        for col in range(32):
-            screen[6144 + row * 32 + col] = 0x41  # bright blue ink on black
-    for row in range(21, 24):
-        for col in range(32):
-            screen[6144 + row * 32 + col] = 0x4F  # bright white on blue
-
-    screen = bytearray(spectrum_screen.apply_progress_bar(
-        bytes(screen), PROGRESS_X, PROGRESS_Y, PROGRESS_WIDTH
-    ))
-    _put_text(screen, 8, "256 X 168 ARTWORK", 0x47)
-    _put_text(screen, 9, "REPLACE THIS AREA", 0x47)
-    _draw_empty_bar(screen)
-    _put_text(screen, 23, status, 0x47)
-    return bytes(screen)
+    screen[6144:] = bytes((0x41,)) * 768  # bright blue ink on black
+    _put_text(screen, 8, label, 0x47)
+    _put_text(screen, 9, "FULL SCREEN SOURCE", 0x47)
+    return spectrum_screen.installer_overlay(
+        bytes(screen), placement, status="INSTALLING"
+    )
 
 
-def write_template(output: Path, preview: Path | None, title: str) -> None:
-    screen = build_template(title)
+def write_template(
+    output: Path, preview: Path | None, title: str, placement: str = "bottom"
+) -> None:
+    screen = build_template(title, placement)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_bytes(screen)
     if preview is not None:

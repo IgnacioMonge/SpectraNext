@@ -44,6 +44,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--map", required=True)
     parser.add_argument("--bin", required=True)
+    parser.add_argument("--state-base", required=True, type=lambda v: int(v, 0))
+    parser.add_argument("--dir-scratch", required=True, type=lambda v: int(v, 0))
     args = parser.parse_args()
 
     map_text = Path(args.map).read_text(encoding="utf-8", errors="replace")
@@ -56,12 +58,12 @@ def main():
         require(0 <= start < end <= len(image), "%s artifact range invalid" % first)
         return image[start:end]
 
-    require(symbol(map_text, "_esx_handle") == 0x5B30,
-            "compatibility state moved from 0x5B30")
-    require(symbol(map_text, "_spxn_xfs_state_end") == 0x5B44,
-            "compatibility state no longer ends at 0x5B43")
-    require(symbol(map_text, "_spxn_xfs_dir_scratch") == 0x662B,
-            "directory scratch moved")
+    require(symbol(map_text, "_esx_handle") == args.state_base,
+            "compatibility state does not match the explicit fixture binding")
+    require(symbol(map_text, "_spxn_xfs_state_end") == args.state_base + 20,
+            "compatibility state has an unexpected size")
+    require(symbol(map_text, "_spxn_xfs_dir_scratch") == args.dir_scratch,
+            "directory scratch does not match the explicit fixture binding")
 
     ixcall = call_bytes(symbol(map_text, "_spxn_rom_ixcall"))
     regs = symbol(map_text, "_spxn_regs")

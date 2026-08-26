@@ -33,6 +33,8 @@ HEAP_BASE = 0x2C00
 CUR_SLOT = 0x3F6F
 MOUNT_FLAGS = 0x3F97
 INSTALLER_ADDR = 0x6000
+SPLIT_TAIL_BASE = 0x4000
+SPLIT_PRIMARY_SIZE = 0x10000 - 0x6C00
 LOG_BASE = 0x1000
 LOG_END = 0x2000
 LOG_STRIDE = 48
@@ -67,6 +69,8 @@ class MockFile:
     committed: bool = True
     capacity: int | None = None
     address: int | None = None
+    split_at: int | None = None
+    tail_address: int = SPLIT_TAIL_BASE
 
 
 @dataclass
@@ -178,6 +182,10 @@ def _pack_files(image: bytearray, files: list[MockFile]) -> None:
             flags |= 4
             if not entry.committed:
                 flags |= 8
+        if entry.split_at is not None:
+            if entry.address is None or not 0 < entry.split_at < len(entry.data):
+                raise HarnessError("split mock files need two non-empty explicit spans")
+            flags |= 0x10
         image[base + 25] = flags
         image[base + 26] = len(entry.data) & 0xFF
         image[base + 27] = len(entry.data) >> 8
@@ -185,7 +193,15 @@ def _pack_files(image: bytearray, files: list[MockFile]) -> None:
         image[base + 29] = capacity >> 8
         image[base + 30] = where & 0xFF
         image[base + 31] = where >> 8
-        image[where : where + len(entry.data)] = entry.data
+        if entry.split_at is None:
+            image[where : where + len(entry.data)] = entry.data
+        else:
+            image[where : where + entry.split_at] = entry.data[: entry.split_at]
+            image[
+                entry.tail_address : entry.tail_address
+                + len(entry.data)
+                - entry.split_at
+            ] = entry.data[entry.split_at :]
         if entry.address is None:
             cursor += capacity
 
@@ -199,11 +215,18 @@ def _decode_files(memory: bytes, count: int) -> list[MockFile]:
         flags = memory[base + 25]
         size = memory[base + 26] | (memory[base + 27] << 8)
         data_ptr = memory[base + 30] | (memory[base + 31] << 8)
+        if flags & 0x10:
+            primary = min(size, SPLIT_PRIMARY_SIZE)
+            data = bytes(memory[data_ptr : data_ptr + primary]) + bytes(
+                memory[SPLIT_TAIL_BASE : SPLIT_TAIL_BASE + size - primary]
+            )
+        else:
+            data = bytes(memory[data_ptr : data_ptr + size])
         files.append(
             MockFile(
                 name=name,
                 slot=memory[base + 24],
-                data=bytes(memory[data_ptr : data_ptr + size]),
+                data=data,
                 directory=bool(flags & 4),
                 committed=bool(flags & 2),
             )
@@ -257,6 +280,10 @@ def run_installer(
         mock, symbols = _assemble_mock(work)
         image = bytearray(0x10000)
         image[: len(mock)] = mock
+        end = INSTALLER_ADDR + len(installer)
+        if end > 0x10000:
+            raise HarnessError("installer image does not fit in RAM")
+        image[INSTALLER_ADDR:end] = installer
         _pack_files(image, files)
         image[symbols["harness_file_count"]] = len(files)
         image[CUR_SLOT] = start_slot
@@ -267,10 +294,6 @@ def run_installer(
             image[symbols[symbol]] = code or 1
         for slot in mounted:
             image[MOUNT_FLAGS + slot] = 1
-        end = INSTALLER_ADDR + len(installer)
-        if end > 0x10000:
-            raise HarnessError("installer image does not fit in RAM")
-        image[INSTALLER_ADDR:end] = installer
         source = work / "image.bin"
         source.write_bytes(bytes(image))
         output = work / "out.bin"

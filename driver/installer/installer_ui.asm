@@ -1,22 +1,26 @@
-; Pixel progress bar and centred Ikkle status line from the hardware-proven
-; 104x4 installer UI. Geometry follows PROGRESS_X / PROGRESS_Y / PROGRESS_WIDTH
-; character cells. The 4-pixel bar sits in two attribute rows; the status line
-; is the row below them. Artwork already at $4000 is not redrawn.
+; Fixed, centred 64x16 overlay. The source SCR remains untouched on disk;
+; runtime owns only these eight cells on the selected top/bottom two rows.
 
-defc BAR_ATTR0 = SCREEN_ATTR + PROGRESS_Y * 32 + PROGRESS_X
-defc BAR_ATTR1 = BAR_ATTR0 + 32
-defc STATUS_ROW = PROGRESS_Y + 2
+defc BAR_ATTR = SCREEN_ATTR + PROGRESS_Y * 32 + PROGRESS_X
+defc STATUS_ROW = PROGRESS_Y + 1
 defc STATUS_ATTR = SCREEN_ATTR + STATUS_ROW * 32
 defc BAR_PIXEL_Y = PROGRESS_Y * 8
-defc BAR_BITMAP = $4000 + ((BAR_PIXEL_Y & $07) * 256) + ((BAR_PIXEL_Y & $38) * 4) + ((BAR_PIXEL_Y & $C0) * 32) + PROGRESS_X
-defc BAR_FILL_Y = BAR_PIXEL_Y + 6
+defc BAR_CLEAR_BITMAP = $4000 + ((BAR_PIXEL_Y & $07) * 256) + ((BAR_PIXEL_Y & $38) * 4) + ((BAR_PIXEL_Y & $C0) * 32) + PROGRESS_X
+defc BAR_TOP_Y = BAR_PIXEL_Y + 2
+defc BAR_BITMAP = $4000 + ((BAR_TOP_Y & $07) * 256) + ((BAR_TOP_Y & $38) * 4) + ((BAR_TOP_Y & $C0) * 32) + PROGRESS_X
+defc BAR_BOTTOM_Y = BAR_TOP_Y + 3
+defc BAR_BOTTOM_BITMAP = $4000 + ((BAR_BOTTOM_Y & $07) * 256) + ((BAR_BOTTOM_Y & $38) * 4) + ((BAR_BOTTOM_Y & $C0) * 32) + PROGRESS_X
+defc BAR_FILL_Y = BAR_TOP_Y + 1
 defc BAR_FILL_BASE = $4000 + ((BAR_FILL_Y & $07) * 256) + ((BAR_FILL_Y & $38) * 4) + ((BAR_FILL_Y & $C0) * 32)
 defc STATUS_PIXEL_Y = STATUS_ROW * 8
 defc STATUS_BITMAP = $4000 + ((STATUS_PIXEL_Y & $07) * 256) + ((STATUS_PIXEL_Y & $38) * 4) + ((STATUS_PIXEL_Y & $C0) * 32)
-defc BAR_INK = $46
-defc STATUS_INK = $47
-defc BAR_INTERIOR = PROGRESS_WIDTH * 8 - 2
-defc BAR_START_X = PROGRESS_X * 8 + 1
+defc STATUS_TEXT_Y = STATUS_PIXEL_Y + 1
+defc STATUS_TEXT_BITMAP = $4000 + ((STATUS_TEXT_Y & $07) * 256) + ((STATUS_TEXT_Y & $38) * 4) + ((STATUS_TEXT_Y & $C0) * 32)
+defc UI_ATTR = $47
+defc BAR_INTERIOR = PROGRESS_WIDTH * 8 - 10
+defc BAR_START_X = PROGRESS_X * 8 + 5
+defc PANEL_NIBBLE_X = PROGRESS_X * 2
+defc PANEL_NIBBLE_WIDTH = PROGRESS_WIDTH * 2
 
 progress_step:
     ld a,(progress_step_no)
@@ -89,43 +93,28 @@ ui_init:
     ld (bar_pixels),a
     call ui_clear_bar
     call ui_clear_status
-    ld hl,BAR_ATTR0
+    ld hl,BAR_ATTR
     ld b,PROGRESS_WIDTH
-    ld a,BAR_INK
-ui_bar_attrs_0:
+    ld a,UI_ATTR
+ui_bar_attrs:
     ld (hl),a
     inc hl
-    djnz ui_bar_attrs_0
-    ld hl,BAR_ATTR1
-    ld b,PROGRESS_WIDTH
-ui_bar_attrs_1:
-    ld (hl),a
-    inc hl
-    djnz ui_bar_attrs_1
+    djnz ui_bar_attrs
     ld hl,BAR_BITMAP
-    ld a,h
-    add a,5
-    ld h,a
     call ui_bar_horizontal
-    ld hl,BAR_BITMAP
-    ld a,l
-    add a,32
-    ld l,a
+    ld hl,BAR_BOTTOM_BITMAP
     call ui_bar_horizontal
-    ld hl,BAR_BITMAP
-    ld a,h
-    add a,6
-    ld h,a
+    ld hl,BAR_FILL_BASE + PROGRESS_X
     ld b,2
 ui_bar_sides:
     ld a,(hl)
-    or $80
+    or $08
     ld (hl),a
     push hl
     ld de,PROGRESS_WIDTH - 1
     add hl,de
     ld a,(hl)
-    or $01
+    or $10
     ld (hl),a
     pop hl
     call pixel_down_hl
@@ -133,8 +122,8 @@ ui_bar_sides:
     ret
 
 ui_clear_bar:
-    ld hl,BAR_BITMAP
-    ld b,16
+    ld hl,BAR_CLEAR_BITMAP
+    ld b,8
 ui_clear_bar_scanline:
     push bc
     push hl
@@ -152,19 +141,22 @@ ui_clear_bar_pixels:
     ret
 
 ui_bar_horizontal:
-    ld b,PROGRESS_WIDTH
-ui_bar_horizontal_pixels:
+    ld (hl),$0F
+    inc hl
+    ld b,PROGRESS_WIDTH - 2
+ui_bar_horizontal_middle:
     ld (hl),$FF
     inc hl
-    djnz ui_bar_horizontal_pixels
+    djnz ui_bar_horizontal_middle
+    ld (hl),$F0
     ret
 
 ui_clear_status:
-    ld hl,STATUS_BITMAP
+    ld hl,STATUS_BITMAP + PROGRESS_X
     ld b,8
 ui_clear_status_scanline:
     push bc
-    ld c,32
+    ld c,PROGRESS_WIDTH
     xor a
 ui_clear_status_pixels:
     ld (hl),a
@@ -172,14 +164,14 @@ ui_clear_status_pixels:
     dec c
     jr nz,ui_clear_status_pixels
     ld a,l
-    sub 32
+    sub PROGRESS_WIDTH
     ld l,a
     inc h
     pop bc
     djnz ui_clear_status_scanline
-    ld hl,STATUS_ATTR
-    ld b,32
-    ld a,STATUS_INK
+    ld hl,STATUS_ATTR + PROGRESS_X
+    ld b,PROGRESS_WIDTH
+    ld a,UI_ATTR
 ui_clear_status_attrs:
     ld (hl),a
     inc hl
@@ -197,10 +189,10 @@ ui_status_count:
     inc b
     jr ui_status_count
 ui_status_centred:
-    ld a,64
+    ld a,PANEL_NIBBLE_WIDTH
     sub b
     srl a
-    add a,2
+    add a,PANEL_NIBBLE_X
     ld (ui_nibble),a
     call ui_clear_status
     pop hl
@@ -231,7 +223,7 @@ ui_draw_char:
     add hl,de
     push hl
     pop ix
-    ld hl,STATUS_BITMAP
+    ld hl,STATUS_TEXT_BITMAP
     ld a,(ui_nibble)
     srl a
     add a,l
@@ -336,12 +328,12 @@ ui_error_nibble:
     add a,'A'-'9'-1
     ret
 
-status_package:  defm "DOWNLOADING PACKAGE",0
-status_checking: defm "CHECKING INSTALLED VERSION",0
-status_current:  defm "ALREADY UP TO DATE",0
-status_cache:    defm "PREPARING INSTALLATION",0
-status_install:  defm "INSTALLING FILES",0
-status_cleanup:  defm "FINISHING INSTALLATION",0
+status_package:  defm "DOWNLOADING",0
+status_checking: defm "CHECKING VERSION",0
+status_current:  defm "UP TO DATE",0
+status_cache:    defm "PREPARING",0
+status_install:  defm "INSTALLING",0
+status_cleanup:  defm "FINISHING",0
 status_ready:    defm "READY",0
 status_error:    defm "ERROR X XX",0
 

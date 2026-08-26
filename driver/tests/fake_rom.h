@@ -34,5 +34,6 @@ void fake_rom_reset(int16_t detect);
 void fake_rom_expect(struct rom_step step);
 int  fake_rom_drained(void);
 int  fake_rom_position(void);
+void spxn_rom_error_set(uint8_t error);
 
 #endif

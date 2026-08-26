@@ -60,8 +60,15 @@ Before code changes, obtain and record:
 - the exact path globs allowed to change and the product paths that remain
   protected (rules, UI, session and protocol at minimum);
 - host, unchanged Classic and Spectranext build/test commands;
-- installer artwork, progress rectangle, version, firmware and installed files;
+- installer artwork, top/bottom information placement, version, firmware and
+  installed files;
 - the exact artifacts that will be exercised on hardware.
+
+Commit the complete port manifest unchanged on the local integration branch
+before creating the port branch/worktree. The manifest is the intake authority,
+not a port-side allowlist that may be widened after implementation starts.
+`check`, `run` and `handoff` compare the working copy with the copy committed on
+`repository.base` and fail if they differ.
 
 Recommended names are `port/<product-slug>-spectranext` and
 `<product-slug>-spectranext`, but repository topology is project-owned. The
@@ -84,8 +91,10 @@ paths are relative to the installer manifest. `artifacts[].path` is relative to
 the consumer root. Every report path supplied on the command line must also be
 inside that checkout. Declared artifacts use only `TAPE`, `OVLY`, `DATA`,
 `BOOT`, `MANIFEST`, `PKG`, `SCR` or `ZX` roles.
-Every installer input must appear in `artifacts` with the same path and role;
-the installer separately proves that `launch.tap` names one installed file.
+Every installer `files[]` payload must appear in `artifacts` with the same path
+and role; loading-screen and generated version-marker inputs are validated by
+the installer compiler but are not installed payload artifacts. The installer
+separately proves that `launch.tap` names one installed file.
 
 Change seams use normalized POSIX paths. `*` and `?` stay within one path
 segment; `**` may cross `/`; input backslashes are normalized to `/`.
@@ -179,7 +188,9 @@ SPXN_DEV port handoff packaging/spectranext/port.json \
 
 Handoff fails unless the worktree is clean, all required hardware cases are
 `PASS`, report commit and hashes still match, an upstream exists and local HEAD
-equals `origin/<declared-branch>`. The output records origin, branch, base/head
+equals `origin/<declared-branch>`. The local integration branch must also have a
+configured upstream and match that tracking ref exactly; the check is local and
+does not fetch. The output records origin, branch, base/head
 commits, the SpectraNext authority commit, minimum/tested firmware, artifact
 sizes/hashes and physical results.
 
@@ -195,11 +206,14 @@ Do not reorder `commit`, `run`, hardware validation and `push`: the reports bind
 the tested bytes to the exact consumer commit, while handoff proves that exact
 commit is available remotely. Because the integration branch is an ancestor of
 that commit, final integration is a fast-forward and does not create untested
-merged bytes. Retire the port branch after the project accepts that fast-forward.
+merged bytes. The pipeline stops at the handoff: fast-forwarding the integration
+branch and retiring its branch/worktree are explicit project-owned Git actions,
+not automated or verified by `port handoff`. Retire the port branch only after
+the project accepts and independently verifies that fast-forward.
 
 ### Stop rules
 
-- No installer work starts before artwork and progress geometry exist. Use the
+- No installer work starts before artwork and top/bottom placement exist. Use the
   generic compiler below; never fork or copy its runtime into a consumer.
 - A diff touching protected product code is not a port. Split an independently
   authorized product bug into another branch/commit or repair the seam.
@@ -449,30 +463,29 @@ publishable resource: reserved remote `boot.zx`, product-named installer code,
 `SPXI v1` package, compiled `.SCR`, `package.json` and `index.txt`. The preview
 is a local review artifact and is not added to the resource.
 
-Before installer work starts, obtain four explicit product inputs from the
-owner: the 256x192 PNG or 6912-byte SCR artwork, progress column `x`, progress
-row `y`, and progress `width`. Coordinates are 8x8 character cells on the
-32x24 screen and must satisfy `x + width <= 32`. Show the generated preview
-and get approval because the runtime owns and clears that rectangle.
+Before installer work starts, obtain two explicit product inputs from the
+owner: the artwork and whether installer information belongs at `top` or
+`bottom`. The overlay is otherwise fixed: centred, 64x16 pixels, black PAPER,
+bright-white INK, a 56x4 progress bar and the condensed Ikkle font embedded in
+the installer. Products do not choose coordinates, dimensions, colours or a
+font.
 
 Start new artwork from the canonical template instead of guessing its lower
 UI geometry:
 
 ```
 tools/dev installer-template build/installer-template.scr \
-  --preview build/installer-template.png --title APP
+  --preview build/installer-template.png --title APP --placement bottom
 ```
 
-The complete source remains a 256x192 PNG or a 6912-byte SCR. In the standard
-template, replace only the top 256x168-pixel artwork rectangle (character rows
-0-20): this is the exact space above the bar, not the complete screen size.
-The NetChess-proven progress geometry is `x=10`, `y=21`, `width=13` cells
-(104 pixels); it owns rows 21-22. Row 23 is cleared and redrawn with the current
-installer status: `DOWNLOADING PACKAGE`, `CHECKING INSTALLED VERSION`,
-`ALREADY UP TO DATE`, `PREPARING INSTALLATION`, `INSTALLING FILES`,
-`FINISHING INSTALLATION`, `READY`, or `ERROR X XX` (phase plus ROM error). If a product deliberately
-changes this geometry, its manifest coordinates and reviewed preview become
-the authority together.
+The artwork owns the complete 256x192 screen. A native 6912-byte SCR is copied
+byte-for-byte into the published resource: the compiler never clears its
+bitmap or changes colour, PAPER, INK, BRIGHT or FLASH attributes. The installer
+overlays its fixed panel only in live VRAM. `top` uses character rows 0-1;
+`bottom` uses rows 22-23. In both cases the panel occupies columns 12-19 and
+uses the same black/white attributes for the bar and status. Runtime statuses
+are `DOWNLOADING`, `CHECKING VERSION`, `UP TO DATE`, `PREPARING`, `INSTALLING`,
+`FINISHING`, `READY`, or `ERROR X XX`.
 
 For the physical installer case, emulate the Resource Index namespace even
 when the local transport is TNFS. From the consumer root, serve the generated
@@ -493,15 +506,15 @@ normal network mount for development assets; it is not the Resource Index
 installation context.
 
 PNG conversion is deterministic and uses only the Python standard library. It
-accepts non-interlaced 8-bit RGB, RGBA, grayscale and indexed PNG, requires
-exactly 256x192 pixels, quantizes each 8x8 attribute cell to Spectrum colours,
-and never sets FLASH. It does not resize silently. Native `.scr` input is
-preserved byte-for-byte except for the manifest-owned progress cells, which are
-cleared for the generic runtime. Review the generated preview because colour
-loss inside one Spectrum attribute cell is inherent, not a converter error.
+accepts non-interlaced 8-bit RGB, RGBA, grayscale and indexed PNG. Inputs that
+are not 256x192 are scaled proportionally by nearest neighbour, centred on a
+black 256x192 canvas and reported explicitly by the build. The result is then
+quantized per 8x8 Spectrum attribute cell and never sets FLASH. Native `.scr`
+input must be exactly 6912 bytes and is preserved byte-for-byte. The generated
+preview shows the runtime overlay without modifying the published SCR.
 
 The manifest owns only product data: an uppercase 1-8 character stem, version,
-minimum firmware, loading screen, progress-bar rectangle, launch TAP and the
+minimum firmware, loading screen, top/bottom placement, launch TAP and the
 immutable files installed beside it. Installed names are flat ASCII names of
 at most 15 bytes. The compiler rejects duplicate names, `boot.zx`, paths,
 missing launch payloads, `/CFG` targets by construction, oversized 16-bit
@@ -518,7 +531,7 @@ clean update instead of comparing as a false newer release.
 Each record carries a four-byte role, raw/packed sizes, absolute offset,
 CRC-16/CCITT, proven in-place delta, flags and a NUL-padded installed name. The
 host decodes every emitted stream and checks its CRC before assembling the
-resource. The generic Z80 runtime stays below its enforced 3,200-byte size cap,
+resource. The generic Z80 runtime stays below its enforced 3,072-byte size cap,
 validates the whole package and table before the first XFS mutation, then
 follows the two-phase installation rule above. No product name or file count is
 compiled into its logic.

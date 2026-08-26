@@ -1,4 +1,4 @@
-; Host-harness driver for adapters/sampleport_xfs.asm.
+; Host-harness driver for adapters/xfs_compat.asm.
 ;
 ; Replays the portable configuration-save transaction from docs/porting.md
 ; ("Creating persistent state") through the compatibility seam, against the
@@ -17,8 +17,10 @@ PUBLIC xfs_record
 PUBLIC xfs_test_mode
 
 EXTERN _esx_freplace
+EXTERN _esx_fopen
 EXTERN _esx_fwrite
 EXTERN _esx_fclose
+EXTERN _spxn_xfs_fseek
 EXTERN _esx_funlink
 EXTERN _esx_opendir
 EXTERN _esx_readdir
@@ -55,6 +57,10 @@ xfs_test_start:
     jp z,xfs_overlong_path_start
     cp 5
     jp z,xfs_readdir_guard_start
+    cp 6
+    jp z,xfs_failed_predecessor_close_start
+    cp 7
+    jp z,xfs_seek_start
     cp 4
     call z,xfs_guard_fill
     ld a,STAGE_DATA
@@ -197,20 +203,20 @@ xfs_overlong_path_start:
     call _esx_freplace
     ld a,(_esx_handle)
     or a
-    jr nz,fail
+    jp nz,fail
     call _spxn_rom_error
     ld a,l
     cp $15
-    jr nz,fail
+    jp nz,fail
     ld hl,_spxn_xfs_dir_scratch
     ld a,(hl)
     cp $A5
-    jr nz,fail
+    jp nz,fail
     ld de,255
     add hl,de
     ld a,(hl)
     cp $5A
-    jr nz,fail
+    jp nz,fail
     jp done
 
 xfs_readdir_guard_start:
@@ -219,12 +225,48 @@ xfs_readdir_guard_start:
     call _esx_opendir
     ld a,(_esx_handle)
     or a
-    jr z,fail
+    jp z,fail
     ld hl,xfs_record
     ld (_esx_buf),hl
     call _esx_readdir
     call xfs_guard_check
-    jr nz,fail
+    jp nz,fail
+    call _esx_fclose
+    ld a,l
+    or a
+    jp z,done
+    jp fail
+
+xfs_failed_predecessor_close_start:
+    ; A failed implicit close must block the next OPEN and retain the original
+    ; directory descriptor so an explicit retry still uses CLOSEDIR.
+    ld hl,cfg_dir
+    call _esx_opendir
+    ld a,(_esx_handle)
+    or a
+    jp z,fail
+    ld hl,cfg_path
+    call _esx_fopen
+    ld a,(_esx_handle)
+    or a
+    jp nz,fail
+    call _esx_fclose
+    ld a,l
+    or a
+    jp z,done
+    jp fail
+
+xfs_seek_start:
+    ld hl,cfg_path
+    call _esx_fopen
+    ld a,(_esx_handle)
+    or a
+    jp z,fail
+    ld hl,2
+    call _spxn_xfs_fseek
+    ld a,l
+    cp 1
+    jp nz,fail
     call _esx_fclose
     ld a,l
     or a

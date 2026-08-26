@@ -9,6 +9,7 @@ failed write or commit removes what the installer created.
 """
 
 from pathlib import Path
+import random
 import sys
 
 ROOT = Path(__file__).resolve().parent
@@ -61,7 +62,7 @@ def build_fixture() -> tuple[bytes, bytes, bytes, bytes]:
     )
     package, _ = installer_package.build_package(entries, VERSION)
     installer = build_installer.assemble_installer(
-        build_installer._config_text(package, PACKAGE_NAME, TEMP_NAME, (10, 21, 13)),
+        build_installer._config_text(package, "bottom"),
         build_installer._paths_text(PACKAGE_NAME, TEMP_NAME),
     )
     return installer, package, launcher, payload
@@ -69,6 +70,54 @@ def build_fixture() -> tuple[bytes, bytes, bytes, bytes]:
 
 def source(package: bytes) -> MockFile:
     return MockFile(PACKAGE_NAME, SOURCE_SLOT, package)
+
+
+def split_source(package: bytes) -> MockFile:
+    return MockFile(
+        PACKAGE_NAME,
+        SOURCE_SLOT,
+        package,
+        address=installer_package.COPY_BUFFER,
+        split_at=installer_package.SPLIT_PRIMARY_PACKAGE_SIZE,
+    )
+
+
+def build_split_fixture() -> tuple[bytes, bytes]:
+    launcher = build_installer.build_local_launcher(STEM, "DEMO.tap")
+    random_bytes = random.Random(0x53505849).randbytes
+    entries = (
+        installer_package.InputEntry(
+            "LOAD", LAUNCHER, launcher, installer_package.FLAG_LAUNCHER
+        ),
+        installer_package.InputEntry("DATA", "DEMO.A", random_bytes(19000)),
+        installer_package.InputEntry("DATA", "DEMO.B", random_bytes(19000)),
+        installer_package.InputEntry(
+            "VERS",
+            MARKER,
+            b"SPXV" + bytes(VERSION),
+            installer_package.FLAG_VERSION,
+        ),
+    )
+    package, _ = installer_package.build_package(entries, VERSION)
+    check(
+        len(package) > installer_package.PRIMARY_PACKAGE_SIZE,
+        "split fixture did not cross the primary staging boundary",
+    )
+    screen = bytes(6912)
+    packed_screen, _ = installer_package._compress_zx0(
+        "z88dk-zx0", screen, "DEMO.SCR"
+    )
+    installer_package.validate_split_staging(len(package), len(packed_screen))
+    installer = build_installer.assemble_installer(
+        build_installer._config_text(
+            package,
+            "bottom",
+            len(packed_screen),
+        ),
+        build_installer._paths_text(PACKAGE_NAME, TEMP_NAME),
+        screen=packed_screen,
+    )
+    return installer, package
 
 
 def assert_slot_discipline(result) -> None:
@@ -205,7 +254,7 @@ def case_update_in_place(
         MockFile(MARKER, 0, b"SPXV" + bytes(OLDER), capacity=0x0020),
         MockFile(LAUNCHER, 0, b"stale", capacity=0x0200),
         MockFile(DATA_NAME, 0, b"stale", capacity=0x0200),
-        MockFile("APPBOARD.CFG", 0, b"config state"),
+        MockFile("APP.CFG", 0, b"config state"),
     ]
     result = run_installer(installer, files, start_slot=SOURCE_SLOT)
     check(result.result_bc == 0, "update run reported failure")
@@ -228,7 +277,7 @@ def case_update_in_place(
         not [c for c in result.named("CHMOD") if c.de == XFS_COMMIT],
         "an update must not commit an existing flash path a second time",
     )
-    preserved = result.file("APPBOARD.CFG")
+    preserved = result.file("APP.CFG")
     check(
         preserved is not None and preserved.data == b"config state",
         "the update touched unrelated mutable state",
@@ -247,6 +296,30 @@ def case_write_failure(installer: bytes, package: bytes) -> None:
         or result.file(TEMP_NAME).name.startswith("(unlinked)"),
         "a failed write left the staging temporary behind",
     )
+
+
+def case_read_failure(installer: bytes, package: bytes) -> None:
+    result = run_installer(
+        installer, [source(package)], start_slot=SOURCE_SLOT, faults={"read": 1}
+    )
+    check(result.result_bc == 1, "failed package read reported success")
+    check(not result.named("WRITE"), "failed package read mutated XFS")
+
+
+def case_rollback_unlink_failure(installer: bytes, package: bytes) -> None:
+    result = run_installer(
+        installer,
+        [source(package)],
+        start_slot=SOURCE_SLOT,
+        faults={"write": 1, "unlink": 1},
+    )
+    check(result.result_bc == 1, "failed rollback unlink reported success")
+    unlinks = result.named("UNLINK")
+    check(len(unlinks) == 1 and unlinks[0].failed,
+          "rollback unlink fault was not exercised")
+    residue = result.file(TEMP_NAME)
+    check(residue is not None and not residue.committed,
+          "mock did not retain the expected uncommitted rollback residue")
 
 
 def case_commit_failure(installer: bytes, package: bytes) -> None:
@@ -298,18 +371,140 @@ def case_wrong_current_slot(installer: bytes, package: bytes) -> None:
         )
 
 
+def case_split_staging_executes_and_restores_screen() -> int:
+    installer, package = build_split_fixture()
+    result = run_installer(
+        installer,
+        [
+            split_source(package),
+            MockFile(MARKER, 0, b"SPXV" + bytes(VERSION)),
+        ],
+        start_slot=SOURCE_SLOT,
+    )
+    check(result.result_bc == 0, "split up-to-date run reported failure")
+    reads = [call for call in result.named("READ") if call.slot == SOURCE_SLOT]
+    check(sum(call.bc for call in reads) == len(package), "split package read was short")
+    check(
+        any(call.de == 0x4000 for call in reads),
+        "split package tail was not read into bitmap staging",
+    )
+    check(not result.named("WRITE"), "split up-to-date run wrote to XFS")
+    check(
+        result.memory[0x4000:0x4100] == bytes(0x100),
+        "split staging did not restore the supplied loading screen",
+    )
+    return len(package)
+
+
+def case_primary_boundary_does_not_enter_screen_staging() -> None:
+    """Exactly $9400 bytes end at $FFFF; only larger packages may spill."""
+    package = bytes(installer_package.PRIMARY_PACKAGE_SIZE)
+    installer = build_installer.assemble_installer(
+        build_installer._config_text(package, "bottom"),
+        build_installer._paths_text(PACKAGE_NAME, TEMP_NAME),
+    )
+    result = run_installer(
+        installer,
+        [
+            MockFile(
+                PACKAGE_NAME,
+                SOURCE_SLOT,
+                package,
+                address=installer_package.copy_buffer_for_package(len(package)),
+            )
+        ],
+        start_slot=SOURCE_SLOT,
+    )
+    check(result.result_bc == 1, "invalid boundary package was accepted")
+    reads = [call for call in result.named("READ") if call.slot == SOURCE_SLOT]
+    check(sum(call.bc for call in reads) == len(package), "boundary read was short")
+    check(
+        not any(
+            call.de < installer_package.copy_buffer_for_package(len(package))
+            for call in reads
+        ),
+        "exact primary boundary incorrectly entered screen staging",
+    )
+    check(not result.named("WRITE"), "invalid boundary package mutated XFS")
+
+
+def case_runtime_rejects_launcher_cardinality(package: bytes) -> None:
+    for label, record, flags in (
+        ("missing", 0, 0),
+        ("duplicate", 1, installer_package.FLAG_LAUNCHER),
+    ):
+        corrupt = bytearray(package)
+        corrupt[
+            installer_package.HEADER_SIZE
+            + record * installer_package.ENTRY_SIZE
+            + 14
+        ] = flags
+        candidate = bytes(corrupt)
+        installer = build_installer.assemble_installer(
+            build_installer._config_text(candidate, "bottom"),
+            build_installer._paths_text(PACKAGE_NAME, TEMP_NAME),
+        )
+        result = run_installer(
+            installer, [source(candidate)], start_slot=SOURCE_SLOT
+        )
+        check(result.result_bc == 1, f"runtime accepted {label} launcher")
+        check(not result.named("WRITE"), f"{label} launcher mutated XFS")
+
+
+def case_runtime_reserves_only_exact_boot_name(package: bytes) -> None:
+    name_offset = (
+        installer_package.HEADER_SIZE + installer_package.ENTRY_SIZE + 16
+    )
+    length_offset = name_offset - 1
+    for name, accepted in (
+        ("boot.zx", False),
+        ("BOOT.ZX", False),
+        ("A.ZX", True),
+        ("1GAME", True),
+        ("BOOT.ZXY", True),
+    ):
+        candidate = bytearray(package)
+        encoded = name.encode("ascii")
+        candidate[length_offset] = len(encoded)
+        candidate[name_offset : name_offset + 16] = encoded.ljust(16, b"\0")
+        candidate = bytes(candidate)
+        installer = build_installer.assemble_installer(
+            build_installer._config_text(candidate, "bottom"),
+            build_installer._paths_text(PACKAGE_NAME, TEMP_NAME),
+        )
+        result = run_installer(
+            installer, [source(candidate)], start_slot=SOURCE_SLOT
+        )
+        if accepted:
+            check(result.result_bc == 0, f"runtime rejected legal name {name}")
+            installed = result.file(name)
+            check(installed is not None and not installed.name.startswith("(unlinked)"),
+                  f"runtime did not install legal name {name}")
+        else:
+            check(result.result_bc == 1, f"runtime accepted reserved name {name}")
+            check(not result.named("WRITE"),
+                  f"reserved name {name} mutated XFS")
+
+
 def main() -> int:
     installer, package, launcher, payload = build_fixture()
     case_fresh_install(installer, package, launcher, payload)
     case_already_current(installer, package, launcher, payload)
     case_update_in_place(installer, package, launcher, payload)
     case_write_failure(installer, package)
+    case_read_failure(installer, package)
+    case_rollback_unlink_failure(installer, package)
     case_commit_failure(installer, package)
     case_late_commit_failure_has_no_current_marker(installer, package)
     case_wrong_current_slot(installer, package)
+    case_runtime_rejects_launcher_cardinality(package)
+    case_runtime_reserves_only_exact_boot_name(package)
+    case_primary_boundary_does_not_enter_screen_staging()
+    split_size = case_split_staging_executes_and_restores_screen()
     print(
         "SPXI installer emulated-ROM gate: PASS "
-        f"({len(installer)} byte runtime, {len(package)} byte package)"
+        f"({len(installer)} byte runtime, {len(package)} byte package, "
+        f"{split_size} byte split package)"
     )
     return 0
 

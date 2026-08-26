@@ -12,7 +12,8 @@
 ; first 24 bytes at HL, then the ROM result) so the host can assert on
 ; registers, carry, mount point, paths and call order.
 ;
-; The file table and the installer image come from a generated harness_data.asm.
+; Python injects the file table and installer image directly into the 64K test
+; image before execution; no generated assembly fixture is involved.
 
 defc CUR_SLOT     = $3F6F
 defc MOUNT_FLAGS  = $3F97
@@ -418,6 +419,7 @@ alloc_fd_free:
     ld (ix+2),h
     ld (ix+3),0
     ld (ix+4),0
+    ld (ix+5),0
     ld a,c
     or a
     ret
@@ -487,11 +489,6 @@ do_open_create:
     jp c,finish_err
     jr do_open_ready
 do_open_have:
-    ld a,(sv_flags+1)
-    and $04                       ; O_EXCL
-    jr z,do_open_truncate
-    ld a,ERR_EXIST
-    jp finish_err
 do_open_truncate:
     ld a,(sv_flags+1)
     and $02                       ; O_TRUNC
@@ -501,6 +498,7 @@ do_open_truncate:
 do_open_ready:
     call alloc_fd
     jp c,finish_err
+    ld (ix+5),1                    ; file namespace
     jp finish_ok
 
 do_vclose:
@@ -510,13 +508,26 @@ do_vclose:
     ld a,(sv_a)
     call find_fd
     jp c,finish_err
+    ld a,(ix+5)
+    cp 1
+    jr nz,do_vclose_bad_kind
     ld (ix+0),0
     xor a
     jp finish_ok
+do_vclose_bad_kind:
+    ld a,ERR_BADF
+    jp finish_err
 
 do_read:
+    ld hl,fault_read
+    call fault_hit
+    jp c,finish_err
+    ld a,(sv_a)
     call find_fd
     jp c,finish_err
+    ld a,(ix+5)
+    cp 1
+    jp nz,do_read_bad_kind
     call fd_entry
     ld l,(iy+26)
     ld h,(iy+27)
@@ -540,11 +551,31 @@ do_read_go:
     ld a,b
     or c
     jr z,do_read_none
+    ld e,(ix+3)
+    ld d,(ix+4)
+    bit 4,(iy+25)
+    jr z,do_read_linear
+    ld h,d
+    ld l,e
+    ld de,$9400
+    or a
+    sbc hl,de
+    jr c,do_read_split_primary
+    ld de,$4000
+    add hl,de
+    jr do_read_source_ready
+do_read_split_primary:
     ld l,(iy+30)
     ld h,(iy+31)
     ld e,(ix+3)
     ld d,(ix+4)
     add hl,de
+    jr do_read_source_ready
+do_read_linear:
+    ld l,(iy+30)
+    ld h,(iy+31)
+    add hl,de
+do_read_source_ready:
     ld de,(sv_de)                 ; READ takes the buffer in DE
     ldir
     ld bc,(sv_bc)
@@ -559,6 +590,9 @@ do_read_none:
     ld bc,0
     xor a
     jp finish_ok
+do_read_bad_kind:
+    ld a,ERR_BADF
+    jp finish_err
 
 do_write:
     ld hl,fault_write
@@ -570,6 +604,9 @@ do_write_start:
     ld a,(sv_a)
     call find_fd
     jp c,finish_err
+    ld a,(ix+5)
+    cp 1
+    jr nz,do_write_bad_kind
     call fd_entry
     ld bc,(sv_bc)
     ld a,b
@@ -614,12 +651,18 @@ do_write_done:
     ld bc,(sv_bc)
     xor a
     jp finish_ok
+do_write_bad_kind:
+    ld a,ERR_BADF
+    jp finish_err
 
 do_lseek:
     ld (sv_seek),hl
     ld a,(sv_a)
     call find_fd
     jp c,finish_err
+    ld a,(ix+5)
+    cp 1
+    jr nz,do_lseek_bad_kind
     call fd_entry
     ld a,(sv_bc)                  ; C = whence
     or a
@@ -650,8 +693,15 @@ do_lseek_store:
     ld de,0
     xor a
     jp finish_ok
+do_lseek_bad_kind:
+    ld a,ERR_BADF
+    jp finish_err
 
 do_unlink:
+    ld hl,fault_unlink
+    call fault_hit
+    jp c,finish_err
+    ld hl,(sv_hl)
     call find_file
     jp c,finish_err
     ld (ix+25),0
@@ -712,6 +762,7 @@ do_opendir:
     jr z,do_opendir_notdir
     call alloc_fd
     jp c,finish_err
+    ld (ix+5),2                    ; directory namespace
     jp finish_ok
 do_opendir_notdir:
     ld a,ERR_NOENT
@@ -721,6 +772,9 @@ do_readdir:
     ld a,(sv_a)
     call find_fd
     jp c,finish_err
+    ld a,(ix+5)
+    cp 2
+    jp nz,do_readdir_bad_kind
     push ix
     pop hl
     ld (readdir_fd),hl
@@ -806,13 +860,26 @@ do_readdir_copy_byte:
 do_readdir_eof:
     ld a,ERR_EOF
     jp finish_err
+do_readdir_bad_kind:
+    ld a,ERR_BADF
+    jp finish_err
 
 do_closedir:
+    ld hl,fault_closedir
+    call fault_hit
+    jp c,finish_err
+    ld a,(sv_a)
     call find_fd
     jp c,finish_err
+    ld a,(ix+5)
+    cp 2
+    jr nz,do_closedir_bad_kind
     ld (ix+0),0
     xor a
     jp finish_ok
+do_closedir_bad_kind:
+    ld a,ERR_BADF
+    jp finish_err
 
 do_unsupported:
     ld a,ERR_NOSYS
@@ -926,8 +993,11 @@ sv_seek:       defw 0
 sv_iy:         defw 0
 fault_open:    defb 0
 fault_opendir: defb 0
+fault_read:    defb 0
 fault_write:   defb 0
 fault_close:   defb 0
+fault_closedir:defb 0
+fault_unlink:  defb 0
 fault_chmod:   defb 0
 log_ptr:       defw 0
 log_last:      defw 0
@@ -953,8 +1023,11 @@ defc harness_file_count = file_count
 defc harness_heap_ptr = heap_ptr
 defc harness_fault_open = fault_open
 defc harness_fault_opendir = fault_opendir
+defc harness_fault_read = fault_read
 defc harness_fault_write = fault_write
 defc harness_fault_close = fault_close
+defc harness_fault_closedir = fault_closedir
+defc harness_fault_unlink = fault_unlink
 defc harness_fault_chmod = fault_chmod
 
 ; ------------------------------------------------------------ jump table

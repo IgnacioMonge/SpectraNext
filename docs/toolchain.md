@@ -40,7 +40,7 @@ first and falls back to `py -3`.
 | `installer MANIFEST OUTPUT` | Compile a generic application installer, loading screen and publishable HTTPS resource. |
 | `build-accept` | Run host tests, both TAP builds, and static gates for the separate unsafe `ACCEPT` diagnostic. |
 | `build-accept-data` | Build and gate the bounded accepted-fd Q→R validation TAP. |
-| `deploy PATH` | Atomically copy a build to `serve/app.tap`, regenerate `serve/index.txt`, and copy to FuseX RAMFS when found. |
+| `deploy PATH` | Atomically copy a build to a selected serve root (default `serve/`), regenerate its `index.txt`, and copy to FuseX RAMFS when found. |
 | `tnfs` | Serve `serve/` read-write over UDP 16384. |
 | `probe` | Mount, list, write and delete against a running TNFS daemon. |
 | `http` | Serve `serve/` read-only over TCP 8000. |
@@ -77,7 +77,8 @@ non-standard installations without editing a script or document:
 | `FUSEX_EXE` | Explicit custom FuseX executable; the repo-local pinned copy is the default. |
 | `FUSEX_RAMFS` | Explicit custom directory for deploy copies; repo-local profile RAMFS is the default. |
 
-Every command also accepts the relevant `--ip`, `--exe`, or `--ramfs` option
+Every command also accepts the relevant `--ip`, `--exe`, `--ramfs`, or deploy
+`--root` option
 for a one-off override.
 
 ## SDK and build prerequisites
@@ -134,6 +135,8 @@ Deploy any TAP under the stable served name `app.tap`:
 tools/dev deploy driver/build/proof.tap
 ```
 
+Use `--root PATH` when a consumer owns a separate served tree; this prevents
+one product deployment from sharing or overwriting the cartridge proof index.
 The deploy command validates that `--name` is one portable filename, replaces
 the served file atomically, regenerates the HTTP filesystem's `index.txt`,
 prints the SHA-256, and copies it to an existing FuseX RAMFS when one is
@@ -307,7 +310,8 @@ ignored `tools/fusex/` tree. It does not run the installer or use the global
 FuseX installation. On macOS or Linux, supply a platform-native build through
 `FUSEX_EXE` until a local bootstrap is available.
 
-Every normal launch resets the repo-private mutable `spectranet.rom`, disables
+On Windows, every normal launch resets the repo-private mutable
+`spectranet.rom`, disables
 the Launcher's direct jump into Resource Index on that disposable copy, forces
 `autoload=0` and `autosavesettings=0`, and removes any stale `tapefile` from
 the repo-private `fuse.cfg`. This prevents an interactive close from poisoning
@@ -317,7 +321,8 @@ parse the ROM configuration and fail unless slot 0 is
 `xfs://ram/` and autoboot is absent or zero. This is the binding start state:
 the Launcher menu runs; Resource Index does not. The private XFS directory is
 `tools/fusex/1.8.0-fusex-0.7/profile/xfs/`; no user-global FuseX ROM or XFS
-state participates.
+state participates. The macOS/Linux interactive launcher does not yet provide
+the equivalent private-profile guarantee and requires an explicit `FUSEX_EXE`.
 
 Launch the interactive emulator only when a person explicitly wants it:
 
@@ -338,8 +343,9 @@ tools/dev fusex-test build/application-test.tap \
   --expect "SESSION PASS" --reject "FAIL" --timeout 45
 ```
 
-If the pinned local distribution is absent, this command bootstraps it first.
-The runner then creates a fresh temporary profile, pins Classic 48K and 100%
+On Windows, if the pinned local distribution is absent, this command bootstraps
+it first. The runner then creates a fresh temporary profile, pins Classic 48K
+and 100%
 speed, and uses a temporary XFS `boot.zx` to mount and load the TAP after cart
 startup; this avoids FuseX consuming tape autoload during its known Index/boot
 sequence. It captures stdout/stderr, terminates a
@@ -347,6 +353,10 @@ TAP that deliberately sits after its verdict, and exits non-zero for missing
 expected text, rejected text or an early FuseX failure. Default verdicts are
 expected `PASS` and rejected `FAIL`. There is no external UI automation or
 persisted emulator state in this path.
+
+Until the private profile/TAP bootstrap has a verified native implementation,
+`fusex-test` fails closed on macOS and Linux instead of launching a test it
+cannot execute.
 
 FuseX emulates real sockets, DNS, TLS on 443, XFS, HTTP(S) mounts, stdout, and
 the GDB link. Its Wi-Fi operations are stubs, and TNFS mounts are unsupported.

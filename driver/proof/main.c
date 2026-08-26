@@ -196,6 +196,7 @@ static uint8_t save_register_dump(const uint8_t *pre, const uint8_t *live)
     int16_t n1;
     int16_t n2;
 
+    if (spxf_select_slot(0) != SPXN_OK) return 0;
     (void)spxf_unlink(name);
     fd = spxf_open_raw(name, SPXF_WRONLY | SPXF_CREAT | SPXF_TRUNC);
     if (fd < 0) return 0;

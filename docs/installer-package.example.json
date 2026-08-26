@@ -7,11 +7,7 @@
   "minimum_firmware": "0.9-6fc153a3",
   "screen": {
     "source": "../assets/loading.png",
-    "progress": {
-      "x": 4,
-      "y": 21,
-      "width": 24
-    }
+    "placement": "bottom"
   },
   "launch": {
     "tap": "APP.tap"

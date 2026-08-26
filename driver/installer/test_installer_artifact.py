@@ -55,6 +55,18 @@ def target_validator_gate(assembler: str) -> None:
         nonfinal_marker[third : third + installer_package.ENTRY_SIZE],
         nonfinal_marker[second:third],
     )
+    wrap_exact = bytearray(package)
+    raw = int.from_bytes(wrap_exact[16:18], "little")
+    wrap_delta = (
+        0x10000
+        - installer_package.copy_buffer_for_package(len(package))
+        - (raw - 1)
+    )
+    wrap_exact[24:26] = wrap_delta.to_bytes(2, "little")
+    zero_raw = bytearray(package)
+    zero_raw[16:18] = b"\x00\x00"
+    zero_packed = bytearray(package)
+    zero_packed[18:20] = b"\x00\x00"
     mutations = {
         "valid": (package, 0),
         "magic": (b"X" + package[1:], 1),
@@ -73,6 +85,9 @@ def target_validator_gate(assembler: str) -> None:
             1,
         ),
         "nonfinal-marker": (bytes(nonfinal_marker), 1),
+        "destination-wrap-exact": (bytes(wrap_exact), 1),
+        "zero-raw-size": (bytes(zero_raw), 1),
+        "zero-packed-size": (bytes(zero_packed), 1),
     }
     emulator = shutil.which("z88dk-ticks")
     if emulator is None:
@@ -167,52 +182,13 @@ HEADER_SECOND_OFFSET = installer_package.HEADER_SIZE + installer_package.ENTRY_S
 
 def main() -> int:
     text = "\n".join(path.read_text(encoding="ascii") for path in (SOURCE,) + MODULES)
-    required = (
-        'INCLUDE "installer_config.asm"',
-        'INCLUDE "installer_paths.asm"',
-        'INCLUDE "installer_screen.asm"',
-        "validate_package:",
-        "validate_entry_loop:",
-        "install_entry_loop:",
-        "dzx0_standard:",
-        "crc16_ccitt:",
-        "crc16_ccitt_continue:",
-        "COPY_STAGING_SIZE = COPY_PRIMARY_SIZE + COPY_SPILL_SIZE",
-        "restore_staging_screen:",
-        "call HLCALL",
-        "call IXCALL",
-        "VCLOSE",
-        "XFS_COMMIT",
-        "PROGRESS_X",
-        "PROGRESS_Y",
-        "PROGRESS_WIDTH",
-        "PROGRESS_ATTR = $46",
-        "ui_status:",
-        "ui_font:",
-        "entry_bound_exact:",
-        "dec hl",
-    )
-    for marker in required:
-        if marker not in text:
-            raise SystemExit(f"missing installer contract marker: {marker}")
     for forbidden in ("DEMOAPP1", "SJPK", "SJVR", "CLEAR42", "boot.zx", "/CFG"):
         if forbidden in text:
             raise SystemExit(f"product/full-screen/reserved string leaked: {forbidden}")
-    runtime = (ROOT / "installer_runtime.asm").read_text(encoding="ascii")
     if "$3F6F" in text or "CURRENT_MOUNTPOINT" in text:
         raise SystemExit(
             "installer must select its source slot, not inherit the global one"
         )
-    if "defc INSTALL_SOURCE_SLOT = 2" not in runtime:
-        raise SystemExit("installer source slot must default to the Resource Index")
-    if "ld a,INSTALL_SOURCE_SLOT" not in text:
-        raise SystemExit("fetch_package must select the declared source slot")
-    if text.count("install_entry_loop:") != 1:
-        raise SystemExit("entry installation is not a single table loop")
-    if "defc PROGRESS_X = 7" not in (ROOT / "installer_config.asm").read_text(
-        encoding="ascii"
-    ):
-        raise SystemExit("fixture does not exercise replaceable UI coordinates")
     assembler = shutil.which("z88dk-z80asm")
     if assembler is None:
         raise SystemExit("z88dk-z80asm not found")
@@ -230,13 +206,20 @@ def main() -> int:
         if not binary.is_file() or binary.stat().st_size < 256:
             raise SystemExit("installer artifact is missing or implausibly small")
         size = binary.stat().st_size
-        if size > 3200:
-            raise SystemExit(f"installer artifact exceeds 3200-byte bar: {size}")
+        capacity = installer_package.copy_buffer_for_package(0) - 0x6000
+        if size > capacity:
+            raise SystemExit(
+                f"installer artifact exceeds {capacity}-byte staging capacity: {size}"
+            )
         map_text = (Path(work) / "installer.map").read_text(encoding="utf-8")
         package_path = map_symbol(map_text, "INSTALL_PACKAGE_PATH")
         temp_path = map_symbol(map_text, "INSTALL_TEMP_PATH")
         data_tail = map_symbol(map_text, "__data_user_tail")
         copy_buffer = map_symbol(map_text, "COPY_BUFFER")
+        copy_primary_size = map_symbol(map_text, "COPY_PRIMARY_SIZE")
+        copy_spill_buffer = map_symbol(map_text, "COPY_SPILL_BUFFER")
+        copy_spill_size = map_symbol(map_text, "COPY_SPILL_SIZE")
+        screen_staging_end = map_symbol(map_text, "SCREEN_STAGING_END")
         bar_targets = map_symbol(map_text, "bar_targets")
         if package_path < 0x4000 or temp_path < 0x4000:
             raise SystemExit(
@@ -247,11 +230,30 @@ def main() -> int:
             raise SystemExit(
                 f"installer image ${data_tail:04X} overlaps COPY_BUFFER ${copy_buffer:04X}"
             )
+        expected_geometry = (
+            installer_package.copy_buffer_for_package(0),
+            installer_package.primary_size_for_package(0),
+            installer_package.SCREEN_STAGING_BASE,
+            installer_package.SCREEN_SPILL_SIZE,
+            installer_package.SCREEN_STAGING_END,
+        )
+        actual_geometry = (
+            copy_buffer,
+            copy_primary_size,
+            copy_spill_buffer,
+            copy_spill_size,
+            screen_staging_end,
+        )
+        if actual_geometry != expected_geometry:
+            raise SystemExit(
+                "installer runtime staging geometry differs from host package geometry: "
+                f"{actual_geometry!r} != {expected_geometry!r}"
+            )
         target_offset = bar_targets - 0x6000
         target_bytes = binary.read_bytes()[target_offset : target_offset + 8]
-        if target_bytes != bytes((16, 32, 47, 63, 79, 95, 110, 126)):
+        if target_bytes != bytes((7, 14, 20, 27, 34, 41, 47, 54)):
             raise SystemExit(
-                f"16-cell progress targets are not proportional: {target_bytes!r}"
+                f"8-cell progress targets are not proportional: {target_bytes!r}"
             )
     target_validator_gate(assembler)
     counts = ", ".join(

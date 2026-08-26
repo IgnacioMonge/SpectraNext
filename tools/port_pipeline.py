@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
@@ -40,13 +41,19 @@ BASE_HARDWARE_CASES = (
     "launch",
 )
 BASE_CHECK_STAGES = ("host", "classic", "spectranext")
-CAPABILITY_CHECK_STAGES = (
-    "configuration",
-    "mutable_storage",
-    "network",
-    "clock",
-)
-SCRIPT_SUFFIXES = {".bat", ".cmd", ".ps1", ".py", ".sh"}
+CAPABILITY_HARDWARE_CASES = {
+    "configuration": (
+        "configuration-save",
+        "configuration-power-cycle",
+        "update-preserves-configuration",
+    ),
+    "mutable_storage": ("storage-save-load", "storage-power-cycle"),
+    "network": ("two-instance-session",),
+    "clock": ("clock-source",),
+}
+CAPABILITY_CHECK_STAGES = tuple(CAPABILITY_HARDWARE_CASES)
+SCRIPT_SUFFIXES = {".bat", ".cmd", ".mk", ".ps1", ".py", ".sh"}
+SCRIPT_NAMES = {"makefile", "gnumakefile"}
 DIRECT_FUSEX_RE = re.compile(
     r"(?<![0-9a-z_.-])(?:fuse|fusex)(?:\.exe)?(?![0-9a-z_.-])",
     re.IGNORECASE,
@@ -75,6 +82,15 @@ class PortSpec:
     @property
     def repository(self) -> dict[str, str]:
         return self.raw["repository"]
+
+
+@dataclass(frozen=True)
+class GateRun:
+    commands: list[dict[str, object]]
+    _token: object
+
+
+_GATE_RUN_TOKEN = object()
 
 
 def _object(value: object, name: str, keys: set[str]) -> dict[str, Any]:
@@ -197,7 +213,7 @@ def load_manifest(path: Path) -> PortSpec:
     capabilities = _object(
         raw["capabilities"],
         "capabilities",
-        {"network", "configuration", "mutable_storage", "clock"},
+        set(CAPABILITY_CHECK_STAGES),
     )
     if not all(type(value) is bool for value in capabilities.values()):
         raise PortError("capabilities values must be booleans")
@@ -239,8 +255,12 @@ def load_manifest(path: Path) -> PortSpec:
     allowed = _strings(raw["allowed_changes"], "allowed_changes", nonempty=True)
     protected = _strings(raw["protected_changes"], "protected_changes", nonempty=True)
     normalized_allowed = [pattern.replace("\\", "/") for pattern in allowed]
-    if any(pattern in {"*", "**", "**/*"} for pattern in normalized_allowed):
-        raise PortError("allowed_changes may not allow the whole repository")
+    for pattern in normalized_allowed:
+        parts = pattern.split("/")
+        if pattern in {"*", "**", "**/*"} or (
+            "**" in parts and set(parts) <= {"*", "**"}
+        ):
+            raise PortError("allowed_changes may not allow the whole repository")
     for pattern in allowed + protected:
         _glob_regex(pattern)
     required_stages = set(BASE_CHECK_STAGES)
@@ -312,27 +332,11 @@ def load_manifest(path: Path) -> PortSpec:
     )
 
 
-def _git(spec: PortSpec, *args: str) -> str:
+def _run_git(root: Path, label: str, *args: str) -> str:
     try:
         result = subprocess.run(
             ("git", *args),
-            cwd=spec.repo,
-            capture_output=True,
-            text=True,
-            errors="replace",
-            check=True,
-        )
-    except (OSError, subprocess.CalledProcessError) as error:
-        detail = getattr(error, "stderr", "") or str(error)
-        raise PortError(f"git {' '.join(args)} failed: {detail.strip()}") from error
-    return result.stdout.strip()
-
-
-def _authority_git(*args: str) -> str:
-    try:
-        result = subprocess.run(
-            ("git", *args),
-            cwd=AUTHORITY_ROOT,
+            cwd=root,
             capture_output=True,
             text=True,
             errors="replace",
@@ -341,9 +345,17 @@ def _authority_git(*args: str) -> str:
     except (OSError, subprocess.CalledProcessError) as error:
         detail = getattr(error, "stderr", "") or str(error)
         raise PortError(
-            f"SpectraNext git {' '.join(args)} failed: {detail.strip()}"
+            f"{label}git {' '.join(args)} failed: {detail.strip()}"
         ) from error
     return result.stdout.strip()
+
+
+def _git(spec: PortSpec, *args: str) -> str:
+    return _run_git(spec.repo, "", *args)
+
+
+def _authority_git(*args: str) -> str:
+    return _run_git(AUTHORITY_ROOT, "SpectraNext ", *args)
 
 
 def authority_commit(*, require_clean: bool = False) -> str:
@@ -396,6 +408,27 @@ def changed_paths(spec: PortSpec) -> list[str]:
     return sorted(set(filter(None, tracked + untracked)))
 
 
+def validate_manifest_authority(spec: PortSpec) -> None:
+    """Bind the complete port contract to the copy committed on the base branch."""
+    try:
+        relative = spec.manifest.relative_to(spec.repo).as_posix()
+    except ValueError as error:
+        raise PortError("port manifest must stay inside the consumer") from error
+    base = spec.repository["base"]
+    try:
+        raw = json.loads(_git(spec, "show", f"{base}:{relative}"))
+    except (PortError, json.JSONDecodeError) as error:
+        raise PortError(
+            "port manifest must be committed unchanged on the integration "
+            "base before creating the port branch"
+        ) from error
+    if raw != spec.raw:
+        raise PortError(
+            "port manifest differs from the integration-base authority; "
+            "change the intake contract on the base before port work"
+        )
+
+
 def validate_integration_base(spec: PortSpec) -> str:
     """Bind the port to the live local branch it will eventually join."""
     base = spec.repository["base"]
@@ -427,6 +460,7 @@ def validate_seam(spec: PortSpec) -> list[str]:
             f"worktree directory must be {spec.repository['worktree']!r}, got {spec.repo.name!r}"
         )
     validate_integration_base(spec)
+    validate_manifest_authority(spec)
     paths = changed_paths(spec)
     protected = [
         path for path in paths if _matches(path, spec.raw["protected_changes"])
@@ -442,12 +476,14 @@ def validate_seam(spec: PortSpec) -> list[str]:
         )
     for path in paths:
         candidate = spec.repo / path
-        if candidate.suffix.casefold() not in SCRIPT_SUFFIXES or not candidate.is_file():
+        if (
+            candidate.suffix.casefold() not in SCRIPT_SUFFIXES
+            and candidate.name.casefold() not in SCRIPT_NAMES
+        ) or not candidate.is_file():
             continue
         text = candidate.read_text(encoding="utf-8", errors="replace").casefold()
         direct_fusex = (
-            "fuse.exe" in text
-            or "fusex.exe" in text
+            DIRECT_FUSEX_RE.search(text) is not None
             or ("--auto-load" in text and "--tape" in text)
         )
         if direct_fusex:
@@ -458,30 +494,19 @@ def validate_seam(spec: PortSpec) -> list[str]:
     return paths
 
 
+def _require_clean_seam(spec: PortSpec, error: str) -> None:
+    validate_seam(spec)
+    if _git(spec, "status", "--porcelain"):
+        raise PortError(error)
+
+
 def _package_entries(package: bytes) -> tuple[tuple[str, str, bytes, int], ...]:
     try:
-        installer_package.validate_package(package)
-        count = package[5]
-        entries: list[tuple[str, str, bytes, int]] = []
-        for index in range(count):
-            start = installer_package.HEADER_SIZE + index * installer_package.ENTRY_SIZE
-            record = package[start : start + installer_package.ENTRY_SIZE]
-            name_length = record[15]
-            name = record[16 : 16 + name_length].decode("ascii")
-            offset = int.from_bytes(record[8:10], "little")
-            packed_size = int.from_bytes(record[6:8], "little")
-            entries.append(
-                (
-                    record[:4].decode("ascii"),
-                    name,
-                    installer_package.decompress_zx0(
-                        package[offset : offset + packed_size]
-                    ),
-                    record[14],
-                )
-            )
-        return tuple(entries)
-    except (installer_package.PackageError, UnicodeDecodeError) as error:
+        return tuple(
+            (entry.role, entry.name, entry.data, entry.flags)
+            for entry in installer_package.decode_package(package)
+        )
+    except installer_package.PackageError as error:
         raise PortError(f"invalid generated installer package: {error}") from error
 
 
@@ -568,27 +593,33 @@ def validate_resource_identity(spec: PortSpec, output: Path | None = None) -> No
 def required_hardware_cases(spec: PortSpec) -> list[str]:
     cases = list(BASE_HARDWARE_CASES)
     capabilities = spec.raw["capabilities"]
-    if capabilities["configuration"]:
-        cases.extend(
-            (
-                "configuration-save",
-                "configuration-power-cycle",
-                "update-preserves-configuration",
-            )
-        )
-    if capabilities["mutable_storage"]:
-        cases.extend(("storage-save-load", "storage-power-cycle"))
-    if capabilities["network"]:
-        cases.append("two-instance-session")
-    if capabilities["clock"]:
-        cases.append("clock-source")
+    for capability, extra_cases in CAPABILITY_HARDWARE_CASES.items():
+        if capabilities[capability]:
+            cases.extend(extra_cases)
     return cases
+
+
+def resource_install(spec: PortSpec) -> dict[str, object]:
+    resource_root = spec.installer_output.relative_to(spec.repo).as_posix()
+    return {
+        "purpose": "local TNFS emulates the Resource Index slot-2 context",
+        "serve": f"SPXN_DEV tnfs --root {resource_root} --slot 2",
+        "source_slot": 2,
+        "destination_slot": 0,
+        "spectrum": [
+            "%umount 2",
+            '%mount 2, "tnfs://<host-ip>/"',
+            "%fs 2",
+            '%load "boot.zx"',
+        ],
+        "warning": "boot.zx is a BASIC .zx file; do not use %tapein",
+    }
 
 
 def _expand(spec: PortSpec, value: str) -> str:
     return (
         value.replace("{repo}", str(spec.repo))
-        .replace("{spectranext}", str(Path(__file__).resolve().parents[1]))
+        .replace("{spectranext}", str(AUTHORITY_ROOT))
         .replace("{python}", str(Path(sys.executable).resolve()))
     )
 
@@ -609,6 +640,8 @@ def _expected_gate_commands(spec: PortSpec) -> list[dict[str, object]]:
                 "stage": stage,
                 "argv": argv,
                 "status": "PASS",
+                "exit_code": 0,
+                "duration_ms": 0,
             }
             reused_from = passed_commands.get(key)
             if reused_from is None:
@@ -619,18 +652,39 @@ def _expected_gate_commands(spec: PortSpec) -> list[dict[str, object]]:
     return records
 
 
-def run_gates(spec: PortSpec) -> list[dict[str, object]]:
-    validate_seam(spec)
-    if _git(spec, "status", "--porcelain"):
-        raise PortError("port run requires a committed, clean product worktree")
+def _validate_gate_commands(
+    spec: PortSpec, commands: object
+) -> list[dict[str, object]]:
+    if not isinstance(commands, list):
+        raise PortError("gate commands do not contain execution evidence")
+    expected = _expected_gate_commands(spec)
+    if len(commands) != len(expected):
+        raise PortError("gate commands do not match the manifest")
+    for actual, wanted in zip(commands, expected):
+        if not isinstance(actual, dict):
+            raise PortError("gate commands do not contain execution evidence")
+        for key in ("stage", "argv", "status", "exit_code", "reused_from"):
+            if actual.get(key) != wanted.get(key):
+                raise PortError("gate commands do not match the manifest")
+        duration = actual.get("duration_ms")
+        if type(duration) is not int or duration < 0:
+            raise PortError("gate commands do not contain execution duration")
+    return commands
+
+
+def run_gates(spec: PortSpec) -> GateRun:
+    _require_clean_seam(
+        spec, "port run requires a committed, clean product worktree"
+    )
     results = _expected_gate_commands(spec)
     for record in results:
         if "reused_from" in record:
             continue
         stage = str(record["stage"])
         argv = list(record["argv"])
+        started = time.monotonic_ns()
         try:
-            subprocess.run(
+            completed = subprocess.run(
                 argv,
                 cwd=spec.repo,
                 check=True,
@@ -644,7 +698,9 @@ def run_gates(spec: PortSpec) -> list[dict[str, object]]:
             raise PortError(
                 f"{stage} gate failed with exit {error.returncode}: {argv!r}"
             ) from error
-    return results
+        record["exit_code"] = completed.returncode
+        record["duration_ms"] = max(0, (time.monotonic_ns() - started) // 1_000_000)
+    return GateRun(results, _GATE_RUN_TOKEN)
 
 
 def build_resource(spec: PortSpec, *, zx0: str, assembler: str) -> list[Path]:
@@ -720,14 +776,15 @@ def _write_json(path: Path, value: object) -> None:
 
 
 def write_gate_report(
-    spec: PortSpec, output: Path, commands: list[dict[str, object]]
+    spec: PortSpec, output: Path, run: GateRun
 ) -> None:
     output = _inside(spec.repo, output.resolve(), "gate report output")
-    validate_seam(spec)
-    if _git(spec, "status", "--porcelain"):
-        raise PortError("gate report requires a clean product worktree after build")
-    if commands != _expected_gate_commands(spec):
-        raise PortError("gate commands do not match the manifest")
+    _require_clean_seam(
+        spec, "gate report requires a clean product worktree after build"
+    )
+    if not isinstance(run, GateRun) or run._token is not _GATE_RUN_TOKEN:
+        raise PortError("gate report requires evidence returned by run_gates")
+    commands = _validate_gate_commands(spec, run.commands)
     validate_resource_identity(spec)
     records = artifact_records(spec)
     report = {
@@ -747,7 +804,9 @@ def write_hardware_template(spec: PortSpec, gate_report: Path, output: Path) -> 
     output = _inside(spec.repo, output.resolve(), "hardware report output")
     gate = _read_report(gate_report, "gate report")
     _validate_gate_identity(spec, gate)
-    resource_root = spec.installer_output.relative_to(spec.repo).as_posix()
+    _require_clean_seam(
+        spec, "hardware template requires a clean product worktree"
+    )
     report = {
         "schema": SCHEMA,
         "product": spec.product["name"],
@@ -757,19 +816,7 @@ def write_hardware_template(spec: PortSpec, gate_report: Path, output: Path) -> 
         "artifact_bundle_sha256": gate["artifact_bundle_sha256"],
         "minimum_firmware": spec.minimum_firmware,
         "firmware": "",
-        "resource_install": {
-            "purpose": "local TNFS emulates the Resource Index slot-2 context",
-            "serve": f"SPXN_DEV tnfs --root {resource_root} --slot 2",
-            "source_slot": 2,
-            "destination_slot": 0,
-            "spectrum": [
-                "%umount 2",
-                '%mount 2, "tnfs://<host-ip>/"',
-                "%fs 2",
-                '%load "boot.zx"',
-            ],
-            "warning": "boot.zx is a BASIC .zx file; do not use %tapein",
-        },
+        "resource_install": resource_install(spec),
         "results": {case: "PENDING" for case in required_hardware_cases(spec)},
     }
     _write_json(output, report)
@@ -800,8 +847,7 @@ def _validate_gate_identity(spec: PortSpec, gate: dict[str, Any]) -> None:
         raise PortError("gate report does not match the current base ref")
     if gate.get("artifact_bundle_sha256") != expected_bundle:
         raise PortError("gate report does not match the current artifacts")
-    if gate.get("commands") != _expected_gate_commands(spec):
-        raise PortError("gate report commands do not match the manifest")
+    _validate_gate_commands(spec, gate.get("commands"))
 
 
 def write_handoff(
@@ -810,9 +856,7 @@ def write_handoff(
     gate_report = _inside(spec.repo, gate_report.resolve(), "gate report")
     hardware_report = _inside(spec.repo, hardware_report.resolve(), "hardware report")
     output = _inside(spec.repo, output.resolve(), "handoff output")
-    validate_seam(spec)
-    if _git(spec, "status", "--porcelain"):
-        raise PortError("handoff requires a clean product worktree")
+    _require_clean_seam(spec, "handoff requires a clean product worktree")
     gate = _read_report(gate_report, "gate report")
     _validate_gate_identity(spec, gate)
     hardware = _read_report(hardware_report, "hardware report")
@@ -846,6 +890,19 @@ def write_handoff(
     failed = [case for case in required if results[case] != "PASS"]
     if failed:
         raise PortError("hardware cases are not PASS: " + ", ".join(failed))
+    base = spec.repository["base"]
+    try:
+        base_upstream = _git(
+            spec, "rev-parse", "--abbrev-ref", f"{base}@{{upstream}}"
+        )
+    except PortError as error:
+        raise PortError(
+            f"handoff requires integration branch {base!r} to have an upstream"
+        ) from error
+    if _git(spec, "rev-parse", base_upstream) != _git(spec, "rev-parse", base):
+        raise PortError(
+            f"integration branch {base!r} does not match {base_upstream!r}"
+        )
     upstream = _git(spec, "rev-parse", "--abbrev-ref", "@{upstream}")
     expected_upstream = f"origin/{spec.repository['branch']}"
     if upstream != expected_upstream:
@@ -865,7 +922,8 @@ def write_handoff(
             "origin": _git(spec, "remote", "get-url", "origin"),
             "branch": spec.repository["branch"],
             "upstream": upstream,
-            "base": spec.repository["base"],
+            "base": base,
+            "base_upstream": base_upstream,
             "base_commit": gate["base_commit"],
             "commit": head,
         },

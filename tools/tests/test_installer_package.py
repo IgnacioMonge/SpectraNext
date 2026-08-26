@@ -130,11 +130,19 @@ class InstallerPackageTests(unittest.TestCase):
             package.SPLIT_PRIMARY_PACKAGE_SIZE,
             0x10000 - package.COPY_BUFFER,
         )
-        self.assertEqual(package.SCREEN_SPILL_SIZE, 0x1800)
+        self.assertEqual(
+            package.SCREEN_SPILL_SIZE,
+            package.SCREEN_BITMAP_END - package.SCREEN_STAGING_BASE,
+        )
         self.assertEqual(
             package.MAX_PACKAGE_SIZE,
             package.SPLIT_PRIMARY_PACKAGE_SIZE + package.SCREEN_SPILL_SIZE,
         )
+
+    def test_split_staging_accounts_for_packed_screen_backup(self) -> None:
+        package.validate_split_staging(package.PRIMARY_PACKAGE_SIZE + 1, 0x100)
+        with self.assertRaisesRegex(package.PackageError, "screen staging RAM"):
+            package.validate_split_staging(package.MAX_PACKAGE_SIZE, 0x301)
 
 
 if __name__ == "__main__":

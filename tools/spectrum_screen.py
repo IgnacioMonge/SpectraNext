@@ -5,11 +5,16 @@ from __future__ import annotations
 import argparse
 import struct
 import zlib
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
 WIDTH, HEIGHT = 256, 192
 SCR_SIZE = 6912
+INSTALLER_PANEL_X = 12
+INSTALLER_PANEL_WIDTH = 8
+INSTALLER_PANEL_ROWS = {"top": 0, "bottom": 22}
+INSTALLER_ATTR = 0x47  # BRIGHT white INK on black PAPER.
 _SIG = b"\x89PNG\r\n\x1a\n"
 _COLORS = (
     (0, 0, 0),
@@ -24,6 +29,21 @@ _COLORS = (
 _PALETTE = _COLORS + tuple(
     (min(255, r + 85), min(255, g + 85), min(255, b + 85)) for r, g, b in _COLORS
 )
+_IKKLE_LUT = (0x00, 0x22, 0x44, 0x55, 0x66, 0x88, 0xAA, 0xCC, 0xEE, 0xFF)
+_IKKLE_FONT = bytes.fromhex(
+    "000000 555505 066000 068686 285818 614756 262674 250000 255552 522225 "
+    "062826 022822 000225 000800 000077 112255 266862 272228 261258 812162 "
+    "566811 857117 457662 811222 262662 266417 005005 020225 012521 008080 "
+    "052125 261202 268852 266866 767667 455554 766667 857558 857555 265862 "
+    "668666 822228 411162 668766 555558 688866 866666 266662 766755 266674 "
+    "766766 452162 822222 666668 666662 668882 662666 666222 812258"
+)
+
+
+@dataclass(frozen=True)
+class ScreenCompilation:
+    screen: bytes
+    notice: str | None = None
 
 
 def _unfilter(
@@ -107,8 +127,8 @@ def decode_png(path_or_data: Path | str | bytes) -> list[list[tuple[int, int, in
     if ihdr is None or not seen_iend:
         raise ValueError("incomplete PNG")
     w, h, depth, ctype, comp, filt, interlace = ihdr
-    if (w, h) != (WIDTH, HEIGHT):
-        raise ValueError("PNG must be exactly 256x192")
+    if w < 1 or h < 1:
+        raise ValueError("PNG dimensions must be positive")
     if depth != 8 or interlace != 0 or comp != 0 or filt != 0:
         raise ValueError("unsupported PNG format")
     channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}.get(ctype)
@@ -176,6 +196,37 @@ def decode_png(path_or_data: Path | str | bytes) -> list[list[tuple[int, int, in
     return out
 
 
+def fit_pixels(
+    pixels: list[list[tuple[int, int, int]]]
+) -> tuple[list[list[tuple[int, int, int]]], str | None]:
+    """Contain arbitrary RGB artwork in 256x192 without changing its aspect ratio."""
+    source_h = len(pixels)
+    source_w = len(pixels[0]) if pixels else 0
+    if source_w < 1 or source_h < 1 or any(len(row) != source_w for row in pixels):
+        raise ValueError("image rows must have consistent positive dimensions")
+    if (source_w, source_h) == (WIDTH, HEIGHT):
+        return pixels, None
+    if WIDTH * source_h <= HEIGHT * source_w:
+        fitted_w = WIDTH
+        fitted_h = max(1, source_h * WIDTH // source_w)
+    else:
+        fitted_h = HEIGHT
+        fitted_w = max(1, source_w * HEIGHT // source_h)
+    left = (WIDTH - fitted_w) // 2
+    top = (HEIGHT - fitted_h) // 2
+    fitted = [[(0, 0, 0)] * WIDTH for _ in range(HEIGHT)]
+    for y in range(fitted_h):
+        source_row = pixels[y * source_h // fitted_h]
+        target_row = fitted[top + y]
+        for x in range(fitted_w):
+            target_row[left + x] = source_row[x * source_w // fitted_w]
+    notice = (
+        f"adapted PNG {source_w}x{source_h} to {fitted_w}x{fitted_h}, "
+        f"centred on a {WIDTH}x{HEIGHT} black canvas"
+    )
+    return fitted, notice
+
+
 def _bitmap_offset(y: int, xb: int) -> int:
     return ((y & 0xC0) << 5) | ((y & 7) << 8) | ((y & 0x38) << 2) | xb
 
@@ -229,50 +280,89 @@ def convert_pixels(pixels: list[list[tuple[int, int, int]]]) -> bytes:
     return bytes(bitmap + attrs)
 
 
-def apply_progress_bar(scr: bytes, x: int, y: int, width: int) -> bytes:
+def _set_pixel(screen: bytearray, x: int, y: int) -> None:
+    screen[_bitmap_offset(y, x // 8)] |= 0x80 >> (x & 7)
+
+
+def installer_overlay(
+    scr: bytes,
+    placement: str,
+    *,
+    status: str = "INSTALLING",
+    progress: int = 5,
+) -> bytes:
+    """Render the fixed runtime UI onto a copy of an otherwise immutable SCR."""
     if len(scr) != SCR_SIZE:
         raise ValueError("SCR must be 6912 bytes")
-    if width == 0:
-        return scr
-    if width < 0 or x < 0 or y < 0 or x + width > 32 or y + 2 >= 24:
-        raise ValueError("installer UI needs bar rows y/y+1 and status row y+2")
+    if placement not in INSTALLER_PANEL_ROWS:
+        raise ValueError("installer placement must be 'top' or 'bottom'")
+    status = status.upper()
+    if len(status) > INSTALLER_PANEL_WIDTH * 2 or any(
+        not 32 <= ord(char) < 91 for char in status
+    ):
+        raise ValueError("installer status must be at most 16 supported characters")
+    if not 0 <= progress <= 8:
+        raise ValueError("installer progress must be between 0 and 8")
+
     result = bytearray(scr)
-    for bar_row in (y, y + 1):
-        for col in range(x, x + width):
-            result[6144 + bar_row * 32 + col] = 0x46
-            for pixel_row in range(bar_row * 8, bar_row * 8 + 8):
-                result[_bitmap_offset(pixel_row, col)] = 0
-    status_row = y + 2
-    for col in range(32):
-        result[6144 + status_row * 32 + col] = 0x47
-        for pixel_row in range(status_row * 8, status_row * 8 + 8):
-            result[_bitmap_offset(pixel_row, col)] = 0
+    panel_row = INSTALLER_PANEL_ROWS[placement]
+    blank_pixels = bytes(INSTALLER_PANEL_WIDTH)
+    panel_attrs = bytes((INSTALLER_ATTR,)) * INSTALLER_PANEL_WIDTH
+    for row in (panel_row, panel_row + 1):
+        start = 6144 + row * 32 + INSTALLER_PANEL_X
+        result[start : start + INSTALLER_PANEL_WIDTH] = panel_attrs
+        for y in range(row * 8, row * 8 + 8):
+            offset = _bitmap_offset(y, INSTALLER_PANEL_X)
+            result[offset : offset + INSTALLER_PANEL_WIDTH] = blank_pixels
+
+    left = INSTALLER_PANEL_X * 8 + 4
+    right = (INSTALLER_PANEL_X + INSTALLER_PANEL_WIDTH) * 8 - 5
+    top = panel_row * 8 + 2
+    bottom = top + 3
+    for x in range(left, right + 1):
+        _set_pixel(result, x, top)
+        _set_pixel(result, x, bottom)
+    interior = right - left - 1
+    fill = (interior * progress + 4) // 8
+    for y in range(top + 1, bottom):
+        _set_pixel(result, left, y)
+        _set_pixel(result, right, y)
+        for x in range(left + 1, left + 1 + fill):
+            _set_pixel(result, x, y)
+
+    text_x = INSTALLER_PANEL_X * 8 + (
+        INSTALLER_PANEL_WIDTH * 8 - len(status) * 4
+    ) // 2
+    text_y = (panel_row + 1) * 8 + 1
+    for char in status:
+        offset = (ord(char) - 32) * 3
+        glyph = _IKKLE_FONT[offset : offset + 3]
+        rows = tuple(nibble for byte in glyph for nibble in (byte >> 4, byte & 15))
+        for dy, nibble in enumerate(rows):
+            bits = _IKKLE_LUT[nibble] >> 4
+            for dx in range(4):
+                if bits & (8 >> dx):
+                    _set_pixel(result, text_x + dx, text_y + dy)
+        text_x += 4
     return bytes(result)
 
 
-def compile_screen(
-    source: Path | str,
-    *,
-    bar_x: int = 0,
-    bar_y: int = 23,
-    bar_width: int = 0,
-    progress: tuple[int, int, int] | None = None,
-) -> bytes:
-    """Return a 6912-byte screen; ``progress`` is the (x, y, width) bar rectangle."""
-    if progress is not None:
-        if len(progress) != 3:
-            raise ValueError("progress must be (x, y, width)")
-        bar_x, bar_y, bar_width = progress
+def compile_screen_report(source: Path | str) -> ScreenCompilation:
+    """Compile artwork without reserving or modifying installer UI cells."""
     path = Path(source)
     if path.suffix.lower() == ".scr":
         data = path.read_bytes()
         if len(data) != SCR_SIZE:
             raise ValueError("SCR must be exactly 6912 bytes")
-    elif path.suffix.lower() == ".png":
-        data = convert_pixels(decode_png(path))
-    else:
-        raise ValueError("source must end in .scr or .png")
-    return apply_progress_bar(data, bar_x, bar_y, bar_width)
+        return ScreenCompilation(data)
+    if path.suffix.lower() == ".png":
+        pixels, notice = fit_pixels(decode_png(path))
+        return ScreenCompilation(convert_pixels(pixels), notice)
+    raise ValueError("source must end in .scr or .png")
+
+
+def compile_screen(source: Path | str) -> bytes:
+    return compile_screen_report(source).screen
 
 
 def _png_rgb(pixels: bytes, width: int, height: int) -> bytes:
@@ -319,15 +409,15 @@ def main(argv: Iterable[str] | None = None) -> int:
     p = argparse.ArgumentParser()
     p.add_argument("source")
     p.add_argument("output")
-    p.add_argument("--bar-x", type=int, default=0)
-    p.add_argument("--bar-y", type=int, default=23)
-    p.add_argument("--bar-width", type=int, default=0)
     p.add_argument("--preview")
     a = p.parse_args(argv)
-    scr = compile_screen(a.source, bar_x=a.bar_x, bar_y=a.bar_y, bar_width=a.bar_width)
+    compilation = compile_screen_report(a.source)
+    scr = compilation.screen
     Path(a.output).write_bytes(scr)
     if a.preview:
         write_preview(scr, a.preview)
+    if compilation.notice:
+        print(compilation.notice)
     return 0
 
 

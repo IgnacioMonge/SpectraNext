@@ -125,7 +125,9 @@ def find_fusex(explicit: Optional[str] = None) -> Optional[Path]:
         return None
 
     candidates = []
-    found = executable(("fusex", "fuse"))
+    # `fuse` is also the generic userspace-filesystem command on POSIX. Never
+    # accept that unrelated executable as FuseX.
+    found = executable(("fusex",))
     if found:
         candidates.append(found)
 
@@ -149,18 +151,10 @@ def find_ramfs(explicit: Optional[str] = None) -> Optional[Path]:
     if configured:
         return Path(configured).expanduser().resolve()
 
-    candidates = [FUSEX_PROFILE / "xfs"]
-    if host_system() == "win" and os.environ.get("USERPROFILE"):
-        candidates.append(Path(os.environ["USERPROFILE"]) / "xfs")
-    candidates.extend(
-        [
-            Path.home() / "xfs",
-            Path.home() / ".fuse" / "xfs",
-            Path.home() / ".config" / "fuse" / "xfs",
-            Path.home() / "Library/Application Support/Fuse/xfs",
-        ]
-    )
-    return next((path.resolve() for path in candidates if path.is_dir()), None)
+    # Development state belongs to the repository profile. A user's global
+    # Fuse/FuseX directories may contain unrelated or stale application state.
+    local_ramfs = FUSEX_PROFILE / "xfs"
+    return local_ramfs.resolve() if local_ramfs.is_dir() else None
 
 
 def lan_ip(override: Optional[str] = None) -> str:
@@ -381,25 +375,21 @@ def _sanitize_fusex_config(profile: Path) -> None:
     config = profile / "fuse.cfg"
     lines = config.read_text(encoding="utf-8").splitlines() if config.is_file() else []
     sanitized: list[str] = []
-    autoload_written = False
-    autosave_written = False
+    required = {
+        "autoload": "autoload=0",
+        "autosavesettings": "autosavesettings=0",
+    }
+    written: set[str] = set()
     for line in lines:
         key, separator, _ = line.partition("=")
         option = key.strip().casefold() if separator else ""
-        if option == "autoload":
-            if not autoload_written:
-                sanitized.append("autoload=0")
-                autoload_written = True
-        elif option == "autosavesettings":
-            if not autosave_written:
-                sanitized.append("autosavesettings=0")
-                autosave_written = True
+        if option in required:
+            if option not in written:
+                sanitized.append(required[option])
+                written.add(option)
         elif option != "tapefile":
             sanitized.append(line)
-    if not autoload_written:
-        sanitized.append("autoload=0")
-    if not autosave_written:
-        sanitized.append("autosavesettings=0")
+    sanitized.extend(value for option, value in required.items() if option not in written)
 
     with tempfile.NamedTemporaryFile(
         mode="w",
@@ -595,15 +585,21 @@ def copy_deployment(source: Path, root: Path, name: str) -> Path:
     return destination
 
 
-def deploy(source_value: str, name: str, ramfs_value: Optional[str] = None) -> None:
+def deploy(
+    source_value: str,
+    name: str,
+    ramfs_value: Optional[str] = None,
+    root_value: Optional[str] = None,
+) -> None:
     source = Path(source_value).expanduser().resolve()
     if not source.is_file():
         raise RuntimeError(f"build does not exist: {source}")
     name = safe_deploy_name(name)
-    destination = copy_deployment(source, SERVE, name)
+    root = resolve_root(root_value)
+    destination = copy_deployment(source, root, name)
     if source.stat().st_size != destination.stat().st_size:
         raise RuntimeError(f"short copy to {destination}")
-    index = write_http_index(SERVE)
+    index = write_http_index(root)
     print(f"deployed  : {destination} ({destination.stat().st_size} bytes)")
     print(f"index     : {index}")
     print(f"sha256   : {sha256(destination)}")
@@ -747,6 +743,11 @@ def run_fusex_test(
 ) -> None:
     if timeout < 1:
         raise RuntimeError("FuseX test timeout must be at least one second")
+    if host_system() != "win":
+        raise RuntimeError(
+            "FuseX test harness currently requires Windows; the private "
+            "profile/TAP bootstrap is not verified on this host"
+        )
     binary = require_fusex(exe_value)
     tap = Path(tap_value).expanduser().resolve()
     if not tap.is_file():
@@ -763,11 +764,9 @@ def run_fusex_test(
         "100",
     ]
     with tempfile.TemporaryDirectory(prefix="spxn-fusex-test-") as temp_dir:
-        environment = None
-        if host_system() == "win":
-            profile = prepare_fusex_profile(binary, Path(temp_dir), tap)
-            environment = os.environ.copy()
-            environment["USERPROFILE"] = str(profile)
+        profile = prepare_fusex_profile(binary, Path(temp_dir), tap)
+        environment = os.environ.copy()
+        environment["USERPROFILE"] = str(profile)
         print(f"FuseX test: {tap}")
         print("mode      : unattended TAP/stdout; no UI interaction")
         process = subprocess.Popen(
@@ -806,7 +805,10 @@ def run_fusex_test(
         )
     if not timed_out and process.returncode:
         raise RuntimeError(f"FuseX exited with code {process.returncode}")
-    print("PASS FuseX stdout verdict")
+    if timed_out:
+        print("PASS FuseX stdout verdict (resident TAP stopped after verdict)")
+    else:
+        print("PASS FuseX stdout verdict")
 
 
 def run_proof_collector(timeout: int) -> None:
@@ -858,8 +860,11 @@ def run_accept_data_collector(timeout: int) -> None:
     )
 
 
-def run_tnfs_probe(host: str) -> None:
-    subprocess.run([sys.executable, str(TOOLS / "tnfs_probe.py"), host], check=True)
+def run_tnfs_probe(host: str, port: int) -> None:
+    subprocess.run(
+        [sys.executable, str(TOOLS / "tnfs_probe.py"), host, str(port)],
+        check=True,
+    )
 
 
 def build_installer_resource(
@@ -909,10 +914,16 @@ def port_request(manifest: str) -> None:
         print("            placeholder, then rerun this request gate")
         return
 
-    from port_pipeline import load_manifest, required_hardware_cases, validate_seam
+    from port_pipeline import (
+        load_manifest,
+        required_hardware_cases,
+        validate_resource_identity,
+        validate_seam,
+    )
 
     spec = load_manifest(manifest_path)
     paths = validate_seam(spec)
+    validate_resource_identity(spec)
     relative_manifest = manifest_path.relative_to(consumer)
     dev_entry = ROOT / "tools" / ("dev.cmd" if os.name == "nt" else "dev")
     print("state     : CHECKED")
@@ -953,28 +964,26 @@ def port_run(manifest: str, report: str, zx0: str, assembler: str) -> None:
 
     spec = load_manifest(Path(manifest))
     authority_commit(require_clean=True)
-    commands = run_gates(spec)
+    run = run_gates(spec)
     written = build_resource(spec, zx0=zx0, assembler=assembler)
     for path in written:
         print(f"{path.name}: {path.stat().st_size} bytes")
-    write_gate_report(spec, Path(report), commands)
+    write_gate_report(spec, Path(report), run)
     print(f"gate report: {Path(report).resolve()}")
 
 
 def port_hardware_template(manifest: str, gate_report: str, output: str) -> None:
-    from port_pipeline import load_manifest, write_hardware_template
+    from port_pipeline import load_manifest, resource_install, write_hardware_template
 
     spec = load_manifest(Path(manifest))
     write_hardware_template(spec, Path(gate_report), Path(output))
     print(f"hardware checklist: {Path(output).resolve()}")
-    resource_root = spec.installer_output.relative_to(spec.repo).as_posix()
+    install = resource_install(spec)
     print("resource install (local TNFS, Resource Index context):")
-    print(f"  SPXN_DEV tnfs --root {resource_root} --slot 2")
-    print("  %umount 2")
-    print('  %mount 2, "tnfs://<host-ip>/"')
-    print("  %fs 2")
-    print('  %load "boot.zx"')
-    print("  boot.zx is BASIC .zx; do not use %tapein")
+    print(f"  {install['serve']}")
+    for command in install["spectrum"]:
+        print(f"  {command}")
+    print(f"  {install['warning']}")
 
 
 def port_handoff(
@@ -1037,6 +1046,9 @@ def parser() -> argparse.ArgumentParser:
     installer_template.add_argument("output")
     installer_template.add_argument("--preview")
     installer_template.add_argument("--title", default="APPLICATION")
+    installer_template.add_argument(
+        "--placement", choices=("top", "bottom"), default="bottom"
+    )
 
     port = commands.add_parser(
         "port", help="run the fail-closed application porting pipeline"
@@ -1090,6 +1102,7 @@ def parser() -> argparse.ArgumentParser:
     copy.add_argument("path")
     copy.add_argument("--name", default="app.tap")
     copy.add_argument("--ramfs")
+    copy.add_argument("--root")
 
     http = commands.add_parser("http", help="serve builds over read-only HTTP")
     http.add_argument("--root")
@@ -1105,6 +1118,7 @@ def parser() -> argparse.ArgumentParser:
 
     probe = commands.add_parser("probe", help="verify TNFS read-write locally")
     probe.add_argument("host", nargs="?", default="127.0.0.1")
+    probe.add_argument("--port", type=int, default=16384)
 
     fusex = commands.add_parser("fusex", help="launch FuseX when installed")
     fusex.add_argument("--tap")
@@ -1162,14 +1176,13 @@ def main(argv: Optional[list[str]] = None) -> int:
 
             output = Path(args.output).resolve()
             preview = Path(args.preview).resolve() if args.preview else None
-            write_template(output, preview, args.title)
+            write_template(output, preview, args.title, args.placement)
             print(f"SCR       : {output} (6912 bytes)")
             if preview is not None:
                 print(f"PNG       : {preview} (256x192)")
-            print("artwork   : 256x168 px (rows 0-20)")
-            print("above bar : 256x168 px (rows 0-20)")
-            print("progress  : x=10, y=21, width=13 cells (104 px)")
-            print("status    : row 23; drawn dynamically by the installer")
+            print("artwork   : full 256x192 source; never modified on disk")
+            print(f"overlay   : {args.placement}, centred, 64x16 px")
+            print("style     : black PAPER, bright-white INK, condensed Ikkle font")
         elif args.command == "port":
             if args.port_command == "request":
                 port_request(args.manifest)
@@ -1191,13 +1204,13 @@ def main(argv: Optional[list[str]] = None) -> int:
         elif args.command == "build-accept-data":
             run_accept_data_build(args.collector)
         elif args.command == "deploy":
-            deploy(args.path, args.name, args.ramfs)
+            deploy(args.path, args.name, args.ramfs, args.root)
         elif args.command == "http":
             serve_http(args.root, args.port, args.ip)
         elif args.command == "tnfs":
             serve_tnfs(args.root, args.port, args.ip, args.exe, args.slot)
         elif args.command == "probe":
-            run_tnfs_probe(args.host)
+            run_tnfs_probe(args.host, args.port)
         elif args.command == "fusex":
             launch_fusex(args.tap, args.machine, args.gdb_port, args.exe)
         elif args.command == "fusex-test":

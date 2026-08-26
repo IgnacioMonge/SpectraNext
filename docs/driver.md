@@ -72,9 +72,8 @@ the Spectranext product target selects both together.
 
 The product Makefile rejects both invalid half-selections:
 `NET_BACKEND=spectranext` with `FS_BACKEND=esxdos`, and `FS_BACKEND=xfs`
-without `NET_BACKEND=spectranext`. Sampleport exposes the valid composition as
-`make tap-spectranext SPXN_DIR=/path/to/SpectraNext/driver`; the three axes
-remain implementation details for its older build entry points.
+without `NET_BACKEND=spectranext`. A consumer exposes one public target for the
+valid composition; these axes remain internal build details.
 
 ## Build variables and defines
 
@@ -88,32 +87,26 @@ SPXN_DIR    ?=
 consumer accepts an absolute or relative path and normalizes it with
 `$(abspath ...)` before any recipe changes into its build directory.
 
-Defines follow the existing prefix, passed to both `zcc` and the
-standalone assembler as `SAMPLEPORT_NEXT` already is:
-
-| Define | Set when |
-| --- | --- |
-| `SAMPLEPORT_SPECTRANEXT` | `NET_BACKEND=spectranext` |
-| `SAMPLEPORT_FS_XFS` | `FS_BACKEND=xfs` |
-| `SAMPLEPORT_SDCC_IY` | unchanged, always |
-| `SAMPLEPORT_NEXT` | unchanged, and **never** together with `SAMPLEPORT_SPECTRANEXT` — `#error` on both |
+Backend-selection defines use the consumer's own prefix and are passed to both
+`zcc` and the standalone assembler. SpectraNext does not prescribe or inherit
+product-specific macro names.
 
 Sources, by selection:
 
 | Selection | Adds | Drops |
 | --- | --- | --- |
 | `NET_BACKEND=spectranext` | `$(SPXN_DIR)/spxn.c`, `spxresolve.c`, `spxn_stream.c`, `spxn_rom.asm`; the TIME overlay links `spxudp.c` and `spxtime.c` against the resident resolver | `transport/esp_at.c`, UART ASM, AT preflight and baud recovery |
-| `FS_BACKEND=xfs` | `$(SPXN_DIR)/adapters/sampleport_xfs.asm` for the existing `esx_*` family seam | esxDOS file, file-UI and save/load ASM |
+| `FS_BACKEND=xfs` | `$(SPXN_DIR)/adapters/xfs_compat.asm` for an existing `esx_*` seam | esxDOS file, file-UI and save/load ASM |
 
 `spxf.c` is the product-neutral native VFS API for new consumers. The compact
-Sampleport/sampleboard compatibility adapter calls the same ROM bridge directly
-to preserve their established globals, overlay ABI and size. Both
+compatibility adapter calls the same ROM bridge directly to preserve an
+established consumer's globals, overlay ABI and size. Both
 implementations live here: `spxf.c` has scripted-ROM host tests, and the
 compatibility adapter has an isolated assembly/link gate.
 
 `spxmount.c` is an optional native VFS extension for consumers that need to
 create XFS, HTTP(S) or TNFS mount bindings themselves. It is deliberately not
-part of the Sampleport compatibility seam and adds no code to consumers that do
+part of the compact compatibility seam and adds no code to consumers that do
 not select it.
 
 `spxtls.c` is an optional client extension for the cartridge's transparent
@@ -134,9 +127,9 @@ native ROM `LSEEK` ABI (`A=fd`, `C=SEEK_SET`, `DEHL=offset`) and therefore
 preserves the live descriptor and open mode in one jump-table call. It does
 not close, reopen or read through the skipped prefix. Because compatibility
 handle zero means failure, ROM fd `$FF` is closed and rejected instead of
-wrapping through the `fd+1` encoding. The product build checks its fixed state
-at `$5B30..$5B3D` and its 256-byte directory scratch at `$662B` against the
-linked low-memory map.
+wrapping through the `fd+1` encoding. The consumer binds adapter state,
+directory scratch and any protected scratch subrange to its own documented
+memory map; assembly rejects missing or overlapping bindings.
 
 Under `FS_BACKEND=xfs`, `_esx_handle` is an output-only compatibility status:
 zero means failure and a successful ROM fd is published as `fd+1`. The adapter
@@ -144,7 +137,7 @@ uses its private `active_fd` for I/O; legacy writes to `_esx_handle` do not
 select a file. This is intentionally different from the esxDOS seam.
 
 `make adapter-check` assembles and links `spxn_rom.asm` with
-`adapters/sampleport_xfs.asm` as an isolated artifact, then checks the linked
+`adapters/xfs_compat.asm` as an isolated artifact, then checks the linked
 seek/open/close paths and its fixed memory symbols. `make z80-check` compiles
 and links the complete target surface and a separate DNS+UDP+SNTP composition
 with the real z88dk ABI; the latter rejects accidental TCP linkage. Plain
@@ -164,10 +157,9 @@ file to edit.
 
 The driver exports product-neutral `spxn_*`. A consumer adapts its existing
 link seam to that API; application and session code above the seam stay
-untouched. Sampleport keeps its product-specific buffering and overlay
-placement in its transport sources while linking every `spxn_*`, `spxudp_*`
-and `spxtime_*` implementation from `SPXN_DIR`. Its storage compatibility
-adapter lives here under `driver/adapters/`.
+untouched. Product-specific buffering, overlay placement and build defines
+remain in the consumer. The reusable implementations and compact storage
+compatibility adapter remain in this repository.
 
 | Existing symbol | Spectranext backend |
 | --- | --- |
@@ -655,8 +647,8 @@ authorization for that tree:
 3. Link `spxudp.c` and `spxtime.c` where the product needs the portable SNTP
    service. They use the resident `spxresolve.c`; a standalone time-only
    consumer instead links all three without the TCP state machine.
-4. Use `spxf.c` for a native VFS seam, or a driver-owned compatibility adapter
-   such as `adapters/sampleport_xfs.asm` for an established compact ABI.
+4. Use `spxf.c` for a native VFS seam, or the driver-owned
+   `adapters/xfs_compat.asm` for an established compact `esx_*` ABI.
 5. Reject both invalid network/storage half-selections at parse time.
 6. Keep `transport/link.h` unchanged. If a symbol cannot be honoured,
    it returns the existing failure code — the header does not grow a

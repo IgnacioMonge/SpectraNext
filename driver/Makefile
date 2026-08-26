@@ -60,6 +60,10 @@ CFLAGS    = -vn $(TARGET) -clib=$(CLIB) -compiler=sdcc -SO3 --opt-code-size \
             -m -I.
 PROOF_NET_CFLAGS = -I$(BUILD)
 PROOF_CFLAGS = $(CFLAGS) $(PROOF_NET_CFLAGS)
+XFS_ADAPTER_DEFS = -DSPXN_XFS_STATE_BASE=0x5B30 \
+                   -DSPXN_XFS_DIR_SCRATCH=0x662B \
+                   -DSPXN_XFS_SCRATCH_PRESERVE_SIZE=0
+XFS_ADAPTER_CFLAGS = $(addprefix -Ca,$(XFS_ADAPTER_DEFS))
 ACCEPT_CFLAGS = $(PROOF_CFLAGS) -DSPXN_ACCEPT_PROOF
 ACCEPT_DATA_CFLAGS = $(CFLAGS) $(PROOF_NET_CFLAGS) -DSPXN_ACCEPT_DATA_PROOF
 
@@ -209,8 +213,8 @@ $(COMMIT_TAP): spxf.c commit_proof/main.c spxn_rom.asm spxf.h spxn.h spxn_rom.h 
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/commit-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxf_commit' in t and '_spxf_mkdir' in t and '_spxn_connect' not in t, 'commit proof composition is incomplete'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(COMMIT_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
-$(XFS_ADAPTER_TAP): spxf.c xfs_adapter_proof/main.c spxn_rom.asm adapters/sampleport_xfs.asm spxf.h spxn.h spxn_rom.h | $(BUILD)
-	$(CC) $(CFLAGS) spxf.c xfs_adapter_proof/main.c spxn_rom.asm adapters/sampleport_xfs.asm -o $(BUILD)/xfs-adapter-proof -create-app
+$(XFS_ADAPTER_TAP): spxf.c xfs_adapter_proof/main.c spxn_rom.asm adapters/xfs_compat.asm spxf.h spxn.h spxn_rom.h | $(BUILD)
+	$(CC) $(CFLAGS) $(XFS_ADAPTER_CFLAGS) spxf.c xfs_adapter_proof/main.c spxn_rom.asm adapters/xfs_compat.asm -o $(BUILD)/xfs-adapter-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/xfs-adapter-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_esx_freplace' in t and '_esx_fcreate_exclusive' not in t and '_spxn_connect' not in t, 'XFS adapter proof composition is incomplete'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(XFS_ADAPTER_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
@@ -222,9 +226,9 @@ $(ACCEPT_DATA_TAP): $(ACCEPT_DATA_SRCS) $(ACCEPT_DATA_ASMS) spxn.h spxf.h spxn_r
 	$(CC) $(ACCEPT_DATA_CFLAGS) $(ACCEPT_DATA_SRCS) $(ACCEPT_DATA_ASMS) -o $(BUILD)/accept-data-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ACCEPT_DATA_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
-$(ADAPTER_CHECK): spxn_rom.asm adapters/sampleport_xfs.asm tests/check_adapter_artifact.py tests/test_xfs_adapter_harness.py tests/harness_xfs_driver.asm installer/harness_rom.asm installer/installer_harness.py | $(BUILD)
-	$(CC) -vn $(TARGET) -clib=$(CLIB) --no-crt -m spxn_rom.asm adapters/sampleport_xfs.asm -o $(ADAPTER_CHECK)
-	@$(PYTHON) tests/check_adapter_artifact.py --map $(BUILD)/adapter_check.map --bin $(ADAPTER_CHECK)
+$(ADAPTER_CHECK): spxn_rom.asm adapters/xfs_compat.asm tests/check_adapter_artifact.py tests/test_xfs_adapter_harness.py tests/harness_xfs_driver.asm installer/harness_rom.asm installer/installer_harness.py | $(BUILD)
+	$(CC) -vn $(TARGET) -clib=$(CLIB) --no-crt -m $(XFS_ADAPTER_CFLAGS) spxn_rom.asm adapters/xfs_compat.asm -o $(ADAPTER_CHECK)
+	@$(PYTHON) tests/check_adapter_artifact.py --map $(BUILD)/adapter_check.map --bin $(ADAPTER_CHECK) --state-base 0x5B30 --dir-scratch 0x662B
 	@$(PYTHON) tests/test_xfs_adapter_harness.py
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ADAPTER_CHECK)'); print(p, p.stat().st_size, 'bytes')"
 

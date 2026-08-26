@@ -1,3 +1,4 @@
+import re
 import struct
 import tempfile
 import unittest
@@ -5,13 +6,18 @@ import zlib
 from pathlib import Path
 
 from tools.spectrum_screen import (
+    INSTALLER_ATTR,
+    INSTALLER_PANEL_WIDTH,
+    INSTALLER_PANEL_X,
     SCR_SIZE,
     _SIG,
+    _IKKLE_FONT,
     _bitmap_offset,
-    apply_progress_bar,
     compile_screen,
+    compile_screen_report,
     convert_pixels,
     decode_png,
+    installer_overlay,
     write_preview,
 )
 
@@ -34,6 +40,8 @@ def png(
     interlace=0,
     extra_chunks=(),
     encoded=False,
+    width=256,
+    height=192,
 ):
     raw = b"".join(rows) if encoded else b"".join(bytes([filt]) + row for row in rows)
 
@@ -41,7 +49,7 @@ def png(
         _SIG
         + chunk(
             b"IHDR",
-            struct.pack(">IIBBBBB", 256, 192, bit_depth, color_type, 0, 0, interlace),
+            struct.pack(">IIBBBBB", width, height, bit_depth, color_type, 0, 0, interlace),
         )
         + b"".join(extra_chunks)
         + chunk(b"IDAT", zlib.compress(raw))
@@ -50,6 +58,18 @@ def png(
 
 
 class SpectrumScreenTests(unittest.TestCase):
+    def test_preview_font_matches_the_embedded_installer_font(self):
+        source = (
+            Path(__file__).parents[2] / "driver" / "installer" / "installer_ui.asm"
+        ).read_text(encoding="ascii")
+        values = bytes(
+            int(value, 16)
+            for value in re.findall(
+                r"\$([0-9A-Fa-f]{2})", source.split("ui_font:", 1)[1]
+            )
+        )
+        self.assertEqual(_IKKLE_FONT, values)
+
     def test_scr_passthrough_and_size(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "x.scr"
@@ -74,11 +94,23 @@ class SpectrumScreenTests(unittest.TestCase):
             p = Path(d) / "x.png"
             p.write_bytes(png([row] * 192))
             self.assertEqual(decode_png(p)[0][0], (255, 0, 0))
-            scr = compile_screen(p, bar_x=2, bar_y=3, bar_width=4)
+            scr = compile_screen(p)
             out = Path(d) / "preview.png"
             write_preview(scr, out)
             self.assertTrue(out.read_bytes().startswith(_SIG))
             self.assertEqual(struct.unpack(">II", out.read_bytes()[16:24]), (256, 192))
+
+    def test_png_is_adapted_with_an_explicit_report(self):
+        row = bytes([255, 0, 0]) * 320
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "wide.png"
+            p.write_bytes(png([row] * 200, width=320, height=200))
+            result = compile_screen_report(p)
+            self.assertEqual(len(result.screen), SCR_SIZE)
+            self.assertEqual(
+                result.notice,
+                "adapted PNG 320x200 to 256x160, centred on a 256x192 black canvas",
+            )
 
     def test_png_all_filters_and_color_types(self):
         # Exercise each unfilter branch using a deliberately varying row.
@@ -185,16 +217,21 @@ class SpectrumScreenTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 decode_png(p)
 
-    def test_bar_bounds_and_overlay(self):
-        scr = bytes([0xFF]) * SCR_SIZE
-        out = apply_progress_bar(scr, 1, 2, 3)
-        self.assertEqual(out[6144 + 2 * 32 + 1 : 6144 + 2 * 32 + 4], b"FFF")
-        self.assertEqual(out[6144 + 3 * 32 + 1 : 6144 + 3 * 32 + 4], b"FFF")
-        self.assertEqual(out[6144 + 4 * 32 : 6144 + 5 * 32], b"G" * 32)
-        with self.assertRaises(ValueError):
-            apply_progress_bar(scr, 31, 0, 2)
-        with self.assertRaisesRegex(ValueError, "status row"):
-            apply_progress_bar(scr, 1, 22, 3)
+    def test_fixed_overlay_does_not_modify_the_source_or_other_attributes(self):
+        source = bytes(range(256)) * 27
+        out = installer_overlay(source, "bottom")
+        self.assertEqual(source, bytes(range(256)) * 27)
+        for row in range(24):
+            for col in range(32):
+                actual = out[6144 + row * 32 + col]
+                if row in (22, 23) and INSTALLER_PANEL_X <= col < (
+                    INSTALLER_PANEL_X + INSTALLER_PANEL_WIDTH
+                ):
+                    self.assertEqual(actual, INSTALLER_ATTR)
+                else:
+                    self.assertEqual(actual, source[6144 + row * 32 + col])
+        with self.assertRaisesRegex(ValueError, "top.*bottom"):
+            installer_overlay(source, "middle")
 
 
 if __name__ == "__main__":

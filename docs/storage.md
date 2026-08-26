@@ -117,8 +117,9 @@ materializes the writable RAM view of a directory that was visible only from
 flash. `EEXIST` is harmless when the RAM view already exists; the following
 child `OPEN` is authoritative.
 
-The seam clears its shared ROM diagnostic immediately before each operation,
-so a reported error belongs to that operation. `spxn_rom_error_clear()` exposes
+The seam clears its shared ROM diagnostic immediately before each path/file
+operation after selecting slot 0, so a reported error belongs to that
+operation. `spxn_rom_error_clear()` exposes
 the same bounded diagnostic primitive to proof code.
 
 ## `STAT` buffer and file mode
@@ -219,10 +220,13 @@ diagnostic operation when attribution matters.
 The compact `esx_*` adapter owns exactly one live compatibility handle. Opening
 another file or directory closes the predecessor; `_esx_fclose()` closes that
 owned handle and does not use a caller-assigned `esx_handle` as a descriptor.
+A failed `VCLOSE` or `CLOSEDIR` retains the owned descriptor and blocks a
+replacement open; the caller can retry `_esx_fclose()` without losing its kind.
 Its fixed state and 256-byte `READDIR` scratch are consumer memory-map inputs:
 define `SPXN_XFS_STATE_BASE` and `SPXN_XFS_DIR_SCRATCH` at assembly time. The
-documented defaults (`$5B30`, `$662B`) preserve the original consumer ABI but
-are not universal free RAM.
+adapter deliberately has no address defaults: omitting either binding is an
+assembly error. Also define `SPXN_XFS_SCRATCH_PRESERVE_SIZE=0` when the scratch
+is disjoint from live state, so that this safety decision remains explicit.
 
 `esx_freplace()` and `esx_readdir()` overwrite the full directory scratch.
 Prefer a range disjoint from all live product state. If the 48K map requires an
@@ -230,13 +234,28 @@ intentional alias, define `SPXN_XFS_SCRATCH_PRESERVE_BASE`,
 `SPXN_XFS_SCRATCH_PRESERVE_SIZE` and `SPXN_XFS_SCRATCH_PRESERVE_BACKUP`; the
 adapter then saves that live subrange before every public scratch-using call and
 restores it before returning. The backup must be disjoint from the directory
-scratch and valid for the complete call. A consumer gate must bind the linked
+scratch and adapter state and valid for the complete call. Assembly rejects
+wrapped ranges, state/scratch overlap, a preserve source outside scratch, and an
+overlapping backup. A consumer gate must bind the linked
 symbols to its documented map. Protecting only its file browser is insufficient:
 `esx_freplace()` also scans the parent during configuration or game saves.
 
 Native close calls reject unknown handles and wrong handle kinds locally; they
 never hand an arbitrary descriptor from another owner to `VCLOSE` or
 `CLOSEDIR`.
+
+The native `spxf_*` table and compact `esx_*` adapter do not share host-side
+handle accounting. A product must not keep handles from both surfaces live at
+once: close the native batch with `spxf_close_all()` before entering the compact
+adapter, and close the adapter-owned handle before returning to native calls.
+The physical ROM limit remains four combined file/directory handles.
+
+The compact adapter exposes only read-only file opens and write-only
+create/truncate opens; it deliberately has no `O_RDWR` compatibility mode.
+The emulated-ROM harness models this namespace distinction and path ancestry,
+plus the errno values that its injected failures need. Its 16-bit seek storage
+matches this adapter and the sub-64K installer package surface, not the native
+`spxf_*` 32-bit seek API or the cartridge's RAM/flash implementation.
 
 `spxf_open_raw()` remains for proof code: it hands `DE` to the ROM untouched
 and clears `BC`. Normal code uses `spxf_open()`.

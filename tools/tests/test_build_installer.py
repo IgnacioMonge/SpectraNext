@@ -25,7 +25,7 @@ class BuildInstallerTests(unittest.TestCase):
                     "minimum_firmware": "0.9-6fc153a3",
                     "screen": {
                         "source": "loading.scr",
-                        "progress": {"x": 8, "y": 21, "width": 16},
+                        "placement": "bottom",
                     },
                     "launch": {"tap": "DEMO.tap"},
                     "files": [
@@ -61,6 +61,10 @@ class BuildInstallerTests(unittest.TestCase):
             self.assertTrue((output / "boot.zx").read_bytes())
             self.assertGreater((output / "DEMO.INS").stat().st_size, 1700)
             self.assertEqual((output / "DEMO.SCR").stat().st_size, 6912)
+            self.assertEqual(
+                (output / "DEMO.SCR").read_bytes(),
+                (root / "loading.scr").read_bytes(),
+            )
             self.assertTrue(preview.read_bytes().startswith(b"\x89PNG"))
             public = json.loads((output / "package.json").read_text())
             self.assertEqual(public["version"], "1.2.3")
@@ -88,14 +92,14 @@ class BuildInstallerTests(unittest.TestCase):
                     self.fixture(root), output, preview=output / "preview.png"
                 )
 
-    def test_rejects_progress_without_two_bar_rows_and_status(self) -> None:
+    def test_rejects_noncanonical_placement(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             manifest = self.fixture(root)
             data = json.loads(manifest.read_text())
-            data["screen"]["progress"]["y"] = 22
+            data["screen"]["placement"] = "middle"
             manifest.write_text(json.dumps(data), encoding="utf-8")
-            with self.assertRaisesRegex(build_installer.BuildError, "status row"):
+            with self.assertRaisesRegex(build_installer.BuildError, "top.*bottom"):
                 build_installer.validate_inputs(manifest)
 
     def test_assembles_split_staging_installer_with_complex_screen_backup(self) -> None:
@@ -108,7 +112,7 @@ class BuildInstallerTests(unittest.TestCase):
         package = bytes(installer_package.PRIMARY_PACKAGE_SIZE + 1)
         image = build_installer.assemble_installer(
             build_installer._config_text(
-                package, "DEMO.PKG", "DEMO.$$$", (8, 21, 16), len(packed)
+                package, "bottom", len(packed)
             ),
             build_installer._paths_text("DEMO.PKG", "DEMO.$$$"),
             screen=packed,
@@ -127,10 +131,18 @@ class BuildInstallerTests(unittest.TestCase):
         ):
             build_installer.assemble_installer(
                 build_installer._config_text(
-                    package, "DEMO.PKG", "DEMO.$$$", (8, 21, 16), len(packed)
+                    package, "bottom", len(packed)
                 ),
                 build_installer._paths_text("DEMO.PKG", "DEMO.$$$"),
                 screen=packed,
+            )
+
+    def test_build_rejects_split_staging_before_assembly(self) -> None:
+        with self.assertRaisesRegex(
+            installer_package.PackageError, "screen staging RAM"
+        ):
+            installer_package.validate_split_staging(
+                installer_package.MAX_PACKAGE_SIZE, 0x301
             )
 
 

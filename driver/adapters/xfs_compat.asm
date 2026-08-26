@@ -1,7 +1,7 @@
-; Compact XFS compatibility seam for Sampleport/sampleboard overlays.
-; Keeps their esx_* globals and entry points, but all handles go through the
-; Spectranext VFS jump table. READDIR returns only a NUL filename, so this
-; adapter synthesizes the bounded short dirent expected by these products.
+; Compact XFS compatibility seam for consumers with an established esx_* ABI.
+; Keeps the compatibility globals and entry points, but all handles go through
+; the Spectranext VFS jump table. READDIR returns only a NUL filename, so this
+; adapter synthesizes the bounded short dirent expected by that ABI.
 
 SECTION code_user
 
@@ -49,10 +49,10 @@ defc XFS_CREATE_BC = $01B6       ; 0666
 defc XFS_ERR_NAMETOOLONG = $15
 defc XFS_ERR_EOF = $21
 IFNDEF SPXN_XFS_STATE_BASE
-    defc SPXN_XFS_STATE_BASE = $5B30
+    ERROR "define SPXN_XFS_STATE_BASE from the consumer memory map"
 ENDIF
 IFNDEF SPXN_XFS_DIR_SCRATCH
-    defc SPXN_XFS_DIR_SCRATCH = $662B
+    ERROR "define SPXN_XFS_DIR_SCRATCH from the consumer memory map"
 ENDIF
 defc XFS_DIR_SCRATCH = SPXN_XFS_DIR_SCRATCH ; full 256-byte READDIR area
 ; A consumer may intentionally place live bytes inside the 256-byte scratch
@@ -63,10 +63,54 @@ IFNDEF SPXN_XFS_SCRATCH_PRESERVE_BASE
     defc SPXN_XFS_SCRATCH_PRESERVE_BASE = 0
 ENDIF
 IFNDEF SPXN_XFS_SCRATCH_PRESERVE_SIZE
-    defc SPXN_XFS_SCRATCH_PRESERVE_SIZE = 0
+    ERROR "define SPXN_XFS_SCRATCH_PRESERVE_SIZE (zero when scratch is disjoint)"
 ENDIF
 IFNDEF SPXN_XFS_SCRATCH_PRESERVE_BACKUP
     defc SPXN_XFS_SCRATCH_PRESERVE_BACKUP = 0
+ENDIF
+; Fail assembly before a consumer can bind the adapter to wrapped, ROM-window
+; or mutually overlapping storage.  The preserve source is intentionally a
+; live subrange of scratch; its backup must be outside scratch and adapter state.
+IF SPXN_XFS_STATE_BASE < $4000
+    ERROR "SPXN_XFS_STATE_BASE must be writable Spectrum RAM"
+ENDIF
+IF SPXN_XFS_STATE_BASE + 20 > $10000
+    ERROR "SPXN_XFS_STATE_BASE range wraps past RAM"
+ENDIF
+IF SPXN_XFS_DIR_SCRATCH < $4000
+    ERROR "SPXN_XFS_DIR_SCRATCH must be writable Spectrum RAM"
+ENDIF
+IF SPXN_XFS_DIR_SCRATCH + 256 > $10000
+    ERROR "SPXN_XFS_DIR_SCRATCH range wraps past RAM"
+ENDIF
+IF SPXN_XFS_STATE_BASE < SPXN_XFS_DIR_SCRATCH + 256
+IF SPXN_XFS_DIR_SCRATCH < SPXN_XFS_STATE_BASE + 20
+    ERROR "XFS state and directory scratch overlap"
+ENDIF
+ENDIF
+IF SPXN_XFS_SCRATCH_PRESERVE_SIZE
+IF SPXN_XFS_SCRATCH_PRESERVE_BASE < SPXN_XFS_DIR_SCRATCH
+    ERROR "XFS preserve source must start inside directory scratch"
+ENDIF
+IF SPXN_XFS_SCRATCH_PRESERVE_BASE + SPXN_XFS_SCRATCH_PRESERVE_SIZE > SPXN_XFS_DIR_SCRATCH + 256
+    ERROR "XFS preserve source must fit inside directory scratch"
+ENDIF
+IF SPXN_XFS_SCRATCH_PRESERVE_BACKUP < $4000
+    ERROR "XFS preserve backup must be writable Spectrum RAM"
+ENDIF
+IF SPXN_XFS_SCRATCH_PRESERVE_BACKUP + SPXN_XFS_SCRATCH_PRESERVE_SIZE > $10000
+    ERROR "XFS preserve backup range wraps past RAM"
+ENDIF
+IF SPXN_XFS_SCRATCH_PRESERVE_BACKUP < SPXN_XFS_DIR_SCRATCH + 256
+IF SPXN_XFS_DIR_SCRATCH < SPXN_XFS_SCRATCH_PRESERVE_BACKUP + SPXN_XFS_SCRATCH_PRESERVE_SIZE
+    ERROR "XFS preserve backup overlaps directory scratch"
+ENDIF
+ENDIF
+IF SPXN_XFS_SCRATCH_PRESERVE_BACKUP < SPXN_XFS_STATE_BASE + 20
+IF SPXN_XFS_STATE_BASE < SPXN_XFS_SCRATCH_PRESERVE_BACKUP + SPXN_XFS_SCRATCH_PRESERVE_SIZE
+    ERROR "XFS preserve backup overlaps adapter state"
+ENDIF
+ENDIF
 ENDIF
 defc KIND_FILE   = 1
 defc KIND_DIR    = 2
@@ -419,27 +463,37 @@ xfs_close_call:
     ld (_spxn_regs), a
     call _spxn_rom_error_clear
     call _spxn_rom_hlcall
-    ld a, l
-    and 1
-    neg                         ; 0 success, $FF error
-    ld l, a
-    ld h, 0
-    push hl
+    bit 0, l
+    jr nz, xfs_close_fail
     call xfs_clear_state
-    pop hl
+    ld hl, 0
     ret
 xfs_open_restore_fail:
     pop af
     pop bc
     pop de
     pop hl
-    jp xfs_open_fail
+    ; The predecessor is still live after a failed close.  Hide the attempted
+    ; new handle from the caller, but retain fd/kind so a retry can close it.
+    xor a
+    ld (_esx_handle), a
+    ret
 xfs_close_fail:
     ld hl, $00FF
     ret
 
 ; void esx_funlink(const char *path) __z88dk_fastcall
 _esx_funlink:
+    push hl
+    ld a, (active_kind)
+    or a
+    jr z, xfs_unlink_no_previous
+    call _esx_fclose
+    ld a, l
+    or a
+    jr nz, xfs_unlink_close_fail
+xfs_unlink_no_previous:
+    pop hl
     call xfs_select_slot0
     ld (_spxn_regs + 5), hl
     call _spxn_rom_error_clear
@@ -448,6 +502,11 @@ _esx_funlink:
     bit 0, l
     jr nz, xfs_unlink_fail
     ld hl, 1
+    ld (_esx_result), hl
+    ret
+xfs_unlink_close_fail:
+    pop hl
+    ld hl, 0
     ld (_esx_result), hl
     ret
 
@@ -538,7 +597,9 @@ xfs_opendir_no_previous:
     jp xfs_publish_handle
 xfs_opendir_close_fail:
     pop hl
-    jp xfs_open_fail
+    xor a
+    ld (_esx_handle), a
+    ret
 
 _esx_readdir:
     call xfs_scratch_preserve
@@ -623,8 +684,8 @@ PUBLIC _esx_buf
 PUBLIC _esx_count
 PUBLIC _esx_result
 
-; Consumer-owned fixed RAM. Defaults preserve the original Sampleport ABI;
-; another port must bind both regions to its own documented memory map.
+; Consumer-owned fixed RAM. Every port must bind both regions to its own
+; documented memory map; there are deliberately no silent address defaults.
 defc _esx_handle = SPXN_XFS_STATE_BASE
 defc _esx_buf    = SPXN_XFS_STATE_BASE + 1
 defc _esx_count  = SPXN_XFS_STATE_BASE + 3

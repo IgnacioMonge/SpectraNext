@@ -122,3 +122,13 @@ uint8_t spxn_rom_error(void)
 {
     return last_error;
 }
+
+void spxn_rom_error_clear(void)
+{
+    last_error = 0u;
+}
+
+void spxn_rom_error_set(uint8_t error)
+{
+    last_error = error;
+}

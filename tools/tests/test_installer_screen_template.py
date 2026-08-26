@@ -11,19 +11,25 @@ class InstallerScreenTemplateTests(unittest.TestCase):
     def test_template_has_canonical_geometry(self) -> None:
         screen = installer_screen_template.build_template("DEMO")
         self.assertEqual(len(screen), spectrum_screen.SCR_SIZE)
-        bar = screen[
-            6144
-            + installer_screen_template.PROGRESS_Y * 32
-            + installer_screen_template.PROGRESS_X : 6144
-            + installer_screen_template.PROGRESS_Y * 32
-            + installer_screen_template.PROGRESS_X
-            + installer_screen_template.PROGRESS_WIDTH
-        ]
-        self.assertEqual(bar, b"F" * installer_screen_template.PROGRESS_WIDTH)
-        self.assertEqual(installer_screen_template.ARTWORK_HEIGHT, 168)
-        self.assertEqual(installer_screen_template.ABOVE_BAR_HEIGHT, 168)
-        self.assertEqual(installer_screen_template.PROGRESS_X, 10)
-        self.assertEqual(installer_screen_template.PROGRESS_WIDTH, 13)
+        for row in (22, 23):
+            start = 6144 + row * 32 + installer_screen_template.PANEL_X
+            self.assertEqual(
+                screen[start : start + installer_screen_template.PANEL_WIDTH],
+                bytes((spectrum_screen.INSTALLER_ATTR,))
+                * installer_screen_template.PANEL_WIDTH,
+            )
+        self.assertEqual(installer_screen_template.ARTWORK_HEIGHT, 192)
+        self.assertEqual(installer_screen_template.PANEL_X, 12)
+        self.assertEqual(installer_screen_template.PANEL_WIDTH, 8)
+
+    def test_top_template_moves_only_the_fixed_panel(self) -> None:
+        screen = installer_screen_template.build_template("DEMO", "top")
+        start = 6144 + installer_screen_template.PANEL_X
+        self.assertEqual(
+            screen[start : start + installer_screen_template.PANEL_WIDTH],
+            bytes((spectrum_screen.INSTALLER_ATTR,))
+            * installer_screen_template.PANEL_WIDTH,
+        )
 
     def test_writes_scr_and_png_preview(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

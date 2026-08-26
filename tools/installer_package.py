@@ -21,7 +21,11 @@ COPY_BUFFER = 0x6C00
 COMPACT_COPY_BUFFER = 0x6B20
 PRIMARY_PACKAGE_SIZE = 0x10000 - COMPACT_COPY_BUFFER
 SPLIT_PRIMARY_PACKAGE_SIZE = 0x10000 - COPY_BUFFER
-SCREEN_SPILL_SIZE = 0x1800
+SCREEN_STAGING_BASE = 0x4000
+SCREEN_BITMAP_END = 0x5800
+SCREEN_STAGING_END = 0x5B00
+SCREEN_STAGING_SIZE = SCREEN_STAGING_END - SCREEN_STAGING_BASE
+SCREEN_SPILL_SIZE = SCREEN_BITMAP_END - SCREEN_STAGING_BASE
 MAX_PACKAGE_SIZE = SPLIT_PRIMARY_PACKAGE_SIZE + SCREEN_SPILL_SIZE
 VERSION_RE = re.compile(r"^(\d+)\.(\d+)(?:\.(\d+))?(?:-[-A-Za-z0-9.]+)?$")
 
@@ -49,6 +53,25 @@ class PackageError(ValueError):
     """Invalid manifest input, compressor output, or SPXI package."""
 
 
+def validate_split_staging(package_size: int, packed_screen_size: int) -> None:
+    """Reject split packages whose spill leaves no room for the screen backup."""
+    if package_size <= PRIMARY_PACKAGE_SIZE:
+        return
+    spill_size = package_size - SPLIT_PRIMARY_PACKAGE_SIZE
+    backup_capacity = SCREEN_STAGING_SIZE - spill_size
+    if packed_screen_size <= 0 or packed_screen_size > backup_capacity:
+        maximum = min(
+            MAX_PACKAGE_SIZE,
+            SPLIT_PRIMARY_PACKAGE_SIZE
+            + max(0, SCREEN_STAGING_SIZE - packed_screen_size),
+        )
+        raise PackageError(
+            "package plus loading-screen backup exceeds screen staging RAM: "
+            f"package={package_size}, packed_screen={packed_screen_size}, "
+            f"maximum_package={maximum}"
+        )
+
+
 @dataclass(frozen=True)
 class InputEntry:
     role: str
@@ -66,6 +89,17 @@ class PackedEntry:
     offset: int
     crc: int
     delta: int
+    flags: int
+
+
+@dataclass(frozen=True)
+class DecodedEntry:
+    role: str
+    name: str
+    data: bytes
+    offset: int
+    packed_size: int
+    raw_size: int
     flags: int
 
 
@@ -312,7 +346,7 @@ def build_package(
     return package, tuple(packed_entries)
 
 
-def validate_package(package: bytes) -> tuple[dict[str, int], ...]:
+def decode_package(package: bytes) -> tuple[DecodedEntry, ...]:
     if len(package) < HEADER_SIZE or package[:4] != MAGIC:
         raise PackageError("SPXI magic mismatch")
     if package[4] != FORMAT_VERSION or package[11] != 0:
@@ -325,13 +359,14 @@ def validate_package(package: bytes) -> tuple[dict[str, int], ...]:
         raise PackageError("invalid SPXI header size")
     seen: set[str] = set()
     last_end = header_size
-    result: list[dict[str, int]] = []
+    result: list[DecodedEntry] = []
     version_count = launcher_count = 0
     for index in range(count):
         start = HEADER_SIZE + index * ENTRY_SIZE
         record = package[start : start + ENTRY_SIZE]
         try:
-            validate_role(record[:4].decode("ascii", errors="strict"))
+            role = record[:4].decode("ascii", errors="strict")
+            validate_role(role)
         except UnicodeDecodeError as error:
             raise PackageError("invalid SPXI role") from error
         raw_size = int.from_bytes(record[4:6], "little")
@@ -366,15 +401,30 @@ def validate_package(package: bytes) -> tuple[dict[str, int], ...]:
         launcher_count += bool(flags & FLAG_LAUNCHER)
         last_end = offset + packed_size
         result.append(
-            {
-                "offset": offset,
-                "packed_size": packed_size,
-                "raw_size": raw_size,
-                "flags": flags,
-            }
+            DecodedEntry(
+                role,
+                name,
+                restored,
+                offset,
+                packed_size,
+                raw_size,
+                flags,
+            )
         )
     if last_end != len(package):
         raise PackageError("trailing SPXI package bytes")
     if version_count != 1 or launcher_count != 1:
         raise PackageError("SPXI role cardinality mismatch")
     return tuple(result)
+
+
+def validate_package(package: bytes) -> tuple[dict[str, int], ...]:
+    return tuple(
+        {
+            "offset": entry.offset,
+            "packed_size": entry.packed_size,
+            "raw_size": entry.raw_size,
+            "flags": entry.flags,
+        }
+        for entry in decode_package(package)
+    )

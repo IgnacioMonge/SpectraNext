@@ -1,6 +1,6 @@
 """Executable gate for the XFS compatibility seam.
 
-Runs `adapters/sampleport_xfs.asm` against the emulated ROM and asserts the
+Runs `adapters/xfs_compat.asm` against the emulated ROM and asserts the
 portable configuration transaction from docs/porting.md: create `/CFG` when it
 is missing, distinguish a new file by positively scanning its parent,
 overwrite an existing flash path without a second commit, and remove only what
@@ -23,7 +23,7 @@ DRIVER = ROOT / "tests" / "harness_xfs_driver.asm"
 SOURCES = (
     DRIVER,
     ROOT / "spxn_rom.asm",
-    ROOT / "adapters" / "sampleport_xfs.asm",
+    ROOT / "adapters" / "xfs_compat.asm",
 )
 
 CFG_DIR = "/CFG"
@@ -54,7 +54,13 @@ def check(condition: bool, message: str) -> None:
         raise GateError(f"xfs adapter gate: {message}")
 
 
-def build_driver(defines=("SPXN_XFS_DIR_SCRATCH=$7000",)) -> tuple[bytes, dict[str, int]]:
+def build_driver(
+    defines=(
+        "SPXN_XFS_STATE_BASE=$5B30",
+        "SPXN_XFS_DIR_SCRATCH=$7000",
+        "SPXN_XFS_SCRATCH_PRESERVE_SIZE=0",
+    )
+) -> tuple[bytes, dict[str, int]]:
     assembler = shutil.which("z88dk-z80asm")
     if assembler is None:
         raise HarnessError("z88dk-z80asm not found")
@@ -342,7 +348,88 @@ def case_scratch_live_range_is_preserved(image, symbols) -> None:
           f"readdir scratch guard failed at stage {stage}")
 
 
+def case_failed_predecessor_close_blocks_open(image, symbols) -> None:
+    files = [
+        MockFile(CFG_DIR, 0, b"", directory=True),
+        MockFile(CFG_PATH, 0, b"OLD"),
+    ]
+    result, stage, failed = save(
+        image, symbols, files, faults={"closedir": 1}, mode=6
+    )
+    check(failed == 0 and stage == STAGE_OK,
+          f"failed-close retention probe failed at stage {stage}")
+    check(not result.named("OPEN"),
+          "a new OPEN ran after the predecessor close failed")
+    closes = [
+        call.name for call in result.calls
+        if call.name in ("CLOSEDIR", "VCLOSE")
+    ]
+    check(closes == ["CLOSEDIR", "CLOSEDIR"],
+          f"failed directory close was not retried as CLOSEDIR: {closes}")
+
+
+def case_seek_uses_live_file_descriptor(image, symbols) -> None:
+    files = [MockFile(CFG_PATH, 0, b"DATA")]
+    result, stage, failed = save(image, symbols, files, mode=7)
+    check(failed == 0 and stage == STAGE_OK,
+          f"seek execution probe failed at stage {stage}")
+    seeks = result.named("LSEEK")
+    check(len(seeks) == 1, f"seek probe issued {len(seeks)} LSEEK calls")
+    seek = seeks[0]
+    check(seek.a >= 0x14 and seek.bc == 0 and seek.de == 0 and seek.hl == 2,
+          f"seek registers are not fd/SEEK_SET/DEHL=2: {seek}")
+
+
+def reject_memory_layout(defines: tuple[str, ...], message: str) -> None:
+    try:
+        build_driver(defines)
+    except HarnessError as error:
+        check(message in str(error),
+              f"invalid memory layout failed for the wrong reason: {error}")
+    else:
+        raise GateError(f"xfs adapter gate: accepted invalid layout: {message}")
+
+
 def main() -> int:
+    try:
+        build_driver(())
+    except HarnessError as error:
+        check(
+            "SPXN_XFS_STATE_BASE" in str(error)
+            and "SPXN_XFS_DIR_SCRATCH" in str(error)
+            and "SPXN_XFS_SCRATCH_PRESERVE_SIZE" in str(error),
+            "missing memory bindings did not produce the expected assembly errors",
+        )
+    else:
+        raise GateError("xfs adapter gate: adapter accepted implicit memory bindings")
+    reject_memory_layout(
+        (
+            "SPXN_XFS_STATE_BASE=$7000",
+            "SPXN_XFS_DIR_SCRATCH=$7008",
+            "SPXN_XFS_SCRATCH_PRESERVE_SIZE=0",
+        ),
+        "state and directory scratch overlap",
+    )
+    reject_memory_layout(
+        (
+            "SPXN_XFS_STATE_BASE=$5B30",
+            "SPXN_XFS_DIR_SCRATCH=$7000",
+            "SPXN_XFS_SCRATCH_PRESERVE_BASE=$7000",
+            "SPXN_XFS_SCRATCH_PRESERVE_SIZE=$0040",
+            "SPXN_XFS_SCRATCH_PRESERVE_BACKUP=$7080",
+        ),
+        "backup overlaps directory scratch",
+    )
+    reject_memory_layout(
+        (
+            "SPXN_XFS_STATE_BASE=$5B30",
+            "SPXN_XFS_DIR_SCRATCH=$7000",
+            "SPXN_XFS_SCRATCH_PRESERVE_BASE=$7100",
+            "SPXN_XFS_SCRATCH_PRESERVE_SIZE=$0040",
+            "SPXN_XFS_SCRATCH_PRESERVE_BACKUP=$7200",
+        ),
+        "source must fit inside directory scratch",
+    )
     image, symbols = build_driver()
     for name in ("xfs_stage", "xfs_failed", "xfs_record"):
         if name not in symbols:
@@ -358,10 +445,14 @@ def main() -> int:
     case_missing_parent_is_rejected(image, symbols)
     case_existing_long_name_is_not_recreated(image, symbols)
     case_overlong_path_is_bounded(image, symbols)
+    case_failed_predecessor_close_blocks_open(image, symbols)
+    case_seek_uses_live_file_descriptor(image, symbols)
     unguarded_image, unguarded_symbols = build_driver(
         (
+            "SPXN_XFS_STATE_BASE=$5B30",
             "SPXN_XFS_DIR_SCRATCH=$7000",
             "SPXN_XFS_SCRATCH_PRESERVE_BASE=$7000",
+            "SPXN_XFS_SCRATCH_PRESERVE_SIZE=0",
         )
     )
     _, _, unguarded_failed = save(
@@ -370,6 +461,7 @@ def main() -> int:
           "negative control did not expose scratch/live-state corruption")
     guarded_image, guarded_symbols = build_driver(
         (
+            "SPXN_XFS_STATE_BASE=$5B30",
             "SPXN_XFS_DIR_SCRATCH=$7000",
             "SPXN_XFS_SCRATCH_PRESERVE_BASE=$7000",
             "SPXN_XFS_SCRATCH_PRESERVE_SIZE=$0040",
@@ -384,7 +476,11 @@ def main() -> int:
     check(guarded_symbols.get("_spxn_xfs_scratch_preserve_backup") == 0x7200,
           "consumer preserve backup override was ignored")
     _, relocated = build_driver(
-        ("SPXN_XFS_STATE_BASE=$5B40", "SPXN_XFS_DIR_SCRATCH=$7200")
+        (
+            "SPXN_XFS_STATE_BASE=$5B40",
+            "SPXN_XFS_DIR_SCRATCH=$7200",
+            "SPXN_XFS_SCRATCH_PRESERVE_SIZE=0",
+        )
     )
     check(relocated.get("_esx_handle") == 0x5B40,
           "consumer state base override was ignored")
