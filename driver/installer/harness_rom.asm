@@ -557,11 +557,11 @@ do_read_go:
     jr z,do_read_linear
     ld h,d
     ld l,e
-    ld de,$9400
+    ld de,$93E0
     or a
     sbc hl,de
     jr c,do_read_split_primary
-    ld de,$4000
+    ld de,$3000
     add hl,de
     jr do_read_source_ready
 do_read_split_primary:
@@ -1031,6 +1031,11 @@ defc harness_fault_unlink = fault_unlink
 defc harness_fault_chmod = fault_chmod
 
 ; ------------------------------------------------------------ jump table
+    defs $3E81 - ASMPC
+    ret                           ; $3E81 PUSHPAGEA (single-page test model)
+    defs $3E84 - ASMPC
+    ret                           ; $3E84 POPPAGEA
+
     defs $3EAE - ASMPC
     jp stub_opendir               ; $3EAE OPENDIR
     jp stub_open                  ; $3EB1 OPEN

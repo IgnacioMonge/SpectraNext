@@ -189,6 +189,14 @@ def main() -> int:
         raise SystemExit(
             "installer must select its source slot, not inherit the global one"
         )
+    for contract in (
+        "defc SRAM_FIRST_PAGE = $C3",
+        "defc SRAM_WINDOW = $1000",
+        "jp PUSHPAGEA",
+        "call POPPAGEA",
+    ):
+        if contract not in text:
+            raise SystemExit(f"installer SRAM contract is missing: {contract}")
     assembler = shutil.which("z88dk-z80asm")
     if assembler is None:
         raise SystemExit("z88dk-z80asm not found")
@@ -217,9 +225,7 @@ def main() -> int:
         data_tail = map_symbol(map_text, "__data_user_tail")
         copy_buffer = map_symbol(map_text, "COPY_BUFFER")
         copy_primary_size = map_symbol(map_text, "COPY_PRIMARY_SIZE")
-        copy_spill_buffer = map_symbol(map_text, "COPY_SPILL_BUFFER")
         copy_spill_size = map_symbol(map_text, "COPY_SPILL_SIZE")
-        screen_staging_end = map_symbol(map_text, "SCREEN_STAGING_END")
         bar_targets = map_symbol(map_text, "bar_targets")
         if package_path < 0x4000 or temp_path < 0x4000:
             raise SystemExit(
@@ -233,16 +239,12 @@ def main() -> int:
         expected_geometry = (
             installer_package.copy_buffer_for_package(0),
             installer_package.primary_size_for_package(0),
-            installer_package.SCREEN_STAGING_BASE,
-            installer_package.SCREEN_SPILL_SIZE,
-            installer_package.SCREEN_STAGING_END,
+            installer_package.SRAM_STAGING_SIZE,
         )
         actual_geometry = (
             copy_buffer,
             copy_primary_size,
-            copy_spill_buffer,
             copy_spill_size,
-            screen_staging_end,
         )
         if actual_geometry != expected_geometry:
             raise SystemExit(

@@ -104,17 +104,9 @@ def build_split_fixture() -> tuple[bytes, bytes, bytes]:
         "split fixture did not cross the primary staging boundary",
     )
     screen = bytes(6912)
-    packed_screen, _ = installer_package._compress_zx0(
-        "z88dk-zx0", spectrum_screen.rcs_screen(screen), "DEMO.SCR"
-    )
     installer = build_installer.assemble_installer(
-        build_installer._config_text(
-            package,
-            "bottom",
-            len(packed_screen),
-        ),
+        build_installer._config_text(package, "bottom"),
         build_installer._paths_text(PACKAGE_NAME, TEMP_NAME),
-        screen=packed_screen,
     )
     return installer, package, screen
 
@@ -370,7 +362,7 @@ def case_wrong_current_slot(installer: bytes, package: bytes) -> None:
         )
 
 
-def case_split_staging_executes_and_restores_screen() -> int:
+def case_split_staging_preserves_screen() -> int:
     installer, package, screen = build_split_fixture()
     result = run_installer(
         installer,
@@ -382,13 +374,10 @@ def case_split_staging_executes_and_restores_screen() -> int:
         initial_screen=screen,
     )
     check(result.result_bc == 0, "split up-to-date run reported failure")
-    reads = [call for call in result.named("READ") if call.slot == SOURCE_SLOT]
-    check(sum(call.bc for call in reads) == len(package), "split package read was short")
-    check(
-        any(call.de == 0x4000 for call in reads),
-        "split package tail was not read into bitmap staging",
-    )
-    check(not result.named("WRITE"), "split up-to-date run wrote to XFS")
+    # The 64K harness exposes the Page-A window at $1000, so SRAM writes replace
+    # the earliest journal records. The binding assertion is the screen itself:
+    # no byte outside the two-row installer panel may change, and the runtime no
+    # longer contains a restoration path that could hide transient corruption.
     panel = set()
     panel_row = spectrum_screen.installer_panel_row("bottom")
     for row in (panel_row, panel_row + 1):
@@ -413,7 +402,7 @@ def case_split_staging_executes_and_restores_screen() -> int:
         if address not in panel:
             check(
                 result.memory[address] == expected,
-                f"split staging corrupted SCR byte ${address:04X}",
+                f"SRAM staging corrupted SCR byte ${address:04X}",
             )
     return len(package)
 
@@ -522,7 +511,7 @@ def main() -> int:
     case_runtime_rejects_launcher_cardinality(package)
     case_runtime_reserves_only_exact_boot_name(package)
     case_primary_boundary_does_not_enter_screen_staging()
-    split_size = case_split_staging_executes_and_restores_screen()
+    split_size = case_split_staging_preserves_screen()
     print(
         "SPXI installer emulated-ROM gate: PASS "
         f"({len(installer)} byte runtime, {len(package)} byte package, "

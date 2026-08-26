@@ -382,16 +382,14 @@ The raw TAP/OVL/DAT set may exceed the installer's contiguous high-memory
 staging area. Independently compressed ZX0 entries solve that without host
 banking: the packed package is the network-stage payload, and one entry at a
 time expands into the reusable output buffer after the package has moved to
-XFS. Packages up to 38,112 bytes use `$6B20..$FFFF` without touching the
-display. Larger packages use `$6C00..$FFFF` first and may spill at most 6 KiB
-into the screen bitmap `$4000..$57FF`. The embedded RCS+ZX0 backup represents
-the complete 6912-byte screen. Its resident prefix remains below `$6C00`; only
-the part that the package would overwrite is relocated after the spill and may
-extend through the attributes up to `$5AFF`. Package spill plus that relocated
-tail must fit below `$5B00`. The installer reconstructs the packed stream and
-restores the complete bitmap and attributes before drawing progress; it never
-borrows system variables. A manual one-file transfer can still stage bytes
-directly through RAM:
+XFS. Packages up to 38,112 bytes use `$6B20..$FFFF`. Larger packages use
+`$6C20..$FFFF`; the installer temporarily preserves its first 1 KiB and the
+package tail in developer SRAM pages starting at `$C3`, using Page A only for
+bounded copies. ROM file I/O still uses Spectrum RAM as required by the VFS
+ABI. Package bytes never enter `$4000..$5AFF`, so the supplied 6912-byte SCR
+remains visible and unchanged except for the configured two-row status panel.
+No compressed screen copy is embedded in `.INS`. A manual one-file transfer
+can still stage bytes directly through RAM:
 
 ```
 %fs 3
@@ -557,7 +555,7 @@ immutable files installed beside it. Installed names are flat ASCII names of
 at most 15 bytes. The compiler rejects duplicate names, `boot.zx`, paths,
 missing launch payloads, `/CFG` targets by construction, oversized 16-bit
 entries, unsafe in-place ZX0 deltas and packages larger than the 44,032-byte
-split staging window. It generates the local product-named `.ZX` launcher and
+RAM-plus-cartridge-SRAM staging window. It generates the local product-named `.ZX` launcher and
 standardized seven-byte `SPXV` version marker automatically and places it last.
 The runtime rejects any package where that marker is not the final entry, so a
 later entry cannot fail after publishing the version that declares the

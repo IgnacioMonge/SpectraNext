@@ -13,13 +13,15 @@ packed_source:    defw 0
 remaining:        defw 0
 requested:        defw 0
 io_ptr:           defw 0
+IF INSTALL_PACKAGE_SIZE > COPY_PRIMARY_SIZE
+sram_ptr:         defw 0
+ENDIF
 source_fd:        defb 0
 dest_fd:          defb 0
 source_open:      defb 0
 dest_open:        defb 0
 new_file:         defb 0
 temp_touched:     defb 0
-screen_restored:  defb 0
 entry_count:      defb 0
 entries_left:     defb 0
 entry_index:      defb 0

@@ -113,10 +113,12 @@ IF INSTALL_PACKAGE_SIZE > COPY_PRIMARY_SIZE
     ret c
     ld hl,INSTALL_PACKAGE_SIZE-COPY_PRIMARY_SIZE
     ld (remaining),hl
-    ld hl,COPY_SPILL_BUFFER
-    ld (io_ptr),hl
+    call write_sram_tail
+    ret c
 ENDIF
+IF INSTALL_PACKAGE_SIZE <= COPY_PRIMARY_SIZE
     call write_exact
+ENDIF
     ret c
     jp close_dest_checked
 
@@ -457,6 +459,155 @@ choose_request:
     ld b,h
     ld c,l
     ret
+
+IF INSTALL_PACKAGE_SIZE > COPY_PRIMARY_SIZE
+; Read the remote tail through COPY_BUFFER, checksum it and retain it after
+; the displaced prefix in two short-lived developer SRAM pages.
+read_sram_tail:
+read_sram_tail_loop:
+    ld hl,(remaining)
+    ld a,h
+    or l
+    ret z
+    call choose_sram_request
+    ld (requested),bc
+    ld a,(source_fd)
+    ld de,COPY_BUFFER
+    ld hl,READ
+    call HLCALL
+    ret c
+    ld a,b
+    or c
+    jp z,io_error
+    ld hl,(requested)
+    or a
+    sbc hl,bc
+    jp c,io_error
+    ld hl,(remaining)
+    or a
+    sbc hl,bc
+    jp c,io_error
+    ld (remaining),hl
+    push bc
+    ld hl,COPY_BUFFER
+    ld de,(expected_crc)
+    call crc16_ccitt_continue
+    ld (expected_crc),de
+    pop bc
+    call sram_store
+    jr read_sram_tail_loop
+
+; The primary span has already been written, so COPY_BUFFER can now bounce
+; the retained SRAM tail to XFS without touching the loading screen.
+write_sram_tail:
+write_sram_tail_loop:
+    ld hl,(remaining)
+    ld a,h
+    or l
+    ret z
+    call choose_sram_request
+    ld (requested),bc
+    call sram_load
+    ld hl,COPY_BUFFER
+    ld a,(dest_fd)
+    ld ix,WRITE
+    call IXCALL
+    ret c
+    ld a,b
+    or c
+    jp z,io_error
+    ld hl,(requested)
+    or a
+    sbc hl,bc
+    jp c,io_error
+    call sram_advance
+    ld hl,(remaining)
+    or a
+    sbc hl,bc
+    jp c,io_error
+    ld (remaining),hl
+    jr write_sram_tail_loop
+
+choose_sram_request:
+    call choose_request
+    ld hl,SRAM_WINDOW_END
+    ld de,(sram_ptr)
+    or a
+    sbc hl,de
+    ld a,b
+    cp h
+    ret c
+    jr nz,choose_sram_page_limit
+    ld a,c
+    cp l
+    ret c
+    ret z
+choose_sram_page_limit:
+    ld b,h
+    ld c,l
+    ret
+
+sram_reset:
+    ld a,SRAM_FIRST_PAGE
+    ld (entry_index),a
+    ld hl,SRAM_WINDOW
+    ld (sram_ptr),hl
+    ret
+
+; BC bytes, COPY_BUFFER -> current SRAM cursor; advances the cursor.
+sram_store:
+    ld (requested),bc
+    call sram_map
+    ld hl,COPY_BUFFER
+    ld de,(sram_ptr)
+    ld bc,(requested)
+    ldir
+    call sram_unmap
+    ld bc,(requested)
+    jp sram_advance
+
+; BC bytes, current SRAM cursor -> COPY_BUFFER; does not advance the cursor.
+sram_load:
+    ld (requested),bc
+    call sram_map
+    ld hl,(sram_ptr)
+    ld de,COPY_BUFFER
+    ld bc,(requested)
+    ldir
+    call sram_unmap
+    ld bc,(requested)
+    ret
+
+sram_map:
+    ld a,i
+    di
+    push af
+    call PAGEIN
+    ld a,(entry_index)
+    jp PUSHPAGEA
+
+sram_unmap:
+    call POPPAGEA
+    call PAGEOUT
+    pop af
+    jp po,sram_unmap_done
+    ei
+sram_unmap_done:
+    ret
+
+sram_advance:
+    ld hl,(sram_ptr)
+    add hl,bc
+    ld a,h
+    cp SRAM_WINDOW_END/256
+    jr c,sram_advance_store
+    ld hl,entry_index
+    inc (hl)
+    ld hl,SRAM_WINDOW
+sram_advance_store:
+    ld (sram_ptr),hl
+    ret
+ENDIF
 
 remove_temp_checked:
     call select_local_slot

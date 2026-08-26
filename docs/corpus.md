@@ -184,8 +184,8 @@ Contrato visual:
 
 El compilador emite `boot.zx`, launcher local, paquete SPXI, pantalla,
 `package.json` e `index.txt`. Valida nombres, cardinalidad del launcher y del
-marcador de versión, offsets, tamaños, CRC, límites de RAM y convivencia entre
-spill del paquete y backup de pantalla.
+marcador de versión, offsets, tamaños, CRC y límites conjuntos de RAM y SRAM.
+La pantalla nunca se usa como staging del paquete.
 
 El recurso publicado vive en slot 2 de solo lectura. El programa instalado y
 su estado viven en slot 0. `boot.zx` es remoto y reservado; no se instala como

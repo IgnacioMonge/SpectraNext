@@ -17,16 +17,14 @@ HEADER_SIZE = 12
 ENTRY_SIZE = 32
 MAX_ENTRIES = 15
 MAX_NAME = 15
-COPY_BUFFER = 0x6C00
+COPY_BUFFER = 0x6C20
 COMPACT_COPY_BUFFER = 0x6B20
 PRIMARY_PACKAGE_SIZE = 0x10000 - COMPACT_COPY_BUFFER
 SPLIT_PRIMARY_PACKAGE_SIZE = 0x10000 - COPY_BUFFER
-SCREEN_STAGING_BASE = 0x4000
-SCREEN_BITMAP_END = 0x5800
-SCREEN_STAGING_END = 0x5B00
-SCREEN_STAGING_SIZE = SCREEN_STAGING_END - SCREEN_STAGING_BASE
-SCREEN_SPILL_SIZE = SCREEN_BITMAP_END - SCREEN_STAGING_BASE
-MAX_PACKAGE_SIZE = SPLIT_PRIMARY_PACKAGE_SIZE + SCREEN_SPILL_SIZE
+SRAM_STAGING_SIZE = 0x1820
+SRAM_FIRST_PAGE = 0xC3
+SRAM_WINDOW = 0x1000
+MAX_PACKAGE_SIZE = SPLIT_PRIMARY_PACKAGE_SIZE + SRAM_STAGING_SIZE
 VERSION_RE = re.compile(r"^(\d+)\.(\d+)(?:\.(\d+))?(?:-[-A-Za-z0-9.]+)?$")
 
 FLAG_VERSION = 0x01
@@ -49,8 +47,8 @@ def primary_size_for_package(package_size: int) -> int:
     )
 
 
-def screen_spill_size(package_size: int) -> int:
-    """Return the screen prefix overwritten by split package staging."""
+def sram_tail_size(package_size: int) -> int:
+    """Return the package tail retained in cartridge SRAM."""
     return (
         0
         if package_size <= PRIMARY_PACKAGE_SIZE
@@ -60,29 +58,6 @@ def screen_spill_size(package_size: int) -> int:
 
 class PackageError(ValueError):
     """Invalid manifest input, compressor output, or SPXI package."""
-
-
-def validate_split_staging(
-    package_size: int, packed_screen_size: int, resident_screen_size: int = 0
-) -> None:
-    """Reject split packages whose spill leaves no room for the screen backup."""
-    if package_size <= PRIMARY_PACKAGE_SIZE:
-        return
-    if not 0 <= resident_screen_size <= packed_screen_size:
-        raise PackageError("invalid resident loading-screen backup size")
-    spill_size = screen_spill_size(package_size)
-    backup_capacity = SCREEN_STAGING_SIZE - spill_size + resident_screen_size
-    if packed_screen_size <= 0 or packed_screen_size > backup_capacity:
-        maximum = min(
-            MAX_PACKAGE_SIZE,
-            SPLIT_PRIMARY_PACKAGE_SIZE
-            + max(0, SCREEN_STAGING_SIZE - packed_screen_size),
-        )
-        raise PackageError(
-            "package plus loading-screen backup exceeds screen staging RAM: "
-            f"package={package_size}, packed_screen={packed_screen_size}, "
-            f"maximum_package={maximum}"
-        )
 
 
 @dataclass(frozen=True)
@@ -316,7 +291,7 @@ def build_package(
         if destination_last > 0xFFFF or 0xFFFF - destination_last < delta:
             raise PackageError(f"packed {item.name} cannot expand in place")
         if offset + len(packed) > MAX_PACKAGE_SIZE:
-            raise PackageError("SPXI package exceeds the split staging window")
+            raise PackageError("SPXI package exceeds cartridge SRAM staging")
         packed_entries.append(
             PackedEntry(
                 role=validate_role(item.role),

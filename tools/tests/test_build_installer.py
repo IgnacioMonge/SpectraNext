@@ -164,51 +164,16 @@ class BuildInstallerTests(unittest.TestCase):
             self.assertEqual(inputs.bar_palette, "black-on-white")
             self.assertEqual(inputs.text_palette, "black-on-white")
 
-    def test_assembles_split_staging_installer_with_complex_screen_backup(self) -> None:
-        block = random.Random(0).randbytes(2048)
-        screen = (block * 4)[:6912]
+    def test_assembles_split_staging_installer_without_screen_backup(self) -> None:
         package = bytes(installer_package.PRIMARY_PACKAGE_SIZE + 1)
-        packed, _ = installer_package._compress_zx0(
-            "z88dk-zx0", spectrum_screen.rcs_screen(screen), "loading.scr"
-        )
-        self.assertGreater(len(packed), 0)
         image = build_installer.assemble_installer(
-            build_installer._config_text(
-                package, "bottom", len(packed)
-            ),
+            build_installer._config_text(package, "bottom"),
             build_installer._paths_text("DEMO.PKG", "DEMO.$$$"),
-            screen=packed,
         )
         self.assertGreater(len(image), 2700)
 
-    def test_split_build_computes_the_package_screen_spill(self) -> None:
-        self.assertEqual(installer_package.screen_spill_size(43287), 5399)
-
-    def test_rejects_combined_package_spill_and_screen_overflow(self) -> None:
-        block = random.Random(0).randbytes(2048)
-        screen = (block * 4)[:6912]
-        packed, _ = installer_package._compress_zx0(
-            "z88dk-zx0", screen, "loading.scr"
-        )
-        package = bytes(installer_package.MAX_PACKAGE_SIZE)
-        with self.assertRaisesRegex(
-            build_installer.BuildError, "package plus loading-screen backup"
-        ):
-            build_installer.assemble_installer(
-                build_installer._config_text(
-                    package, "bottom", len(packed)
-                ),
-                build_installer._paths_text("DEMO.PKG", "DEMO.$$$"),
-                screen=packed,
-            )
-
-    def test_build_rejects_split_staging_before_assembly(self) -> None:
-        with self.assertRaisesRegex(
-            installer_package.PackageError, "screen staging RAM"
-        ):
-            installer_package.validate_split_staging(
-                installer_package.MAX_PACKAGE_SIZE, 0x301
-            )
+    def test_split_build_computes_the_package_sram_tail(self) -> None:
+        self.assertEqual(installer_package.sram_tail_size(43287), 5431)
 
 
 if __name__ == "__main__":

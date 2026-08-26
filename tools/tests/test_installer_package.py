@@ -121,7 +121,7 @@ class InstallerPackageTests(unittest.TestCase):
         with self.assertRaises(package.PackageError):
             package.parse_version("1.256.0")
 
-    def test_split_staging_capacity_includes_bitmap_spill(self) -> None:
+    def test_split_staging_capacity_uses_cartridge_sram(self) -> None:
         self.assertEqual(
             package.PRIMARY_PACKAGE_SIZE,
             0x10000 - package.COMPACT_COPY_BUFFER,
@@ -131,22 +131,17 @@ class InstallerPackageTests(unittest.TestCase):
             0x10000 - package.COPY_BUFFER,
         )
         self.assertEqual(
-            package.SCREEN_SPILL_SIZE,
-            package.SCREEN_BITMAP_END - package.SCREEN_STAGING_BASE,
+            package.SRAM_STAGING_SIZE,
+            0x1820,
         )
         self.assertEqual(
             package.MAX_PACKAGE_SIZE,
-            package.SPLIT_PRIMARY_PACKAGE_SIZE + package.SCREEN_SPILL_SIZE,
+            package.SPLIT_PRIMARY_PACKAGE_SIZE + package.SRAM_STAGING_SIZE,
         )
 
-    def test_split_staging_accounts_for_packed_screen_backup(self) -> None:
-        package.validate_split_staging(package.PRIMARY_PACKAGE_SIZE + 1, 0x100)
-        with self.assertRaisesRegex(package.PackageError, "screen staging RAM"):
-            package.validate_split_staging(package.MAX_PACKAGE_SIZE, 0x301)
-
-    def test_screen_spill_reports_only_package_bytes_below_copy_buffer(self) -> None:
-        self.assertEqual(package.screen_spill_size(package.PRIMARY_PACKAGE_SIZE), 0)
-        self.assertEqual(package.screen_spill_size(43287), 5399)
+    def test_sram_tail_reports_only_bytes_above_primary_ram(self) -> None:
+        self.assertEqual(package.sram_tail_size(package.PRIMARY_PACKAGE_SIZE), 0)
+        self.assertEqual(package.sram_tail_size(43287), 5431)
 
 
 if __name__ == "__main__":
