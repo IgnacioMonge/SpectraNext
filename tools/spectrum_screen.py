@@ -14,7 +14,11 @@ SCR_SIZE = 6912
 INSTALLER_PANEL_X = 12
 INSTALLER_PANEL_WIDTH = 8
 INSTALLER_PANEL_ROWS = {"top": 0, "bottom": 22}
-INSTALLER_ATTR = 0x47  # BRIGHT white INK on black PAPER.
+INSTALLER_PANEL_PALETTES = {
+    "white-on-black": 0x47,
+    "black-on-white": 0x78,
+}
+INSTALLER_ATTR = INSTALLER_PANEL_PALETTES["white-on-black"]
 _SIG = b"\x89PNG\r\n\x1a\n"
 _COLORS = (
     (0, 0, 0),
@@ -284,18 +288,34 @@ def _set_pixel(screen: bytearray, x: int, y: int) -> None:
     screen[_bitmap_offset(y, x // 8)] |= 0x80 >> (x & 7)
 
 
+def installer_panel_row(placement: str, row_offset: int = 0) -> int:
+    if placement not in INSTALLER_PANEL_ROWS:
+        raise ValueError("installer placement must be 'top' or 'bottom'")
+    if isinstance(row_offset, bool) or not isinstance(row_offset, int):
+        raise ValueError("installer row_offset must be an integer")
+    row = INSTALLER_PANEL_ROWS[placement] + row_offset
+    if not 0 <= row <= 22:
+        raise ValueError("installer row_offset places the panel outside the screen")
+    return row
+
+
 def installer_overlay(
     scr: bytes,
     placement: str,
     *,
+    row_offset: int = 0,
+    palette: str = "white-on-black",
     status: str = "INSTALLING",
     progress: int = 5,
 ) -> bytes:
     """Render the fixed runtime UI onto a copy of an otherwise immutable SCR."""
     if len(scr) != SCR_SIZE:
         raise ValueError("SCR must be 6912 bytes")
-    if placement not in INSTALLER_PANEL_ROWS:
-        raise ValueError("installer placement must be 'top' or 'bottom'")
+    panel_row = installer_panel_row(placement, row_offset)
+    if palette not in INSTALLER_PANEL_PALETTES:
+        raise ValueError(
+            "installer palette must be 'white-on-black' or 'black-on-white'"
+        )
     status = status.upper()
     if len(status) > INSTALLER_PANEL_WIDTH * 2 or any(
         not 32 <= ord(char) < 91 for char in status
@@ -305,9 +325,8 @@ def installer_overlay(
         raise ValueError("installer progress must be between 0 and 8")
 
     result = bytearray(scr)
-    panel_row = INSTALLER_PANEL_ROWS[placement]
     blank_pixels = bytes(INSTALLER_PANEL_WIDTH)
-    panel_attrs = bytes((INSTALLER_ATTR,)) * INSTALLER_PANEL_WIDTH
+    panel_attrs = bytes((INSTALLER_PANEL_PALETTES[palette],)) * INSTALLER_PANEL_WIDTH
     for row in (panel_row, panel_row + 1):
         start = 6144 + row * 32 + INSTALLER_PANEL_X
         result[start : start + INSTALLER_PANEL_WIDTH] = panel_attrs

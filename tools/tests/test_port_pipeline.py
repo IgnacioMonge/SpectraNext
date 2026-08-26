@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tools import port_pipeline
+from tools import dev, port_pipeline
 
 
 def git(repo: Path, *args: str) -> str:
@@ -211,31 +211,21 @@ class PortPipelineTests(unittest.TestCase):
         output = self.repo / "build/public"
         output.mkdir(parents=True)
         (output / "package.json").write_text("{}", encoding="utf-8")
-        dev = Path(port_pipeline.__file__).with_name("dev.py")
-        checked = subprocess.run(
-            (sys.executable, str(dev), "port", "check", str(self.manifest)),
-            cwd=self.repo,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        self.assertNotEqual(checked.returncode, 0)
-        self.assertIn("generated resource", checked.stderr)
+        with patch.object(
+            dev, "require_clean_port_authority", return_value="a" * 40
+        ):
+            with self.assertRaisesRegex(port_pipeline.PortError, "generated resource"):
+                dev.port_check(str(self.manifest))
 
     def test_port_request_rejects_an_existing_stale_resource(self) -> None:
         output = self.repo / "build/public"
         output.mkdir(parents=True)
         (output / "package.json").write_text("{}", encoding="utf-8")
-        dev = Path(port_pipeline.__file__).with_name("dev.py")
-        checked = subprocess.run(
-            (sys.executable, str(dev), "port", "request", str(self.manifest)),
-            cwd=self.repo,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        self.assertNotEqual(checked.returncode, 0)
-        self.assertIn("generated resource", checked.stderr)
+        with patch.object(
+            dev, "require_clean_port_authority", return_value="a" * 40
+        ):
+            with self.assertRaisesRegex(port_pipeline.PortError, "generated resource"):
+                dev.port_request(str(self.manifest))
 
     def test_resource_is_validated_after_the_installer_build(self) -> None:
         spec = port_pipeline.load_manifest(self.manifest)
@@ -488,10 +478,22 @@ class PortPipelineTests(unittest.TestCase):
                 spec, gate_path, hardware_path
             )
 
-    def test_authority_must_be_clean_before_port_run(self) -> None:
-        with patch.object(port_pipeline, "_authority_git", return_value=" M tools/x"):
+    def test_authority_must_be_clean_for_consumer_work(self) -> None:
+        with patch.object(
+            port_pipeline, "_authority_git", return_value=" M tools/x"
+        ) as authority_git:
             with self.assertRaisesRegex(port_pipeline.PortError, "clean SpectraNext"):
                 port_pipeline.authority_commit(require_clean=True)
+        authority_git.assert_called_once_with(
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+            "--",
+            "AGENTS.md",
+            "docs",
+            "driver",
+            "tools",
+        )
 
     def test_handoff_requires_matching_passed_hardware_and_upstream(self) -> None:
         spec = port_pipeline.load_manifest(self.manifest)

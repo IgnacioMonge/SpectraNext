@@ -102,6 +102,34 @@ class BuildInstallerTests(unittest.TestCase):
             with self.assertRaisesRegex(build_installer.BuildError, "top.*bottom"):
                 build_installer.validate_inputs(manifest)
 
+    def test_accepts_offset_black_on_white_panel_style(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest = self.fixture(root)
+            data = json.loads(manifest.read_text())
+            data["screen"]["placement"] = "top"
+            data["screen"].update(
+                {"row_offset": 1, "palette": "black-on-white"}
+            )
+            manifest.write_text(json.dumps(data), encoding="utf-8")
+            inputs = build_installer.validate_inputs(manifest)
+            self.assertEqual(inputs.row_offset, 1)
+            self.assertEqual(inputs.palette, "black-on-white")
+            config = build_installer._config_text(
+                b"",
+                inputs.placement,
+                palette=inputs.palette,
+                row_offset=inputs.row_offset,
+            )
+            self.assertIn("defc PROGRESS_Y = 1", config)
+            self.assertIn("defc UI_ATTR = $78", config)
+            data["screen"]["palette"] = "invalid"
+            manifest.write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaisesRegex(
+                build_installer.BuildError, "white-on-black.*black-on-white"
+            ):
+                build_installer.validate_inputs(manifest)
+
     def test_assembles_split_staging_installer_with_complex_screen_backup(self) -> None:
         block = random.Random(0).randbytes(2048)
         screen = (block * 4)[:6912]

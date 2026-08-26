@@ -377,8 +377,11 @@ class PlatformTests(unittest.TestCase):
             previous = Path.cwd()
             os.chdir(consumer)
             try:
-                with mock.patch("builtins.print") as output:
-                    dev.port_request("packaging/spectranext/port.json")
+                with mock.patch.object(
+                    dev, "require_clean_port_authority", return_value="a" * 40
+                ):
+                    with mock.patch("builtins.print") as output:
+                        dev.port_request("packaging/spectranext/port.json")
             finally:
                 os.chdir(previous)
             rendered = "\n".join(
@@ -387,6 +390,53 @@ class PlatformTests(unittest.TestCase):
             self.assertIn("state     : INTAKE", rendered)
             self.assertIn("port-manifest.example.json", rendered)
             self.assertFalse((consumer / "packaging").exists())
+
+    def test_all_port_entrypoints_require_clean_platform_authority(self) -> None:
+        calls = (
+            lambda: dev.port_check("missing.json"),
+            lambda: dev.port_run("missing.json", "gate.json", "zx0", "z80asm"),
+            lambda: dev.port_hardware_template(
+                "missing.json", "gate.json", "hardware.json"
+            ),
+            lambda: dev.port_handoff(
+                "missing.json", "gate.json", "hardware.json", "handoff.json"
+            ),
+        )
+        for call in calls:
+            with self.subTest(call=call):
+                with mock.patch.object(
+                    dev,
+                    "require_clean_port_authority",
+                    side_effect=RuntimeError("PLATFORM_AUTHORITY_DIRTY"),
+                ):
+                    with self.assertRaisesRegex(
+                        RuntimeError, "PLATFORM_AUTHORITY_DIRTY"
+                    ):
+                        call()
+
+    def test_port_request_requires_clean_platform_authority(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            consumer = Path(temp_dir)
+            subprocess.run(
+                ("git", "init", "-b", "main"),
+                cwd=consumer,
+                check=True,
+                capture_output=True,
+            )
+            previous = Path.cwd()
+            os.chdir(consumer)
+            try:
+                with mock.patch.object(
+                    dev,
+                    "require_clean_port_authority",
+                    side_effect=RuntimeError("PLATFORM_AUTHORITY_DIRTY"),
+                ):
+                    with self.assertRaisesRegex(
+                        RuntimeError, "PLATFORM_AUTHORITY_DIRTY"
+                    ):
+                        dev.port_request("packaging/spectranext/port.json")
+            finally:
+                os.chdir(previous)
 
     def test_accept_build_selects_explicit_unsafe_target(self) -> None:
         with mock.patch.object(dev, "lan_ip", return_value="10.2.3.4"):

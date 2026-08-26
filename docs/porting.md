@@ -24,9 +24,33 @@ The **consumer repository is always the active project and working directory**.
 It owns its manifest, installer inputs, builds, previews, gate reports, hardware
 evidence, handoff and Git history. SpectraNext supplies and executes generic
 orchestrator code against that checkout; it does not become the port workspace
-and stores no consumer file. This is execution isolation, not read-only access:
-the tool may build and test in the consumer, but product state never belongs in
-the SpectraNext checkout.
+and stores no consumer file. The tool may build and test the consumer, but the
+SpectraNext authority checkout remains a committed, read-only dependency for
+the entire consumer task.
+
+### Authority boundary and adaptability
+
+A request to modify or port a consumer grants no authority to edit SpectraNext,
+even when a proposed change appears reusable. Every `port request`, `check`,
+`run`, `hardware-template` and `handoff` fails while the tracked authority
+surface has local changes. Platform work requires a separate explicit request,
+review and commit in this repository before the consumer pipeline resumes.
+
+This boundary does not freeze product behavior:
+
+1. **Declared customization.** Use manifest fields, artwork, build variables,
+   memory bindings and authorized seams without changing the platform.
+2. **Product-specific change.** A requested dialog position, rule, menu or other
+   game detail is changed separately in the consumer repository. It is not
+   smuggled through the port seam.
+3. **New generic capability.** If no declared extension point can express the
+   requirement, stop with `PLATFORM_CHANGE_REQUIRED`, describe the missing
+   contract and request independent authorization to evolve SpectraNext.
+
+After that generic change is accepted, tested and committed, the consumer
+restarts its gates against the new authority commit. It never patches or copies
+the platform runtime as a workaround. Reusability is a design criterion, not
+write authorization.
 
 Copy `docs/port-manifest.example.json` from SpectraNext into the consumer and
 run the external `tools/dev port` entry point while the current directory is
@@ -463,12 +487,12 @@ publishable resource: reserved remote `boot.zx`, product-named installer code,
 `SPXI v1` package, compiled `.SCR`, `package.json` and `index.txt`. The preview
 is a local review artifact and is not added to the resource.
 
-Before installer work starts, obtain two explicit product inputs from the
-owner: the artwork and whether installer information belongs at `top` or
-`bottom`. The overlay is otherwise fixed: centred, 64x16 pixels, black PAPER,
-bright-white INK, a 56x4 progress bar and the condensed Ikkle font embedded in
-the installer. Products do not choose coordinates, dimensions, colours or a
-font.
+Before installer work starts, obtain the artwork, whether installer information
+belongs at `top` or `bottom`, any character-row offset, and the panel palette.
+The overlay remains centred and 64x16 pixels, with a 56x4 progress bar and the
+condensed Ikkle font embedded in the installer. `white-on-black` is the default;
+`black-on-white` is the inverse palette. Products do not choose horizontal
+coordinates, dimensions or a font.
 
 Start new artwork from the canonical template instead of guessing its lower
 UI geometry:
@@ -481,9 +505,10 @@ tools/dev installer-template build/installer-template.scr \
 The artwork owns the complete 256x192 screen. A native 6912-byte SCR is copied
 byte-for-byte into the published resource: the compiler never clears its
 bitmap or changes colour, PAPER, INK, BRIGHT or FLASH attributes. The installer
-overlays its fixed panel only in live VRAM. `top` uses character rows 0-1;
-`bottom` uses rows 22-23. In both cases the panel occupies columns 12-19 and
-uses the same black/white attributes for the bar and status. Runtime statuses
+overlays its fixed panel only in live VRAM. Without an offset, `top` uses
+character rows 0-1 and `bottom` uses rows 22-23; `row_offset` moves both rows
+while rejecting any placement outside the screen. The panel occupies columns
+12-19 and applies the selected palette to both bar and status. Runtime statuses
 are `DOWNLOADING`, `CHECKING VERSION`, `UP TO DATE`, `PREPARING`, `INSTALLING`,
 `FINISHING`, `READY`, or `ERROR X XX`.
 
@@ -514,7 +539,7 @@ input must be exactly 6912 bytes and is preserved byte-for-byte. The generated
 preview shows the runtime overlay without modifying the published SCR.
 
 The manifest owns only product data: an uppercase 1-8 character stem, version,
-minimum firmware, loading screen, top/bottom placement, launch TAP and the
+minimum firmware, loading screen, panel placement/style, launch TAP and the
 immutable files installed beside it. Installed names are flat ASCII names of
 at most 15 bytes. The compiler rejects duplicate names, `boot.zx`, paths,
 missing launch payloads, `/CFG` targets by construction, oversized 16-bit

@@ -24,6 +24,11 @@ import zipfile
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Iterable, Optional
 
+try:
+    from tools import port_pipeline as _port_pipeline
+except ImportError:  # Direct execution from tools/.
+    import port_pipeline as _port_pipeline  # type: ignore[no-redef]
+
 
 ROOT = Path(__file__).resolve().parent.parent
 TOOLS = ROOT / "tools"
@@ -883,6 +888,11 @@ def build_installer_resource(
         print(f"{path.name}: {path.stat().st_size} bytes")
 
 
+def require_clean_port_authority() -> str:
+    """Bind consumer work to a committed, read-only SpectraNext checkout."""
+    return _port_pipeline.authority_commit(require_clean=True)
+
+
 def port_request(manifest: str) -> None:
     """Route a consumer port request without creating consumer state."""
     consumer = Path.cwd().resolve()
@@ -899,13 +909,15 @@ def port_request(manifest: str) -> None:
         raise RuntimeError(f"run from the consumer repository root: {git_root}")
     if consumer == ROOT:
         raise RuntimeError("a consumer port request may not run from SpectraNext")
+    authority = require_clean_port_authority()
 
     manifest_path = (consumer / manifest).resolve()
     if manifest_path != consumer and consumer not in manifest_path.parents:
         raise RuntimeError("port request manifest must stay inside the consumer")
 
     print(f"consumer  : {consumer}")
-    print(f"authority : {ROOT / 'docs' / 'porting.md'}")
+    print(f"authority : {authority} (read-only)")
+    print(f"contract  : {ROOT / 'docs' / 'porting.md'}")
     print(f"manifest  : {manifest_path}")
     if not manifest_path.is_file():
         print("state     : INTAKE")
@@ -914,71 +926,50 @@ def port_request(manifest: str) -> None:
         print("            placeholder, then rerun this request gate")
         return
 
-    from port_pipeline import (
-        load_manifest,
-        required_hardware_cases,
-        validate_resource_identity,
-        validate_seam,
-    )
-
-    spec = load_manifest(manifest_path)
-    paths = validate_seam(spec)
-    validate_resource_identity(spec)
+    spec = _port_pipeline.load_manifest(manifest_path)
+    paths = _port_pipeline.validate_seam(spec)
+    _port_pipeline.validate_resource_identity(spec)
     relative_manifest = manifest_path.relative_to(consumer)
     dev_entry = ROOT / "tools" / ("dev.cmd" if os.name == "nt" else "dev")
     print("state     : CHECKED")
     print(f"product   : {spec.product['name']}")
     print(f"branch    : {spec.repository['branch']}")
     print(f"changes   : {len(paths)} within declared seam")
-    print("hardware  : " + ", ".join(required_hardware_cases(spec)))
+    print("hardware  : " + ", ".join(_port_pipeline.required_hardware_cases(spec)))
     print("next      : implement only inside the declared seam; commit a clean")
     print("            candidate, then run:")
     print(f"            {dev_entry} port run {relative_manifest} build/port-gates.json")
 
 
 def port_check(manifest: str) -> None:
-    from port_pipeline import (
-        load_manifest,
-        required_hardware_cases,
-        validate_resource_identity,
-        validate_seam,
-    )
-
-    spec = load_manifest(Path(manifest))
-    paths = validate_seam(spec)
-    validate_resource_identity(spec)
+    require_clean_port_authority()
+    spec = _port_pipeline.load_manifest(Path(manifest))
+    paths = _port_pipeline.validate_seam(spec)
+    _port_pipeline.validate_resource_identity(spec)
     print(f"product   : {spec.product['name']}")
     print(f"branch    : {spec.repository['branch']}")
     print(f"changes   : {len(paths)} within declared seam")
-    print("hardware  : " + ", ".join(required_hardware_cases(spec)))
+    print("hardware  : " + ", ".join(_port_pipeline.required_hardware_cases(spec)))
 
 
 def port_run(manifest: str, report: str, zx0: str, assembler: str) -> None:
-    from port_pipeline import (
-        authority_commit,
-        build_resource,
-        load_manifest,
-        run_gates,
-        write_gate_report,
-    )
-
-    spec = load_manifest(Path(manifest))
-    authority_commit(require_clean=True)
-    run = run_gates(spec)
-    written = build_resource(spec, zx0=zx0, assembler=assembler)
+    require_clean_port_authority()
+    spec = _port_pipeline.load_manifest(Path(manifest))
+    run = _port_pipeline.run_gates(spec)
+    written = _port_pipeline.build_resource(spec, zx0=zx0, assembler=assembler)
     for path in written:
         print(f"{path.name}: {path.stat().st_size} bytes")
-    write_gate_report(spec, Path(report), run)
+    require_clean_port_authority()
+    _port_pipeline.write_gate_report(spec, Path(report), run)
     print(f"gate report: {Path(report).resolve()}")
 
 
 def port_hardware_template(manifest: str, gate_report: str, output: str) -> None:
-    from port_pipeline import load_manifest, resource_install, write_hardware_template
-
-    spec = load_manifest(Path(manifest))
-    write_hardware_template(spec, Path(gate_report), Path(output))
+    require_clean_port_authority()
+    spec = _port_pipeline.load_manifest(Path(manifest))
+    _port_pipeline.write_hardware_template(spec, Path(gate_report), Path(output))
     print(f"hardware checklist: {Path(output).resolve()}")
-    install = resource_install(spec)
+    install = _port_pipeline.resource_install(spec)
     print("resource install (local TNFS, Resource Index context):")
     print(f"  {install['serve']}")
     for command in install["spectrum"]:
@@ -989,10 +980,11 @@ def port_hardware_template(manifest: str, gate_report: str, output: str) -> None
 def port_handoff(
     manifest: str, gate_report: str, hardware_report: str, output: str
 ) -> None:
-    from port_pipeline import load_manifest, write_handoff
-
-    spec = load_manifest(Path(manifest))
-    write_handoff(spec, Path(gate_report), Path(hardware_report), Path(output))
+    require_clean_port_authority()
+    spec = _port_pipeline.load_manifest(Path(manifest))
+    _port_pipeline.write_handoff(
+        spec, Path(gate_report), Path(hardware_report), Path(output)
+    )
     print(f"PASS handoff: {Path(output).resolve()}")
 
 

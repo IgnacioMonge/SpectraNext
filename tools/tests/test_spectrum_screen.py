@@ -7,6 +7,7 @@ from pathlib import Path
 
 from tools.spectrum_screen import (
     INSTALLER_ATTR,
+    INSTALLER_PANEL_PALETTES,
     INSTALLER_PANEL_WIDTH,
     INSTALLER_PANEL_X,
     SCR_SIZE,
@@ -232,6 +233,27 @@ class SpectrumScreenTests(unittest.TestCase):
                     self.assertEqual(actual, source[6144 + row * 32 + col])
         with self.assertRaisesRegex(ValueError, "top.*bottom"):
             installer_overlay(source, "middle")
+
+    def test_fixed_overlay_supports_offset_black_on_white_panel(self):
+        source = bytes(range(256)) * 27
+        out = installer_overlay(
+            source, "top", row_offset=1, palette="black-on-white"
+        )
+        for row in range(24):
+            for col in range(32):
+                actual = out[6144 + row * 32 + col]
+                if row in (1, 2) and INSTALLER_PANEL_X <= col < (
+                    INSTALLER_PANEL_X + INSTALLER_PANEL_WIDTH
+                ):
+                    self.assertEqual(
+                        actual, INSTALLER_PANEL_PALETTES["black-on-white"]
+                    )
+                else:
+                    self.assertEqual(actual, source[6144 + row * 32 + col])
+        with self.assertRaisesRegex(ValueError, "white-on-black.*black-on-white"):
+            installer_overlay(source, "top", palette="invalid")
+        with self.assertRaisesRegex(ValueError, "outside"):
+            installer_overlay(source, "bottom", row_offset=1)
 
 
 if __name__ == "__main__":
