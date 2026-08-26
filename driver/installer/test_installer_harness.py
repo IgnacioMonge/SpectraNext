@@ -45,7 +45,7 @@ def check(condition: bool, message: str) -> None:
         raise GateError(f"installer harness gate: {message}")
 
 
-def build_fixture() -> tuple[bytes, bytes, bytes, bytes]:
+def build_fixture(force_install: bool = False) -> tuple[bytes, bytes, bytes, bytes]:
     launcher = build_installer.build_local_launcher(STEM, "DEMO.tap")
     payload = bytes(range(64)) * 2
     entries = (
@@ -62,7 +62,9 @@ def build_fixture() -> tuple[bytes, bytes, bytes, bytes]:
     )
     package, _ = installer_package.build_package(entries, VERSION)
     installer = build_installer.assemble_installer(
-        build_installer._config_text(package, "bottom"),
+        build_installer._config_text(
+            package, "bottom", force_install=force_install
+        ),
         build_installer._paths_text(PACKAGE_NAME, TEMP_NAME),
     )
     return installer, package, launcher, payload
@@ -334,6 +336,43 @@ def case_already_current(
     check(not result.named("CHMOD"), "up-to-date run committed something")
 
 
+def case_current_marker_repairs_payload(
+    installer: bytes, package: bytes, launcher: bytes, payload: bytes
+) -> None:
+    for label, local_data in (("missing", None), ("corrupt", b"x" * len(payload))):
+        files = [
+            source(package),
+            MockFile(MARKER, 0, b"SPXV" + bytes(VERSION), capacity=0x20),
+            MockFile(LAUNCHER, 0, launcher, capacity=0x200),
+        ]
+        if local_data is not None:
+            files.append(MockFile(DATA_NAME, 0, local_data, capacity=0x200))
+        result = run_installer(installer, files, start_slot=SOURCE_SLOT)
+        check(result.result_bc == 0, f"{label} payload repair reported failure")
+        repaired = result.file(DATA_NAME)
+        check(
+            repaired is not None and repaired.data == payload,
+            f"current marker hid a {label} payload",
+        )
+        check(result.named("WRITE"), f"{label} payload did not trigger repair")
+
+
+def case_force_install(
+    package: bytes, launcher: bytes, payload: bytes
+) -> None:
+    installer, _, _, _ = build_fixture(force_install=True)
+    files = [
+        source(package),
+        MockFile(MARKER, 0, b"SPXV" + bytes(VERSION), capacity=0x20),
+        MockFile(LAUNCHER, 0, launcher, capacity=0x200),
+        MockFile(DATA_NAME, 0, payload, capacity=0x200),
+    ]
+    result = run_installer(installer, files, start_slot=SOURCE_SLOT)
+    check(result.result_bc == 0, "forced development install reported failure")
+    check(result.named("WRITE"), "forced development install skipped the transaction")
+    check(result.file(DATA_NAME).data == payload, "forced install changed the payload")
+
+
 def case_update_in_place(
     installer: bytes, package: bytes, launcher: bytes, payload: bytes
 ) -> None:
@@ -481,7 +520,7 @@ def installer_panel_addresses(placement):
 
 
 def case_paged_staging_round_trip():
-    """Real package size, one cartridge page boundary crossed, screen intact."""
+    """A current marker cannot hide a missing large payload."""
 
     installer, package, _entries, screen = build_paged_fixture()
     result = run_installer(
@@ -489,10 +528,10 @@ def case_paged_staging_round_trip():
         paged_files(package, VERSION),
         start_slot=SOURCE_SLOT,
         initial_screen=screen,
+        faults={"write": 1},
         paging=True,
     )
-    check(result.result_bc == 0, f"paged staging failed BC={result.result_bc}")
-    check(result.result_hl == 0, f"paged staging returned HL={result.result_hl}")
+    check(result.result_bc == 1, "missing paged payload was accepted as current")
     assert_pages_released(result, "paged staging")
     check(
         result.phase_fault == 0,
@@ -509,7 +548,11 @@ def case_paged_staging_round_trip():
         result.memory[buffer : buffer + 1024] == package[:1024],
         "the displaced staging prefix was not restored byte for byte",
     )
-    check(not result.named("WRITE"), "an up-to-date paged run wrote to XFS")
+    temp = result.file(f"(unlinked){PAGED_TEMP}")
+    check(
+        temp is not None,
+        "missing paged payload did not enter the repair transaction",
+    )
     assert_paged_screen(result, screen, "paged staging")
     return len(package)
 
@@ -664,6 +707,8 @@ def main() -> int:
     installer, package, launcher, payload = build_fixture()
     case_fresh_install(installer, package, launcher, payload)
     case_already_current(installer, package, launcher, payload)
+    case_current_marker_repairs_payload(installer, package, launcher, payload)
+    case_force_install(package, launcher, payload)
     case_update_in_place(installer, package, launcher, payload)
     case_write_failure(installer, package)
     case_read_failure(installer, package)

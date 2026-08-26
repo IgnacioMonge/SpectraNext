@@ -56,6 +56,121 @@ version_missing:
     ld a,1
     or a
     ret
+
+; A matching SPXV marker is only the final transaction receipt. Confirm every
+; immutable entry before accepting UP TO DATE, so a missing, truncated or
+; corrupted payload repairs itself instead of launching a broken product.
+local_files_current:
+    ld hl,COPY_BUFFER+12
+    ld (entry_ptr),hl
+    ld a,(entry_count)
+    dec a                       ; the final SPXV marker was checked above
+    ld (entries_left),a
+local_files_current_loop:
+    ld ix,(entry_ptr)
+    ld l,(ix+4)
+    ld h,(ix+5)
+    ld (entry_raw),hl
+    ld l,(ix+10)
+    ld h,(ix+11)
+    ld (expected_crc),hl
+    push ix
+    pop hl
+    ld de,16
+    add hl,de
+    ld de,name_buffer
+    ld bc,16
+    ldir
+    call local_file_current
+    ret nz
+    ld hl,(entry_ptr)
+    ld de,32
+    add hl,de
+    ld (entry_ptr),hl
+    ld a,(entries_left)
+    dec a
+    ld (entries_left),a
+    jr nz,local_files_current_loop
+    xor a
+    ret
+
+local_file_current:
+    xor a
+    ld (source_open),a
+    call select_local_slot
+    jp c,local_file_mismatch
+    ld hl,name_buffer
+    ld de,O_RDONLY
+    ld bc,0
+    ld ix,OPEN
+    call IXCALL
+    jp c,local_file_mismatch
+    ld (source_fd),a
+    ld a,1
+    ld (source_open),a
+    ld hl,(entry_raw)
+    ld (remaining),hl
+    ld hl,$FFFF
+    ld (expected_offset),hl
+local_file_read_loop:
+    ld hl,(remaining)
+    ld a,h
+    or l
+    jr z,local_file_read_done
+    ld bc,32
+    ld a,h
+    or a
+    jr nz,local_file_read
+    ld a,l
+    cp c
+    jr nc,local_file_read
+    ld c,a
+local_file_read:
+    ld a,(source_fd)
+    ld de,entry_scratch
+    ld hl,READ
+    call HLCALL
+    jr c,local_file_close_mismatch
+    ld a,b
+    or c
+    jr z,local_file_close_mismatch
+    push bc
+    ld hl,entry_scratch
+    ld de,(expected_offset)
+    call crc16_ccitt_continue
+    ld (expected_offset),de
+    pop bc
+    ld hl,(remaining)
+    or a
+    sbc hl,bc
+    jr c,local_file_close_mismatch
+    ld (remaining),hl
+    jr local_file_read_loop
+local_file_read_done:
+    ; A correct prefix with one more readable byte has a stale suffix.
+    ld a,(source_fd)
+    ld de,entry_scratch
+    ld bc,1
+    ld hl,READ
+    call HLCALL
+    jr c,local_file_close_mismatch
+    ld a,b
+    or c
+    jr nz,local_file_close_mismatch
+    call close_source_checked
+    jr c,local_file_mismatch
+    ld hl,(expected_offset)
+    ld de,(expected_crc)
+    or a
+    sbc hl,de
+    ret
+local_file_close_mismatch:
+    call close_source_checked
+local_file_mismatch:
+    ld a,1
+    or a
+    ret
+
 version_ge:
     ld a,(de)
     ld c,a

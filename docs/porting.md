@@ -382,8 +382,8 @@ The raw TAP/OVL/DAT set may exceed the installer's contiguous high-memory
 staging area. Independently compressed ZX0 entries solve that without host
 banking: the packed package is the network-stage payload, and one entry at a
 time expands into the reusable output buffer after the package has moved to
-XFS. Packages up to 38,112 bytes use `$6B20..$FFFF`. Larger packages use
-`$6CA0..$FFFF`; the installer temporarily preserves its first 1 KiB and the
+XFS. Packages up to 37,888 bytes use `$6C00..$FFFF`. Larger packages use
+`$6DA0..$FFFF`; the installer temporarily preserves its first 1 KiB and the
 package tail in as many SRAM pages as the package needs, obtained from the
 Spectranext ROM with `RESERVEPAGE` under a non-zero owner tag and released on
 every exit. It never assumes that developer pages are free, contiguous or
@@ -525,6 +525,24 @@ while rejecting any placement outside the screen. The panel occupies columns
 Runtime statuses
 are `DOWNLOADING`, `CHECKING VERSION`, `UP TO DATE`, `PREPARING`, `INSTALLING`,
 `FINISHING`, `READY`, or `ERROR X XX`.
+
+`UP TO DATE` requires both the generated `.VER` marker to match and every
+immutable installed entry to have the raw size and CRC-16 recorded in the SPXI
+package. A missing, truncated, extended or corrupt file therefore triggers a
+repair installation even when `.VER` matches. The marker is the transaction
+receipt and version identity; it is not sufficient evidence by itself.
+
+During development, rebuild the resource with `--force-install` to exercise the
+complete installation transaction without changing the product version:
+
+```
+tools/dev installer packaging/spectranext/installer.json public-resource \
+  --force-install
+```
+
+This flag changes only that generated installer. Do not publish a forced
+installer; rebuild without the flag for release. Normal installed-product
+launches do not run this check or reinstall anything.
 
 For the physical installer case, emulate the Resource Index namespace even
 when the local transport is TNFS. From the consumer root, serve the generated

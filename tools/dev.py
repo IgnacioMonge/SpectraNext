@@ -873,7 +873,12 @@ def run_tnfs_probe(host: str, port: int) -> None:
 
 
 def build_installer_resource(
-    manifest: str, output: str, zx0: str, assembler: str, preview: Optional[str]
+    manifest: str,
+    output: str,
+    zx0: str,
+    assembler: str,
+    preview: Optional[str],
+    force_install: bool = False,
 ) -> None:
     from build_installer import build
 
@@ -883,6 +888,7 @@ def build_installer_resource(
         zx0=zx0,
         assembler=assembler,
         preview=Path(preview) if preview else None,
+        force_install=force_install,
     )
     for path in written:
         print(f"{path.name}: {path.stat().st_size} bytes")
@@ -1032,6 +1038,11 @@ def parser() -> argparse.ArgumentParser:
     installer.add_argument("--zx0", default="z88dk-zx0")
     installer.add_argument("--assembler", default="z88dk-z80asm")
     installer.add_argument("--preview")
+    installer.add_argument(
+        "--force-install",
+        action="store_true",
+        help="development only: reinstall even when local artifacts are current",
+    )
 
     installer_template = commands.add_parser(
         "installer-template", help="generate the canonical installer SCR/PNG artwork"
@@ -1162,7 +1173,12 @@ def main(argv: Optional[list[str]] = None) -> int:
             run_build(args.test_only, args.collector, args.listen_port)
         elif args.command == "installer":
             build_installer_resource(
-                args.manifest, args.output, args.zx0, args.assembler, args.preview
+                args.manifest,
+                args.output,
+                args.zx0,
+                args.assembler,
+                args.preview,
+                args.force_install,
             )
         elif args.command == "installer-template":
             from installer_screen_template import write_template

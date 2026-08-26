@@ -173,7 +173,16 @@ class BuildInstallerTests(unittest.TestCase):
         self.assertGreater(len(image), 2700)
 
     def test_split_build_computes_the_package_sram_tail(self) -> None:
-        self.assertEqual(installer_package.sram_tail_size(43287), 5559)
+        self.assertEqual(installer_package.sram_tail_size(43287), 5815)
+
+    def test_force_install_is_an_explicit_development_build_option(self) -> None:
+        normal = build_installer._config_text(b"package", "bottom")
+        forced = build_installer._config_text(
+            b"package", "bottom", force_install=True
+        )
+
+        self.assertIn("defc INSTALL_FORCE_INSTALL = 0", normal)
+        self.assertIn("defc INSTALL_FORCE_INSTALL = 1", forced)
 
 
 if __name__ == "__main__":

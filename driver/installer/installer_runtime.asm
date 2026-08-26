@@ -28,10 +28,10 @@ defc XFS_COMMIT = $8000
 defc SEEK_SET = 0
 defc SPXI_FLAG_VERSION_MARKER = 1
 defc SPXI_FLAG_LOCAL_LAUNCHER = 2
-defc COMPACT_COPY_BUFFER = $6B20
-defc COMPACT_PACKAGE_SIZE = $94E0
-defc SPLIT_COPY_BUFFER = $6CA0
-defc SPLIT_PRIMARY_SIZE = $9360
+defc COMPACT_COPY_BUFFER = $6C00
+defc COMPACT_PACKAGE_SIZE = $9400
+defc SPLIT_COPY_BUFFER = $6DA0
+defc SPLIT_PRIMARY_SIZE = $9260
 IF INSTALL_PACKAGE_SIZE <= COMPACT_PACKAGE_SIZE
     defc COPY_BUFFER = COMPACT_COPY_BUFFER
     defc COPY_PRIMARY_SIZE = COMPACT_PACKAGE_SIZE
@@ -39,7 +39,7 @@ ELSE
     defc COPY_BUFFER = SPLIT_COPY_BUFFER
     defc COPY_PRIMARY_SIZE = SPLIT_PRIMARY_SIZE
 ENDIF
-defc COPY_SPILL_SIZE = $18A0
+defc COPY_SPILL_SIZE = $19A0
 defc COPY_STAGING_SIZE = COPY_PRIMARY_SIZE + COPY_SPILL_SIZE
 defc COPY_CHUNK = 1024
 defc SRAM_WINDOW = $1000
@@ -72,6 +72,13 @@ ENDIF
 ; global current mount point; destination lookups always select slot 0.
 IFNDEF INSTALL_SOURCE_SLOT
     defc INSTALL_SOURCE_SLOT = 2
+ENDIF
+
+; Production installers use the final SPXV entry as a transaction marker and
+; verify every immutable target before accepting it. Development builds may
+; deliberately exercise the full transaction again without changing version.
+IFNDEF INSTALL_FORCE_INSTALL
+    defc INSTALL_FORCE_INSTALL = 0
 ENDIF
 
 IFNDEF PROGRESS_X
@@ -107,7 +114,12 @@ ENDIF
     call progress_step
     ld hl,status_checking
     call ui_status
+IF INSTALL_FORCE_INSTALL
+    jr installer_update
+ELSE
     call local_version_current
+    jr nz,installer_update
+    call local_files_current
     jr nz,installer_update
 IF INSTALL_PACKAGE_SIZE > COPY_PRIMARY_SIZE
     call sram_release
@@ -116,6 +128,7 @@ ENDIF
     call ui_status
     call progress_complete
     jp installer_ready
+ENDIF
 installer_update:
     ld a,'K'
     ld (error_stage),a

@@ -592,7 +592,7 @@ do_read_go:
     jr z,do_read_linear
     ld h,d
     ld l,e
-    ld de,$9360
+    ld de,$9260
     or a
     sbc hl,de
     jr c,do_read_split_primary
