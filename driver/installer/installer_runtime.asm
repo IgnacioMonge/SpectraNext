@@ -10,6 +10,8 @@ defc PAGEIN = $3FF9
 defc PAGEOUT = $007C
 defc PUSHPAGEA = $3E81
 defc POPPAGEA = $3E84
+defc RESERVEPAGE = $3E9F
+defc FREEPAGE = $3EA2
 defc OPEN = $3EB1
 defc UNLINK = $3EB4
 defc CHMOD = $3EC6
@@ -28,8 +30,8 @@ defc SPXI_FLAG_VERSION_MARKER = 1
 defc SPXI_FLAG_LOCAL_LAUNCHER = 2
 defc COMPACT_COPY_BUFFER = $6B20
 defc COMPACT_PACKAGE_SIZE = $94E0
-defc SPLIT_COPY_BUFFER = $6C20
-defc SPLIT_PRIMARY_SIZE = $93E0
+defc SPLIT_COPY_BUFFER = $6CA0
+defc SPLIT_PRIMARY_SIZE = $9360
 IF INSTALL_PACKAGE_SIZE <= COMPACT_PACKAGE_SIZE
     defc COPY_BUFFER = COMPACT_COPY_BUFFER
     defc COPY_PRIMARY_SIZE = COMPACT_PACKAGE_SIZE
@@ -37,13 +39,18 @@ ELSE
     defc COPY_BUFFER = SPLIT_COPY_BUFFER
     defc COPY_PRIMARY_SIZE = SPLIT_PRIMARY_SIZE
 ENDIF
-defc COPY_SPILL_SIZE = $1820
+defc COPY_SPILL_SIZE = $18A0
 defc COPY_STAGING_SIZE = COPY_PRIMARY_SIZE + COPY_SPILL_SIZE
 defc COPY_CHUNK = 1024
-defc SRAM_FIRST_PAGE = $C3
 defc SRAM_WINDOW = $1000
 defc SRAM_WINDOW_END = $2000
+defc SRAM_PAGE_SIZE = SRAM_WINDOW_END - SRAM_WINDOW
 defc SRAM_PREFIX_SIZE = COPY_CHUNK
+; RESERVEPAGE consumes A: the ROM writes it into its allocation table as the
+; owner of the slot it hands back, and a zero byte in that table means "free".
+; The tag must therefore be non-zero, or the page is returned without ever
+; being reserved and the next call yields the same page again.
+defc SRAM_OWNER_TAG = 'S'
 
 IF COPY_BUFFER + COPY_PRIMARY_SIZE != $10000
     ERROR "primary package staging must end exactly at $10000"
@@ -51,8 +58,12 @@ ENDIF
 IF INSTALL_PACKAGE_SIZE > COPY_STAGING_SIZE
     ERROR "SPXI package exceeds SRAM staging capacity"
 ENDIF
-IF SRAM_PREFIX_SIZE + COPY_SPILL_SIZE > $2000
-    ERROR "SPXI SRAM staging exceeds developer pages $C3-$C4"
+IF SRAM_PREFIX_SIZE + COPY_SPILL_SIZE > 2 * SRAM_PAGE_SIZE
+    ERROR "SPXI SRAM staging exceeds two reserved cartridge pages"
+ENDIF
+IF INSTALL_PACKAGE_SIZE > COPY_PRIMARY_SIZE
+    defc SRAM_STAGED_SIZE = SRAM_PREFIX_SIZE + INSTALL_PACKAGE_SIZE - COPY_PRIMARY_SIZE
+    defc SRAM_PAGES = (SRAM_STAGED_SIZE + SRAM_PAGE_SIZE - 1) / SRAM_PAGE_SIZE
 ENDIF
 
 ; The Resource Index mounts the published resource on slot 2 and leaves it
@@ -87,6 +98,10 @@ installer_start:
     ld (error_stage),a
     ld hl,status_package
     call ui_status
+IF INSTALL_PACKAGE_SIZE > COPY_PRIMARY_SIZE
+    call sram_reserve
+    jp c,installer_failed
+ENDIF
     call fetch_package
     jp c,installer_failed
     call progress_step
@@ -94,6 +109,9 @@ installer_start:
     call ui_status
     call local_version_current
     jr nz,installer_update
+IF INSTALL_PACKAGE_SIZE > COPY_PRIMARY_SIZE
+    call sram_release
+ENDIF
     ld hl,status_current
     call ui_status
     call progress_complete
@@ -105,6 +123,9 @@ installer_update:
     call ui_status
     call cache_package
     jp c,installer_failed
+IF INSTALL_PACKAGE_SIZE > COPY_PRIMARY_SIZE
+    call sram_release
+ENDIF
     call progress_step
 installer_install:
     ld a,'I'
@@ -133,6 +154,9 @@ installer_failed:
     call cleanup_handles
     call cleanup_new_target
     call cleanup_temp
+IF INSTALL_PACKAGE_SIZE > COPY_PRIMARY_SIZE
+    call sram_release
+ENDIF
     call ui_error
     call error_hold
     ld bc,1

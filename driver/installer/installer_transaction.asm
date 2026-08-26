@@ -461,8 +461,64 @@ choose_request:
     ret
 
 IF INSTALL_PACKAGE_SIZE > COPY_PRIMARY_SIZE
+; Acquire the SRAM pages this package needs from the ROM allocator. Developer
+; page numbers are a shared cartridge resource, so they are never hardcoded.
+; RESERVEPAGE consumes A: the ROM stores it in its allocation table as the
+; owner of the slot it returns, and a zero byte in that table means "free", so
+; a zero tag yields an unreserved page and the next call repeats it. The pages
+; are independent and need not be contiguous.
+sram_reserve:
+    xor a
+    ld (sram_reserved),a
+    ld b,SRAM_PAGES
+    ld hl,sram_pages
+sram_reserve_next:
+    push bc
+    push hl
+    ld a,SRAM_OWNER_TAG
+    ld hl,RESERVEPAGE
+    call HLCALL
+    pop hl
+    pop bc
+    jr c,sram_reserve_failed
+    ld (hl),a
+    inc hl
+    ld a,(sram_reserved)
+    inc a
+    ld (sram_reserved),a
+    djnz sram_reserve_next
+    or a
+    ret
+sram_reserve_failed:
+    ; Keep the ROM's own failure byte for the on-screen report.
+    push af
+    call sram_release
+    pop af
+    scf
+    ret
+
+sram_release:
+    ld a,(sram_reserved)
+    or a
+    ret z
+    ld b,a
+    ld hl,sram_pages
+sram_release_next:
+    push bc
+    push hl
+    ld a,(hl)
+    ld hl,FREEPAGE
+    call HLCALL
+    pop hl
+    pop bc
+    inc hl
+    djnz sram_release_next
+    xor a
+    ld (sram_reserved),a
+    ret
+
 ; Read the remote tail through COPY_BUFFER, checksum it and retain it after
-; the displaced prefix in two short-lived developer SRAM pages.
+; the displaced prefix in two short-lived ROM-reserved SRAM pages.
 read_sram_tail:
 read_sram_tail_loop:
     ld hl,(remaining)
@@ -548,51 +604,65 @@ choose_sram_page_limit:
     ret
 
 sram_reset:
-    ld a,SRAM_FIRST_PAGE
-    ld (entry_index),a
+    xor a
+    ld (sram_page_index),a
     ld hl,SRAM_WINDOW
     ld (sram_ptr),hl
+    ret
+
+; Latch the reserved page the cursor currently addresses. Runs before the
+; copy registers are loaded because it needs HL and DE itself.
+sram_select:
+    ld a,(sram_page_index)
+    ld l,a
+    ld h,0
+    ld de,sram_pages
+    add hl,de
+    ld a,(hl)
+    ld (sram_current),a
     ret
 
 ; BC bytes, COPY_BUFFER -> current SRAM cursor; advances the cursor.
 sram_store:
     ld (requested),bc
-    call sram_map
+    call sram_select
     ld hl,COPY_BUFFER
     ld de,(sram_ptr)
     ld bc,(requested)
-    ldir
-    call sram_unmap
+    call sram_copy
     ld bc,(requested)
     jp sram_advance
 
 ; BC bytes, current SRAM cursor -> COPY_BUFFER; does not advance the cursor.
 sram_load:
     ld (requested),bc
-    call sram_map
+    call sram_select
     ld hl,(sram_ptr)
     ld de,COPY_BUFFER
     ld bc,(requested)
-    ldir
-    call sram_unmap
+    call sram_copy
     ld bc,(requested)
     ret
 
-sram_map:
+; Copy BC bytes HL -> DE with the latched page mapped into Page A.
+; PUSHPAGEA and POPPAGEA are one matched pair inside a single frame: the ROM
+; keeps the displaced Page A on the Z80 stack between them, so neither may be
+; reached by a jump and nothing else may be pushed or popped across the pair.
+; Interrupts stay off while the cartridge is paged in: IM1 would vector into
+; cartridge flash instead of the Spectrum ROM.
+sram_copy:
     ld a,i
     di
     push af
     call PAGEIN
-    ld a,(entry_index)
-    jp PUSHPAGEA
-
-sram_unmap:
+    ld a,(sram_current)
+    call PUSHPAGEA
+    ldir
     call POPPAGEA
     call PAGEOUT
     pop af
-    jp po,sram_unmap_done
+    ret po
     ei
-sram_unmap_done:
     ret
 
 sram_advance:
@@ -601,11 +671,12 @@ sram_advance:
     ld a,h
     cp SRAM_WINDOW_END/256
     jr c,sram_advance_store
-    ld hl,entry_index
+    ld hl,sram_page_index
     inc (hl)
     ld hl,SRAM_WINDOW
 sram_advance_store:
     ld (sram_ptr),hl
+    or a
     ret
 ENDIF
 

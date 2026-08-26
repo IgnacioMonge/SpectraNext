@@ -65,10 +65,13 @@ Use ROM helpers. Do not `OUT` to `$003B` / `$013B` to change pages.
 | `SETPAGEB` | `$3E36` | `A` = page → window `$2000` |
 | `PUSHPAGEA` / `POPPAGEA` | `$3E81` / `$3E84` | `PUSHPAGEA`: `A` = new page, stack old Page A; `POPPAGEA`: restore it |
 | `PUSHPAGEB` / `POPPAGEB` | `$3E87` / `$3E8A` | `PUSHPAGEB`: `A` = new page, stack old Page B; `POPPAGEB`: restore it |
-| `RESERVEPAGE` | `$3E9F` | `A` = page; carry = none left |
+| `RESERVEPAGE` | `$3E9F` | `A` = owner tag **in**, page **out**; carry = none left |
 | `FREEPAGE` | `$3EA2` | `A` = page to free |
 
-`v_pga` is `$3F05`, `v_pgb` is `$3F06`. The helpers keep them in sync.
+`v_pga` is `$3F05`, `v_pgb` is `$3F06`. The helpers keep them in sync. Read the
+current page through the helpers, never from those addresses: the shipped
+`0.8-f15fefb8` image writes the live Page A/B bytes one higher, so the sysvar
+offsets are not a stable contract (`sources.md`).
 
 | Pages | Use |
 | --- | --- |
@@ -80,7 +83,22 @@ Use ROM helpers. Do not `OUT` to `$003B` / `$013B` to change pages.
 | `$C0–$DF` | SRAM. `$C0` is fixed at `$3000`. |
 
 Do not use SRAM `$C0` (workspace), `$C1–$C2` (NMI screen copy),
-`$DC–$DF` (config flash rewrite). Developer SRAM starts at `$C3`.
+`$DC–$DF` (config flash rewrite). Developer SRAM starts at `$C3`, but programs
+must still obtain temporary pages through `RESERVEPAGE` and release them with
+`FREEPAGE`; a numeric page in the developer range is not proof that it is free.
+
+`RESERVEPAGE` **consumes `A`**. The allocator scans a byte per page and treats
+a zero byte as free; the tag the caller passes in `A` is what it stores in the
+slot it hands back. A zero tag therefore returns a page that was never
+reserved, and the next call returns the same page again. Every ROM caller loads
+a non-zero tag immediately before the call. Do not infer this entry from its
+name; `A` is not a spare register here.
+
+`PUSHPAGEA`/`POPPAGEA` keep the displaced page **on the Z80 stack**: `PUSHPAGEA`
+leaves one extra word below its return address and `POPPAGEA` consumes it. They
+are a matched pair inside one stack frame. Reaching either by `JP`, or pushing
+or popping anything across the pair, returns to the wrong address. The same
+applies to Page B.
 
 ## Host 128K banking
 

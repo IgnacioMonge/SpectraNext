@@ -190,13 +190,27 @@ def main() -> int:
             "installer must select its source slot, not inherit the global one"
         )
     for contract in (
-        "defc SRAM_FIRST_PAGE = $C3",
+        "defc RESERVEPAGE = $3E9F",
+        "defc FREEPAGE = $3EA2",
         "defc SRAM_WINDOW = $1000",
-        "jp PUSHPAGEA",
+        "call sram_reserve",
+        "call sram_release",
+        # RESERVEPAGE consumes A as the owner tag it writes into the ROM
+        # allocation table, where zero means "free".
+        "ld a,SRAM_OWNER_TAG",
+        # The ROM keeps the displaced Page A on the Z80 stack between the pair,
+        # so both halves must be reached by CALL from one frame.
+        "call PUSHPAGEA",
         "call POPPAGEA",
     ):
         if contract not in text:
             raise SystemExit(f"installer SRAM contract is missing: {contract}")
+    for forbidden in ("jp PUSHPAGEA", "jp POPPAGEA", "SRAM_FIRST_PAGE"):
+        if forbidden in text:
+            raise SystemExit(f"installer SRAM contract is violated: {forbidden}")
+    owner = re.search(r"defc SRAM_OWNER_TAG\s*=\s*(\S+)", text)
+    if owner is None or owner.group(1) in ("0", "$00", "'\0'"):
+        raise SystemExit("the SRAM owner tag must be a non-zero byte")
     assembler = shutil.which("z88dk-z80asm")
     if assembler is None:
         raise SystemExit("z88dk-z80asm not found")

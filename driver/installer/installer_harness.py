@@ -24,9 +24,9 @@ ROOT = Path(__file__).resolve().parent
 
 MOCK_SOURCE = ROOT / "harness_rom.asm"
 
-FILE_TABLE = 0x2100
+FILE_TABLE = 0x5B00
 FILE_STRIDE = 32
-FILE_MAX = 24
+FILE_MAX = 8
 PRELOAD_BASE = 0x2400
 PRELOAD_END = 0x2C00
 HEAP_BASE = 0x2C00
@@ -34,10 +34,20 @@ CUR_SLOT = 0x3F6F
 MOUNT_FLAGS = 0x3F97
 INSTALLER_ADDR = 0x6000
 SPLIT_TAIL_BASE = 0x3000
-SPLIT_PRIMARY_SIZE = 0x10000 - 0x6C20
+SPLIT_PRIMARY_SIZE = 0x10000 - 0x6CA0
 LOG_BASE = 0x1000
 LOG_END = 0x2000
+LOG_PAGED_BASE = 0x0900
+LOG_PAGED_END = 0x0F00
 LOG_STRIDE = 48
+# The mock owns $1000..$1FFF as the live Page A window and $2000..$2FFF as the
+# backing store for a second mapped page. Files a paging test preloads must use
+# an explicit address outside that span.
+PAGE_WINDOW = 0x1000
+PAGE_SHADOW = 0x2000
+PAGE_SIZE = 0x1000
+PAGE_FIRST = 0xC1
+PAGE_COUNT = 25
 
 CALL_NAMES = {
     1: "OPENDIR",
@@ -71,6 +81,12 @@ class MockFile:
     address: int | None = None
     split_at: int | None = None
     tail_address: int = SPLIT_TAIL_BASE
+    # A sink keeps its preloaded readable image and records only the length and
+    # CRC-16/CCITT of the byte stream written to it, so a candidate can be held
+    # to files far larger than the 64K test image.
+    sink: bool = False
+    written: int = 0
+    crc: int = 0xFFFF
 
 
 @dataclass
@@ -98,7 +114,20 @@ class Result:
     files: list[MockFile]
     result_bc: int
     result_hl: int
+    page_fault: int = 0
+    phase_fault: int = 0
+    mapped_pages: tuple[int, ...] = ()
+    pages: bytes = b""
     memory: bytes = field(repr=False, default=b"")
+
+    @property
+    def leaked_pages(self) -> list[int]:
+        """Allocator slots still owned after the run, excluding the ROM's own."""
+        return [
+            PAGE_FIRST + index
+            for index, owner in enumerate(self.pages)
+            if owner and index > 1
+        ]
 
     def first(self, name: str) -> Call | None:
         for call in self.calls:
@@ -186,6 +215,8 @@ def _pack_files(image: bytearray, files: list[MockFile]) -> None:
             if entry.address is None or not 0 < entry.split_at < len(entry.data):
                 raise HarnessError("split mock files need two non-empty explicit spans")
             flags |= 0x10
+        if entry.sink:
+            flags |= 0x20
         image[base + 25] = flags
         image[base + 26] = len(entry.data) & 0xFF
         image[base + 27] = len(entry.data) >> 8
@@ -206,7 +237,9 @@ def _pack_files(image: bytearray, files: list[MockFile]) -> None:
             cursor += capacity
 
 
-def _decode_files(memory: bytes, count: int) -> list[MockFile]:
+def _decode_files(
+    memory: bytes, count: int, crc_base: int, written_base: int
+) -> list[MockFile]:
     files: list[MockFile] = []
     for index in range(count):
         base = FILE_TABLE + index * FILE_STRIDE
@@ -229,6 +262,11 @@ def _decode_files(memory: bytes, count: int) -> list[MockFile]:
                 data=data,
                 directory=bool(flags & 4),
                 committed=bool(flags & 2),
+                sink=bool(flags & 0x20),
+                written=memory[written_base + index * 2]
+                | (memory[written_base + index * 2 + 1] << 8),
+                crc=memory[crc_base + index * 2]
+                | (memory[crc_base + index * 2 + 1] << 8),
             )
         )
         if not flags & 1:
@@ -236,11 +274,12 @@ def _decode_files(memory: bytes, count: int) -> list[MockFile]:
     return files
 
 
-def _decode_log(memory: bytes, log_ptr: int) -> list[Call]:
+def _decode_log(memory: bytes, log_ptr: int, paging: bool) -> list[Call]:
     calls: list[Call] = []
-    cursor = LOG_BASE
+    cursor = LOG_PAGED_BASE if paging else LOG_BASE
+    end = LOG_PAGED_END if paging else LOG_END
     index = 0
-    while cursor + LOG_STRIDE <= min(log_ptr, LOG_END):
+    while cursor + LOG_STRIDE <= min(log_ptr, end):
         record = memory[cursor : cursor + LOG_STRIDE]
         path = record[12:36].split(b"\0", 1)[0]
         calls.append(
@@ -271,6 +310,7 @@ def run_installer(
     start_slot: int = 2,
     initial_screen: bytes | None = None,
     faults: dict[str, int] | None = None,
+    paging: bool = False,
     cycles: int = 400_000_000,
 ) -> Result:
     """Run `installer` (a raw $6000 image) against the emulated ROM."""
@@ -290,8 +330,21 @@ def run_installer(
             raise HarnessError("installer image does not fit in RAM")
         image[INSTALLER_ADDR:end] = installer
         _pack_files(image, files)
+        crc_base = symbols["harness_file_crc"]
+        for index in range(len(files)):
+            image[crc_base + index * 2] = 0xFF
+            image[crc_base + index * 2 + 1] = 0xFF
         image[symbols["harness_file_count"]] = len(files)
         image[CUR_SLOT] = start_slot
+        if paging:
+            image[symbols["harness_paging_mode"]] = 1
+            for entry in files:
+                where = entry.address
+                if where is None or PAGE_WINDOW <= where < PAGE_SHADOW + PAGE_SIZE:
+                    raise HarnessError(
+                        "a paging run must place every file outside "
+                        "the Page A window and its shadow bank"
+                    )
         for name, code in (faults or {}).items():
             symbol = f"harness_fault_{name}"
             if symbol not in symbols:
@@ -328,9 +381,26 @@ def run_installer(
         log_ptr = memory[symbols["harness_log_ptr"]] | (
             memory[symbols["harness_log_ptr"] + 1] << 8
         )
+        page_table = symbols["harness_page_table"]
         return Result(
-            calls=_decode_log(memory, log_ptr),
-            files=_decode_files(memory, memory[symbols["harness_file_count"]]),
+            calls=_decode_log(memory, log_ptr, paging),
+            files=_decode_files(
+                memory,
+                memory[symbols["harness_file_count"]],
+                symbols["harness_file_crc"],
+                symbols["harness_file_written"],
+            ),
+            page_fault=memory[symbols["harness_page_fault"]],
+            phase_fault=memory[symbols["harness_phase_fault"]],
+            mapped_pages=tuple(
+                page
+                for page in (
+                    memory[symbols["harness_page_live"]],
+                    memory[symbols["harness_page_shadow"]],
+                )
+                if page
+            ),
+            pages=bytes(memory[page_table : page_table + PAGE_COUNT]),
             result_bc=memory[symbols["harness_result_bc"]]
             | (memory[symbols["harness_result_bc"] + 1] << 8),
             result_hl=memory[symbols["harness_result_hl"]]

@@ -12,19 +12,38 @@
 ; first 24 bytes at HL, then the ROM result) so the host can assert on
 ; registers, carry, mount point, paths and call order.
 ;
+; Paging is modelled, not stubbed. RESERVEPAGE consumes A as the owner tag it
+; writes into the allocation table exactly like the cartridge ROM (a zero tag
+; leaves the slot free), PUSHPAGEA/POPPAGEA keep the displaced page on the Z80
+; stack, and each reserved page owns distinct storage, so a candidate that
+; mis-uses the ABI or aliases two pages fails here instead of on hardware.
+;
 ; Python injects the file table and installer image directly into the 64K test
 ; image before execution; no generated assembly fixture is involved.
 
 defc CUR_SLOT     = $3F6F
 defc MOUNT_FLAGS  = $3F97
 
+; The journal normally owns $1000..$1FFF. A paging run needs that span as the
+; real Page A window, so it uses the shorter journal below the mock's own code
+; and asserts on the file table, CRCs and allocator state instead.
 defc LOG_BASE     = $1000
 defc LOG_END      = $2000
+defc LOG_PAGED_BASE = $0900
+defc LOG_PAGED_END  = $0F00
 defc LOG_STRIDE   = 48
 
-defc FILE_TABLE   = $2100
+; $1000..$1FFF is the real Page A window and $2000..$2FFF backs the second
+; mapped page, so neither the journal nor the file table may live there.
+defc PAGE_WINDOW  = $1000
+defc PAGE_SIZE    = $1000
+defc PAGE_SHADOW  = $2000
+defc PAGE_FIRST   = $C1
+defc PAGE_COUNT   = 25
+
+defc FILE_TABLE   = $5B00
 defc FILE_STRIDE  = 32
-defc FILE_MAX     = 24
+defc FILE_MAX     = 8
 defc HEAP_BASE    = $2C00
 defc HEAP_END     = $3E00
 defc NEW_FILE_CAP = $0400
@@ -70,8 +89,20 @@ PUBLIC harness_heap_ptr
 harness_boot:
     di
     ld sp,$5F00
+    ; $C1/$C2 are the ROM's own NMI screen copy: never free.
+    ld a,$FF
+    ld (page_table),a
+    ld (page_table+1),a
     ld hl,LOG_BASE
+    ld de,LOG_END
+    ld a,(paging_mode)
+    or a
+    jr z,harness_boot_log
+    ld hl,LOG_PAGED_BASE
+    ld de,LOG_PAGED_END
+harness_boot_log:
     ld (log_ptr),hl
+    ld (log_end_ptr),de
     ld hl,HEAP_BASE
     ld (heap_ptr),hl
     call $6000
@@ -96,7 +127,7 @@ log_enter:
     ld (sv_a),a
     push af
     ld hl,(log_ptr)
-    ld de,LOG_END
+    ld de,(log_end_ptr)
     or a
     sbc hl,de
     jr nc,log_enter_full
@@ -468,6 +499,7 @@ do_setmountpoint_bad:
 
 do_open:
     ld (sv_flags),de
+    call phase_watch
     ld hl,fault_open
     call fault_hit
     jp c,finish_err
@@ -490,6 +522,8 @@ do_open_create:
     jr do_open_ready
 do_open_have:
 do_open_truncate:
+    bit 5,(ix+25)
+    jr nz,do_open_ready
     ld a,(sv_flags+1)
     and $02                       ; O_TRUNC
     jr z,do_open_ready
@@ -519,6 +553,7 @@ do_vclose_bad_kind:
     jp finish_err
 
 do_read:
+    call phase_watch
     ld hl,fault_read
     call fault_hit
     jp c,finish_err
@@ -557,7 +592,7 @@ do_read_go:
     jr z,do_read_linear
     ld h,d
     ld l,e
-    ld de,$93E0
+    ld de,$9360
     or a
     sbc hl,de
     jr c,do_read_split_primary
@@ -595,6 +630,9 @@ do_read_bad_kind:
     jp finish_err
 
 do_write:
+    ld a,1
+    ld (xfs_seen),a
+do_write_faults:
     ld hl,fault_write
     call fault_hit
     jr nc,do_write_start
@@ -612,6 +650,9 @@ do_write_start:
     ld a,b
     or c
     jr z,do_write_done
+    call write_journal
+    bit 5,(iy+25)
+    jr nz,do_write_sink
     ld l,(ix+3)
     ld h,(ix+4)
     add hl,bc
@@ -647,6 +688,15 @@ do_write_go:
     jr c,do_write_done
     ld (iy+26),l
     ld (iy+27),h
+do_write_sink:
+    ; A sink keeps its preloaded readable image: only the running length and
+    ; CRC of the candidate's byte stream are recorded.
+    ld l,(ix+3)
+    ld h,(ix+4)
+    ld bc,(sv_bc)
+    add hl,bc
+    ld (ix+3),l
+    ld (ix+4),h
 do_write_done:
     ld bc,(sv_bc)
     xor a
@@ -654,6 +704,105 @@ do_write_done:
 do_write_bad_kind:
     ld a,ERR_BADF
     jp finish_err
+
+; The two documented phases: the remote package is read and closed before the
+; first XFS write. Any later source-slot lookup or read is a phase violation.
+phase_watch:
+    push af
+    ld a,(xfs_seen)
+    or a
+    jr z,phase_watch_done
+    ld a,(CUR_SLOT)
+    or a
+    jr z,phase_watch_done
+    ld a,1
+    ld (phase_fault),a
+phase_watch_done:
+    pop af
+    ret
+
+; HL = word slot index for the file record in IY.
+write_slot:
+    push iy
+    pop hl
+    ld a,l
+    rrca
+    rrca
+    rrca
+    rrca
+    rrca
+    and FILE_MAX - 1
+    add a,a
+    ld l,a
+    ld h,0
+    ret
+
+; Accumulate the exact bytes written to this file: length plus CRC-16/CCITT.
+; Files far larger than the 64K test image are verified this way.
+write_journal:
+    push af
+    push bc
+    push de
+    push hl
+    call write_slot
+    ld de,file_written
+    add hl,de
+    ld e,(hl)
+    inc hl
+    ld d,(hl)
+    push hl
+    ld hl,(sv_bc)
+    add hl,de
+    ex de,hl
+    pop hl
+    ld (hl),d
+    dec hl
+    ld (hl),e
+    call write_slot
+    ld de,file_crc
+    add hl,de
+    push hl
+    ld e,(hl)
+    inc hl
+    ld d,(hl)
+    ld hl,(sv_hl)
+    ld bc,(sv_bc)
+    call crc_stream
+    pop hl
+    ld (hl),e
+    inc hl
+    ld (hl),d
+    pop hl
+    pop de
+    pop bc
+    pop af
+    ret
+
+crc_stream:
+    ld a,b
+    or c
+    ret z
+    ld a,(hl)
+    inc hl
+    xor d
+    ld d,a
+    push bc
+    ld b,8
+crc_stream_bit:
+    sla e
+    rl d
+    jr nc,crc_stream_next
+    ld a,d
+    xor $10
+    ld d,a
+    ld a,e
+    xor $21
+    ld e,a
+crc_stream_next:
+    djnz crc_stream_bit
+    pop bc
+    dec bc
+    jr crc_stream
 
 do_lseek:
     ld (sv_seek),hl
@@ -971,6 +1120,175 @@ stub_setmountpoint:
     ld a,(log_id_store)
     call log_enter
     jp do_setmountpoint
+; A = owner tag in, page out, carry = no free page. The tag is stored in the
+; allocation table; a zero tag leaves the slot free, so the next call returns
+; the same page again. On exhaustion the ROM leaves the last scanned tag in A.
+stub_reservepage:
+    ex af,af'
+    ld b,PAGE_COUNT
+    ld hl,page_table
+reservepage_scan:
+    ld a,(hl)
+    or a
+    jr z,reservepage_free
+    inc l
+    djnz reservepage_scan
+    scf
+    ret
+reservepage_free:
+    ex af,af'
+    ld (hl),a
+    ld de,page_table
+    or a
+    sbc hl,de
+    ld a,l
+    add a,PAGE_FIRST
+    or a
+    ret
+
+; A = page to release. Releasing a page that is not reserved is a candidate
+; defect, not a ROM behaviour, so the harness records it.
+stub_freepage:
+    call page_slot
+    jr c,freepage_bad
+    ld a,(hl)
+    or a
+    jr z,freepage_bad
+    ld (hl),0
+    xor a
+    ret
+freepage_bad:
+    ld a,1
+    ld (page_fault),a
+    or a
+    ret
+
+; Carry set when A is outside the allocator range; otherwise HL = table slot.
+page_slot:
+    sub PAGE_FIRST
+    ret c
+    cp PAGE_COUNT
+    ccf
+    ret c
+    ld l,a
+    ld h,0
+    ld de,page_table
+    add hl,de
+    or a
+    ret
+
+; $3E81 PUSHPAGEA: page in A, keep the displaced Page A on the Z80 stack.
+stub_pushpagea:
+    ld (page_hl),hl
+    ld hl,(page_a)
+    ex (sp),hl
+    push hl
+    call page_setpagea
+    ld hl,(page_hl)
+    ret
+
+; $3E84 POPPAGEA: restore the page PUSHPAGEA stacked.
+stub_poppagea:
+    ld (page_hl),hl
+    pop hl
+    ex (sp),hl
+    ld a,l
+    call page_setpagea
+    ld hl,(page_hl)
+    ret
+
+; A = page to map at $1000, 0 = none. Two live pages are modelled: the window
+; holds page_live and the shadow bank holds page_shadow.
+page_setpagea:
+    push bc
+    push de
+    push hl
+    ld (page_want),a
+    or a
+    jr z,page_record
+    call page_slot
+    jr c,page_unreserved
+    ld a,(hl)
+    or a
+    jr nz,page_reserved
+page_unreserved:
+    ld a,1
+    ld (page_fault),a
+    jr page_record
+page_reserved:
+    ld hl,page_want
+    ld a,(page_live)
+    cp (hl)
+    jr z,page_record
+    ld a,(page_shadow)
+    cp (hl)
+    jr z,page_swap_in
+    ld a,(page_live)
+    or a
+    jr z,page_claim
+    ld a,(page_shadow)
+    or a
+    jr nz,page_too_many
+    call page_stash
+    ld a,(page_live)
+    ld (page_shadow),a
+page_claim:
+    call page_poison
+    ld a,(page_want)
+    ld (page_live),a
+    jr page_record
+page_swap_in:
+    call page_exchange
+    ld a,(page_live)
+    ld (page_shadow),a
+    ld a,(page_want)
+    ld (page_live),a
+    jr page_record
+page_too_many:
+    ld a,1
+    ld (page_fault),a
+page_record:
+    ld a,(page_want)
+    ld (page_a),a
+    pop hl
+    pop de
+    pop bc
+    ret
+
+page_stash:
+    ld hl,PAGE_WINDOW
+    ld de,PAGE_SHADOW
+    ld bc,PAGE_SIZE
+    ldir
+    ret
+
+; A never-mapped page holds whatever the cartridge left there.
+page_poison:
+    ld hl,PAGE_WINDOW
+    ld de,PAGE_WINDOW+1
+    ld bc,PAGE_SIZE-1
+    ld (hl),$FF
+    ldir
+    ret
+
+page_exchange:
+    ld hl,PAGE_WINDOW
+    ld de,PAGE_SHADOW
+    ld bc,PAGE_SIZE
+page_exchange_byte:
+    ld a,(de)
+    push af
+    ld a,(hl)
+    ld (de),a
+    pop af
+    ld (hl),a
+    inc hl
+    inc de
+    dec bc
+    ld a,b
+    or c
+    jr nz,page_exchange_byte
+    ret
 stub_unsupported:
     ld (log_id_store),a
     ld a,ID_UNSUPPORTED
@@ -1013,7 +1331,21 @@ readdir_dir:   defw 0
 readdir_candidate: defw 0
 readdir_name:  defw 0
 readdir_index: defb 0
+page_a:        defb 0
+page_b:        defb 0
+page_live:     defb 0
+page_shadow:   defb 0
+page_fault:    defb 0
+page_hl:       defw 0
+page_want:     defb 0
+paging_mode:   defb 0
+log_end_ptr:   defw 0
+xfs_seen:      defb 0
+phase_fault:   defb 0
+file_crc:      defs FILE_MAX * 2
+file_written:  defs FILE_MAX * 2
 fd_table:      defs FD_COUNT * 6
+page_table:    defs PAGE_COUNT
 
 defc harness_log_ptr = log_ptr
 defc harness_result_bc = result_bc
@@ -1029,12 +1361,24 @@ defc harness_fault_close = fault_close
 defc harness_fault_closedir = fault_closedir
 defc harness_fault_unlink = fault_unlink
 defc harness_fault_chmod = fault_chmod
+defc harness_page_fault = page_fault
+defc harness_paging_mode = paging_mode
+defc harness_phase_fault = phase_fault
+defc harness_page_live = page_live
+defc harness_page_shadow = page_shadow
+defc harness_page_table = page_table
+defc harness_file_crc = file_crc
+defc harness_file_written = file_written
 
 ; ------------------------------------------------------------ jump table
     defs $3E81 - ASMPC
-    ret                           ; $3E81 PUSHPAGEA (single-page test model)
+    jp stub_pushpagea             ; $3E81 PUSHPAGEA
     defs $3E84 - ASMPC
-    ret                           ; $3E84 POPPAGEA
+    jp stub_poppagea              ; $3E84 POPPAGEA
+
+    defs $3E9F - ASMPC
+    jp stub_reservepage           ; $3E9F RESERVEPAGE
+    jp stub_freepage              ; $3EA2 FREEPAGE
 
     defs $3EAE - ASMPC
     jp stub_opendir               ; $3EAE OPENDIR

@@ -168,12 +168,12 @@ class BuildInstallerTests(unittest.TestCase):
         package = bytes(installer_package.PRIMARY_PACKAGE_SIZE + 1)
         image = build_installer.assemble_installer(
             build_installer._config_text(package, "bottom"),
-            build_installer._paths_text("DEMO.PKG", "DEMO.$$$"),
+            build_installer._paths_text("LONGNAME.PKG", "LONGNAME.$$$"),
         )
         self.assertGreater(len(image), 2700)
 
     def test_split_build_computes_the_package_sram_tail(self) -> None:
-        self.assertEqual(installer_package.sram_tail_size(43287), 5431)
+        self.assertEqual(installer_package.sram_tail_size(43287), 5559)
 
 
 if __name__ == "__main__":

@@ -383,13 +383,17 @@ staging area. Independently compressed ZX0 entries solve that without host
 banking: the packed package is the network-stage payload, and one entry at a
 time expands into the reusable output buffer after the package has moved to
 XFS. Packages up to 38,112 bytes use `$6B20..$FFFF`. Larger packages use
-`$6C20..$FFFF`; the installer temporarily preserves its first 1 KiB and the
-package tail in developer SRAM pages starting at `$C3`, using Page A only for
-bounded copies. ROM file I/O still uses Spectrum RAM as required by the VFS
-ABI. Package bytes never enter `$4000..$5AFF`, so the supplied 6912-byte SCR
-remains visible and unchanged except for the configured two-row status panel.
-No compressed screen copy is embedded in `.INS`. A manual one-file transfer
-can still stage bytes directly through RAM:
+`$6CA0..$FFFF`; the installer temporarily preserves its first 1 KiB and the
+package tail in as many SRAM pages as the package needs, obtained from the
+Spectranext ROM with `RESERVEPAGE` under a non-zero owner tag and released on
+every exit. It never assumes that developer pages are free, contiguous or
+tagged by someone else. Page A is mapped only for bounded copies, between a
+matched `PUSHPAGEA`/`POPPAGEA` pair in one stack frame (`memory.md`). ROM
+file I/O still uses Spectrum RAM as required by the VFS ABI. Package bytes
+never enter `$4000..$5AFF`, so the supplied 6912-byte SCR remains visible and
+unchanged except for the configured two-row status panel. No compressed screen
+copy is embedded in `.INS`. A manual one-file transfer can still stage bytes
+directly through RAM:
 
 ```
 %fs 3

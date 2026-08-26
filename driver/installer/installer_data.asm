@@ -15,6 +15,11 @@ requested:        defw 0
 io_ptr:           defw 0
 IF INSTALL_PACKAGE_SIZE > COPY_PRIMARY_SIZE
 sram_ptr:         defw 0
+sram_page_index:  defb 0
+sram_current:     defb 0
+sram_reserved:    defb 0
+; One byte per page the ROM hands back. The pages need not be contiguous.
+sram_pages:       defs SRAM_PAGES
 ENDIF
 source_fd:        defb 0
 dest_fd:          defb 0

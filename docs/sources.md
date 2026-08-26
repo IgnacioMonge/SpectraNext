@@ -44,3 +44,26 @@ document instead.
    Rechecked 2026-08-25: `errno.inc` binds `ENOENT=$02`, `EEXIST=$0B`,
    `ENAMETOOLONG=$15`, `EOF=$21` and `TNOTMOUNTED=$23`; host POSIX errno
    numbers are not interchangeable with these ROM bytes.
+
+4. The shipped Spectranext cartridge firmware image itself, when a jump-table
+   entry's register convention is not stated anywhere else. Binding only for
+   that entry, and only with the build recorded beside the claim.
+
+   Checked 2026-08-26 against `0.8-f15fefb8` (the image in the pinned FuseX
+   profile; the emulator is not the oracle, its firmware image is). The `$3E00`
+   jump table is a template at flash offset `$3F00`, copied into permanent
+   SRAM. `RESERVEPAGE $3E9F` vectors to `$0B9F`: it scans 25 owner bytes at
+   `$3FD4` for pages `$C1..$D9`, treats a zero byte as free, stores the
+   caller's `A` into the slot it hands back, returns the page in `A`, and on
+   exhaustion sets carry leaving the last byte it scanned in `A`. All three ROM
+   call sites load a non-zero tag immediately before the call (`ld a,$D7`,
+   `ld a,$DB` twice, and `ld a,($3F07)`). `FREEPAGE $3EA2` vectors to `$0BB6`
+   and simply clears the slot for the page in `A`. `PUSHPAGEA $3E81` (`$0F62`)
+   is `ld ($3F88),hl / ld hl,($3F06) / ex (sp),hl / push hl / call SETPAGEA /
+   ld hl,($3F88) / ret`, so it leaves the displaced page on the Z80 stack;
+   `POPPAGEA $3E84` (`$0F71`) consumes it. `SETPAGEA $3E33` (`$0F4C`) writes
+   the live page byte at `$3F06`, not `$3F05`.
+
+   No `0.9-6fc153a3` image is available in this workspace, so the register
+   conventions above are the 0.8 evidence for entries whose names alone are
+   ambiguous. Anything that depends on a 0.9-only behaviour must say so.

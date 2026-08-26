@@ -82,33 +82,130 @@ def split_source(package: bytes) -> MockFile:
     )
 
 
-def build_split_fixture() -> tuple[bytes, bytes, bytes]:
-    launcher = build_installer.build_local_launcher(STEM, "DEMO.tap")
-    random_bytes = random.Random(0x53505849).randbytes
-    entries = (
+PAGED_STEM = "DEMOAPP1"
+PAGED_PACKAGE = f"{PAGED_STEM}.PKG"
+PAGED_TEMP = f"{PAGED_STEM}.$$$"
+PAGED_LAUNCHER = f"{PAGED_STEM}.ZX"
+PAGED_DATA_A = f"{PAGED_STEM}.OVL"
+PAGED_DATA_B = f"{PAGED_STEM}.DAT"
+PAGED_MARKER = f"{PAGED_STEM}.VER"
+# The shipped Demoapp1 package. Its 1 KiB displaced prefix plus 3,420 byte tail
+# span 4,444 bytes of cartridge SRAM, so staging crosses one page boundary.
+PAGED_PACKAGE_SIZE = 41148
+# Preloaded metadata for a paging run must sit outside $1000..$2FFF.
+PAGED_SPARE = 0x5C00
+
+
+def paged_entries(launcher, payload_a, payload_b):
+    return (
         installer_package.InputEntry(
-            "LOAD", LAUNCHER, launcher, installer_package.FLAG_LAUNCHER
+            "LOAD", PAGED_LAUNCHER, launcher, installer_package.FLAG_LAUNCHER
         ),
-        installer_package.InputEntry("DATA", "DEMO.A", random_bytes(19000)),
-        installer_package.InputEntry("DATA", "DEMO.B", random_bytes(19000)),
+        installer_package.InputEntry("DATA", PAGED_DATA_A, payload_a),
+        installer_package.InputEntry("DATA", PAGED_DATA_B, payload_b),
         installer_package.InputEntry(
             "VERS",
-            MARKER,
+            PAGED_MARKER,
             b"SPXV" + bytes(VERSION),
             installer_package.FLAG_VERSION,
         ),
     )
-    package, _ = installer_package.build_package(entries, VERSION)
+
+
+def build_paged_fixture():
+    """A real-size package whose SRAM staging crosses a cartridge page."""
+
+    launcher = build_installer.build_local_launcher(PAGED_STEM, "DEMOAPP1.tap")
+    random_bytes = random.Random(0x53485452).randbytes
+    payload_a = random_bytes(19000)
+    size_b = 19000
+    entries = ()
+    package = b""
+    for _ in range(8):
+        entries = paged_entries(launcher, payload_a, random_bytes(size_b))
+        package, _ = installer_package.build_package(entries, VERSION)
+        delta = PAGED_PACKAGE_SIZE - len(package)
+        if not delta:
+            break
+        size_b += delta
     check(
-        len(package) > installer_package.PRIMARY_PACKAGE_SIZE,
-        "split fixture did not cross the primary staging boundary",
+        len(package) == PAGED_PACKAGE_SIZE,
+        f"paged fixture is {len(package)} bytes, wanted {PAGED_PACKAGE_SIZE}",
     )
-    screen = bytes(6912)
+    staged = 1024 + len(package) - installer_package.SPLIT_PRIMARY_PACKAGE_SIZE
+    check(
+        staged > 0x1000,
+        f"paged fixture stages {staged} bytes and never crosses a page",
+    )
+    screen = bytes((offset * 7 + 29) & 0xFF for offset in range(6912))
     installer = build_installer.assemble_installer(
         build_installer._config_text(package, "bottom"),
-        build_installer._paths_text(PACKAGE_NAME, TEMP_NAME),
+        build_installer._paths_text(PAGED_PACKAGE, PAGED_TEMP),
     )
-    return installer, package, screen
+    return installer, package, entries, screen
+
+
+def crc16(data):
+    """CRC-16/CCITT-FALSE, the checksum the emulated ROM keeps per file."""
+    crc = 0xFFFF
+    for byte in data:
+        crc ^= byte << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
+    return crc
+
+
+def paged_files(package, marker):
+    """Source, temp and destinations for a paging run.
+
+    The 64K test image cannot hold a second copy of a 41 KiB package, so the
+    source is read as a self-copy into the installer's own staging buffer and
+    the temp is a write sink: it records the exact byte stream written to it as
+    a length plus CRC-16/CCITT instead of storing it. Destinations are sinks
+    too. Nothing here is read back after the staging phase.
+    """
+
+    split_at = installer_package.SPLIT_PRIMARY_PACKAGE_SIZE
+    return [
+        MockFile(
+            PAGED_PACKAGE,
+            SOURCE_SLOT,
+            package,
+            address=installer_package.COPY_BUFFER,
+            split_at=split_at,
+        ),
+        MockFile(
+            PAGED_TEMP,
+            0,
+            b"",
+            address=PAGED_SPARE,
+            capacity=len(package),
+            sink=True,
+        ),
+        MockFile(PAGED_MARKER, 0, b"SPXV" + bytes(marker), address=PAGED_SPARE + 0x40),
+        MockFile(PAGED_LAUNCHER, 0, b"", address=PAGED_SPARE + 0x80, sink=True),
+        MockFile(PAGED_DATA_A, 0, b"", address=PAGED_SPARE + 0x80, sink=True),
+        MockFile(PAGED_DATA_B, 0, b"", address=PAGED_SPARE + 0x80, sink=True),
+    ]
+
+
+def assert_paged_screen(result, screen, label):
+    panel = installer_panel_addresses("bottom")
+    for offset, expected in enumerate(screen):
+        address = 0x4000 + offset
+        if address not in panel:
+            check(
+                result.memory[address] == expected,
+                f"{label}: SRAM staging corrupted SCR byte ${address:04X}",
+            )
+
+
+def assert_pages_released(result, label):
+    check(result.page_fault == 0, f"{label}: the ROM page model reported misuse")
+    check(
+        not result.leaked_pages,
+        f"{label}: cartridge pages {result.leaked_pages} were never freed",
+    )
 
 
 def assert_slot_discipline(result) -> None:
@@ -362,24 +459,9 @@ def case_wrong_current_slot(installer: bytes, package: bytes) -> None:
         )
 
 
-def case_split_staging_preserves_screen() -> int:
-    installer, package, screen = build_split_fixture()
-    result = run_installer(
-        installer,
-        [
-            split_source(package),
-            MockFile(MARKER, 0, b"SPXV" + bytes(VERSION)),
-        ],
-        start_slot=SOURCE_SLOT,
-        initial_screen=screen,
-    )
-    check(result.result_bc == 0, "split up-to-date run reported failure")
-    # The 64K harness exposes the Page-A window at $1000, so SRAM writes replace
-    # the earliest journal records. The binding assertion is the screen itself:
-    # no byte outside the two-row installer panel may change, and the runtime no
-    # longer contains a restoration path that could hide transient corruption.
+def installer_panel_addresses(placement):
     panel = set()
-    panel_row = spectrum_screen.installer_panel_row("bottom")
+    panel_row = spectrum_screen.installer_panel_row(placement)
     for row in (panel_row, panel_row + 1):
         panel.update(
             range(
@@ -391,20 +473,101 @@ def case_split_staging_preserves_screen() -> int:
             )
         )
         for y in range(row * 8, row * 8 + 8):
-            start = 0x4000 + spectrum_screen._bitmap_offset(
+            first = 0x4000 + spectrum_screen._bitmap_offset(
                 y, spectrum_screen.INSTALLER_PANEL_X
             )
-            panel.update(
-                range(start, start + spectrum_screen.INSTALLER_PANEL_WIDTH)
-            )
-    for offset, expected in enumerate(screen):
-        address = 0x4000 + offset
-        if address not in panel:
-            check(
-                result.memory[address] == expected,
-                f"SRAM staging corrupted SCR byte ${address:04X}",
-            )
+            panel.update(range(first, first + spectrum_screen.INSTALLER_PANEL_WIDTH))
+    return panel
+
+
+def case_paged_staging_round_trip():
+    """Real package size, one cartridge page boundary crossed, screen intact."""
+
+    installer, package, _entries, screen = build_paged_fixture()
+    result = run_installer(
+        installer,
+        paged_files(package, VERSION),
+        start_slot=SOURCE_SLOT,
+        initial_screen=screen,
+        paging=True,
+    )
+    check(result.result_bc == 0, f"paged staging failed BC={result.result_bc}")
+    check(result.result_hl == 0, f"paged staging returned HL={result.result_hl}")
+    assert_pages_released(result, "paged staging")
+    check(
+        result.phase_fault == 0,
+        "the installer returned to the source slot after its first XFS write",
+    )
+    check(
+        len(result.mapped_pages) == 2 and len(set(result.mapped_pages)) == 2,
+        f"staging did not use two distinct cartridge pages: {result.mapped_pages}",
+    )
+    # The displaced prefix must come back out of cartridge SRAM byte for byte:
+    # the installer validated the SPXI header from it, and it is still in RAM.
+    buffer = installer_package.COPY_BUFFER
+    check(
+        result.memory[buffer : buffer + 1024] == package[:1024],
+        "the displaced staging prefix was not restored byte for byte",
+    )
+    check(not result.named("WRITE"), "an up-to-date paged run wrote to XFS")
+    assert_paged_screen(result, screen, "paged staging")
     return len(package)
+
+
+def case_paged_cache_writes_exact_temp():
+    """The cached temp must be the package, byte for byte, through SRAM.
+
+    A stale marker drives the second half of the staging path: the retained
+    tail is bounced back out of cartridge SRAM and written to XFS. The mock
+    records the exact stream. The fourth OPEN is the install phase reopening
+    the temp; faulting it stops the run there, because the 64K test image has
+    no room to serve 41 KiB of temp reads once the staging buffer is reused.
+    """
+
+    installer, package, _entries, screen = build_paged_fixture()
+    result = run_installer(
+        installer,
+        paged_files(package, OLDER),
+        start_slot=SOURCE_SLOT,
+        initial_screen=screen,
+        faults={"open": 4},
+        paging=True,
+    )
+    temp = result.file(PAGED_TEMP) or result.file(f"(unlinked){PAGED_TEMP}")
+    check(temp is not None, "the temporary package is missing from the mock")
+    check(
+        temp.written == len(package) and temp.crc == crc16(package),
+        f"cached temp stream was {temp.written} bytes crc ${temp.crc:04X}, "
+        f"wanted {len(package)} bytes crc ${crc16(package):04X}",
+    )
+    check(result.result_bc == 1, "the injected install failure was not reported")
+    assert_pages_released(result, "failed paged install")
+    check(
+        result.phase_fault == 0,
+        "the installer returned to the source slot after its first XFS write",
+    )
+    check(
+        result.file(f"(unlinked){PAGED_TEMP}") is not None,
+        "a failed paged install left its temporary package behind",
+    )
+    assert_paged_screen(result, screen, "failed paged install")
+
+
+def case_paged_failure_releases_pages():
+    """A mid-staging read failure must still hand every page back."""
+
+    installer, package, _entries, screen = build_paged_fixture()
+    result = run_installer(
+        installer,
+        paged_files(package, OLDER),
+        start_slot=SOURCE_SLOT,
+        initial_screen=screen,
+        faults={"read": 8},
+        paging=True,
+    )
+    check(result.result_bc == 1, "a failed paged fetch reported success")
+    assert_pages_released(result, "failed paged fetch")
+    check(not result.named("WRITE"), "a failed paged fetch mutated XFS")
 
 
 def case_primary_boundary_does_not_enter_screen_staging() -> None:
@@ -511,11 +674,13 @@ def main() -> int:
     case_runtime_rejects_launcher_cardinality(package)
     case_runtime_reserves_only_exact_boot_name(package)
     case_primary_boundary_does_not_enter_screen_staging()
-    split_size = case_split_staging_preserves_screen()
+    paged_size = case_paged_staging_round_trip()
+    case_paged_cache_writes_exact_temp()
+    case_paged_failure_releases_pages()
     print(
         "SPXI installer emulated-ROM gate: PASS "
         f"({len(installer)} byte runtime, {len(package)} byte package, "
-        f"{split_size} byte split package)"
+        f"{paged_size} byte paged package)"
     )
     return 0
 
