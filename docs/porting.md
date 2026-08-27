@@ -375,7 +375,8 @@ the network after its first XFS operation:
 1. read and close one complete, integrity-checked package from the network;
 2. write that package to an uncommitted product temporary on XFS;
 3. seek, read, expand and verify each entry locally, then close and commit each
-   newly created final file;
+   newly created final file; reopen the final path and verify its exact size and
+   CRC before advancing to the next entry;
 4. unlink the temporary on success or failure.
 
 The raw TAP/OVL/DAT set may exceed the installer's contiguous high-memory
@@ -404,8 +405,10 @@ directly through RAM:
 ```
 
 The installer must show progress around every potentially slow phase and must
-not launch the product unless all final entries pass their size/integrity
-checks and the temporary has been removed.
+not launch the product unless all final entries pass their post-write
+size/integrity checks and the temporary has been removed. The generated SPXV
+marker remains the final entry, so a stale TAP, overlay atlas or data file stops
+the transaction before its completion receipt is written.
 
 ## Delivery
 

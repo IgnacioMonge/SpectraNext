@@ -644,7 +644,7 @@ do_write_start:
     jp c,finish_err
     ld a,(ix+5)
     cp 1
-    jr nz,do_write_bad_kind
+    jp nz,do_write_bad_kind
     call fd_entry
     ld bc,(sv_bc)
     ld a,b
@@ -698,6 +698,18 @@ do_write_sink:
     ld (ix+3),l
     ld (ix+4),h
 do_write_done:
+    ; Fault-only model of a ROM/XFS write that reports the full byte count but
+    ; leaves different bytes behind. Production must detect this by reopening
+    ; and checking the final path, not by trusting WRITE/VCLOSE alone.
+    ld hl,fault_corrupt
+    call fault_hit
+    jr nc,do_write_return
+    bit 5,(iy+25)
+    jr nz,do_write_return
+    ld l,(iy+30)
+    ld h,(iy+31)
+    inc (hl)
+do_write_return:
     ld bc,(sv_bc)
     xor a
     jp finish_ok
@@ -1313,6 +1325,7 @@ fault_open:    defb 0
 fault_opendir: defb 0
 fault_read:    defb 0
 fault_write:   defb 0
+fault_corrupt: defb 0
 fault_close:   defb 0
 fault_closedir:defb 0
 fault_unlink:  defb 0
@@ -1357,6 +1370,7 @@ defc harness_fault_open = fault_open
 defc harness_fault_opendir = fault_opendir
 defc harness_fault_read = fault_read
 defc harness_fault_write = fault_write
+defc harness_fault_corrupt = fault_corrupt
 defc harness_fault_close = fault_close
 defc harness_fault_closedir = fault_closedir
 defc harness_fault_unlink = fault_unlink

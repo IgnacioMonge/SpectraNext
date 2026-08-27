@@ -386,7 +386,9 @@ def case_update_in_place(
 ) -> None:
     files = [
         source(package),
-        MockFile(MARKER, 0, b"SPXV" + bytes(OLDER), capacity=0x0020),
+        # Development rebuilds can change TAP/OVL offsets without changing the
+        # product version. The immutable-file check must still refresh them.
+        MockFile(MARKER, 0, b"SPXV" + bytes(VERSION), capacity=0x0020),
         MockFile(LAUNCHER, 0, b"stale", capacity=0x0200),
         MockFile(DATA_NAME, 0, b"stale", capacity=0x0200),
         MockFile("APP.CFG", 0, b"config state"),
@@ -418,6 +420,54 @@ def case_update_in_place(
         "the update touched unrelated mutable state",
     )
     check(result.file(DATA_NAME).data == payload, "update did not refresh the payload")
+
+
+def case_silent_write_corruption_stops_before_marker(
+    installer: bytes, package: bytes, launcher: bytes, payload: bytes
+) -> None:
+    def write_paths(result) -> list[str]:
+        live: dict[int, str] = {}
+        paths: list[str] = []
+        for call in result.calls:
+            if call.name == "OPEN" and not call.failed:
+                live[call.out_a] = call.path
+            elif call.name == "WRITE":
+                paths.append(live.get(call.a, ""))
+            elif call.name == "VCLOSE":
+                live.pop(call.a, None)
+        return paths
+
+    def stale_files() -> list[MockFile]:
+        return [
+            source(package),
+            MockFile(MARKER, 0, b"SPXV" + bytes(VERSION), capacity=0x0020),
+            MockFile(LAUNCHER, 0, b"stale", capacity=0x0200),
+            MockFile(DATA_NAME, 0, b"stale", capacity=0x0200),
+        ]
+
+    control = run_installer(installer, stale_files(), start_slot=SOURCE_SLOT)
+    data_writes = [
+        index for index, path in enumerate(write_paths(control), 1)
+        if path == DATA_NAME
+    ]
+    check(len(data_writes) == 1, "control run did not isolate the data write")
+
+    result = run_installer(
+        installer,
+        stale_files(),
+        start_slot=SOURCE_SLOT,
+        faults={"corrupt": data_writes[0]},
+    )
+    check(result.result_bc == 1, "silently corrupted final bytes were accepted")
+    check(
+        MARKER not in write_paths(result),
+        "the transaction marker was written after a corrupt payload",
+    )
+    installed = result.file(DATA_NAME)
+    check(
+        installed is not None and installed.data != payload,
+        "the corruption fault did not alter the installed payload",
+    )
 
 
 def case_write_failure(installer: bytes, package: bytes) -> None:
@@ -718,6 +768,9 @@ def main() -> int:
     case_current_marker_repairs_payload(installer, package, launcher, payload)
     case_force_install(package, launcher, payload)
     case_update_in_place(installer, package, launcher, payload)
+    case_silent_write_corruption_stops_before_marker(
+        installer, package, launcher, payload
+    )
     case_write_failure(installer, package)
     case_read_failure(installer, package)
     case_rollback_unlink_failure(installer, package)

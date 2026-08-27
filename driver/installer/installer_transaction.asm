@@ -163,12 +163,14 @@ local_file_read_done:
     ld de,(expected_crc)
     or a
     sbc hl,de
-    ret
+    ret z
+    jr local_file_mismatch
 local_file_close_mismatch:
     call close_source_checked
 local_file_mismatch:
     ld a,1
     or a
+    scf
     ret
 
 version_ge:
@@ -246,6 +248,11 @@ install_entry_loop:
     call load_entry_metadata
     ret c
     call install_current
+    ret c
+    ; XFS success only proves that WRITE/VCLOSE accepted the request. Read the
+    ; final path back before advancing to the next package entry. In particular,
+    ; the final SPXV receipt cannot be written after a stale TAP/OVL/DAT entry.
+    call local_file_current
     ret c
     call progress_step
     ld a,(entries_left)
