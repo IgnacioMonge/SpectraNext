@@ -18,6 +18,8 @@ PUBLIC xfs_test_mode
 
 EXTERN _esx_freplace
 EXTERN _esx_fopen
+EXTERN _esx_fcreate
+EXTERN _esx_fread
 EXTERN _esx_fwrite
 EXTERN _esx_fclose
 EXTERN _spxn_xfs_fseek
@@ -59,6 +61,8 @@ xfs_test_start:
     jp z,xfs_readdir_guard_start
     cp 6
     jp z,xfs_failed_predecessor_close_start
+    cp 8
+    jp z,xfs_failed_predecessor_mode_start
     cp 7
     jp z,xfs_seek_start
     cp 4
@@ -255,6 +259,45 @@ xfs_failed_predecessor_close_start:
     or a
     jp z,done
     jp fail
+
+xfs_failed_predecessor_mode_start:
+    ; A failed implicit close must retain the predecessor's write-only mode:
+    ; READ is rejected locally, while WRITE still reaches its live fd.
+    ld a,STAGE_FILE_CREATE
+    ld (xfs_stage),a
+    ld hl,cfg_path
+    call _esx_fcreate
+    ld a,(_esx_handle)
+    or a
+    jp z,fail
+    ld hl,cfg_path
+    call _esx_fopen
+    ld a,(_esx_handle)
+    or a
+    jp nz,fail
+
+    ld hl,xfs_record
+    ld (_esx_buf),hl
+    ld hl,1
+    ld (_esx_count),hl
+    call _esx_fread
+    ld hl,(_esx_result)
+    ld a,h
+    or l
+    jp nz,fail
+
+    call _esx_fwrite
+    ld hl,(_esx_result)
+    ld de,1
+    or a
+    sbc hl,de
+    jp nz,fail
+
+    call _esx_fclose
+    ld a,l
+    or a
+    jp nz,fail
+    jp done
 
 xfs_seek_start:
     ld hl,cfg_path

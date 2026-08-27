@@ -62,6 +62,7 @@ local_files_current:
     ld a,(entry_count)
     dec a                       ; the final SPXV marker was checked above
     ld (entries_left),a
+    jr z,local_files_current_done
 local_files_current_loop:
     ld ix,(entry_ptr)
     ld l,(ix+4)
@@ -87,6 +88,7 @@ local_files_current_loop:
     dec a
     ld (entries_left),a
     jr nz,local_files_current_loop
+local_files_current_done:
     xor a
     ret
 

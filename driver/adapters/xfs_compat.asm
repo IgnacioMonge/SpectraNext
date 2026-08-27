@@ -118,7 +118,6 @@ defc KIND_DIR    = 2
 ; void esx_fopen(const char *path) __z88dk_fastcall
 _esx_fopen:
     ld a, 1
-    ld (active_mode), a
     ld de, XFS_RDONLY_DE
     ld bc, 0
     jp xfs_open
@@ -126,7 +125,6 @@ _esx_fopen:
 ; void esx_fcreate(const char *path) __z88dk_fastcall
 _esx_fcreate:
     ld a, 2
-    ld (active_mode), a
     ld de, XFS_CREATE_DE
     ld bc, XFS_CREATE_BC
     jp xfs_open
@@ -351,18 +349,18 @@ xfs_replace_readdir_raw:
 
 _esx_fopen_write_trunc:
     ld a, 2
-    ld (active_mode), a
     ld de, XFS_WRITE_TRUNC_DE
     ld bc, 0
 
 xfs_open:
-    ; One live compatibility handle.  Preserve OPEN arguments while the
-    ; common close path releases any predecessor.
+    ; A carries the requested mode.  Preserve OPEN arguments while the common
+    ; close path releases any predecessor; do not overwrite active_mode until
+    ; that close succeeds, so a failed close retains the predecessor's I/O
+    ; guard.
     ld (active_path), hl
     push hl
     push de
     push bc
-    ld a, (active_mode)
     push af
     ld a, (active_kind)
     or a

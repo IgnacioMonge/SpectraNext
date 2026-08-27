@@ -368,6 +368,32 @@ def case_failed_predecessor_close_blocks_open(image, symbols) -> None:
           f"failed directory close was not retried as CLOSEDIR: {closes}")
 
 
+def case_failed_predecessor_close_preserves_mode(image, symbols) -> None:
+    files = [
+        MockFile(CFG_DIR, 0, b"", directory=True),
+        MockFile(CFG_PATH, 0, b"OLD"),
+    ]
+    result, stage, failed = save(
+        image, symbols, files, faults={"close": 1}, mode=8
+    )
+    check(failed == 0 and stage == STAGE_OK,
+          f"failed-close mode guard failed at stage {stage}")
+    check(not result.named("READ"),
+          "a retained write-only predecessor reached ROM READ")
+    writes = result.named("WRITE")
+    check(len(writes) == 1 and not writes[0].failed and writes[0].out_bc == 1,
+          f"a retained write-only predecessor did not permit WRITE: {writes}")
+    opens = result.named("OPEN")
+    check(len(opens) == 1,
+          "a new OPEN ran after the predecessor VCLOSE failed")
+    closes = [
+        call.name for call in result.calls
+        if call.name in ("CLOSEDIR", "VCLOSE")
+    ]
+    check(closes == ["VCLOSE", "VCLOSE"],
+          f"failed file close was not retried as VCLOSE: {closes}")
+
+
 def case_seek_uses_live_file_descriptor(image, symbols) -> None:
     files = [MockFile(CFG_PATH, 0, b"DATA")]
     result, stage, failed = save(image, symbols, files, mode=7)
@@ -446,6 +472,7 @@ def main() -> int:
     case_existing_long_name_is_not_recreated(image, symbols)
     case_overlong_path_is_bounded(image, symbols)
     case_failed_predecessor_close_blocks_open(image, symbols)
+    case_failed_predecessor_close_preserves_mode(image, symbols)
     case_seek_uses_live_file_descriptor(image, symbols)
     unguarded_image, unguarded_symbols = build_driver(
         (

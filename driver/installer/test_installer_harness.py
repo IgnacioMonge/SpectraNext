@@ -399,6 +399,36 @@ def case_already_current(
     check(result.named("LSEEK"), "up-to-date verify must use LSEEK_END")
 
 
+def case_single_entry_current() -> None:
+    """A marker carrying the sole launcher flag has no immutable entries."""
+    package, _ = installer_package.build_package(
+        (
+            installer_package.InputEntry(
+                "VERS",
+                MARKER,
+                b"SPXV" + bytes(VERSION),
+                installer_package.FLAG_VERSION | installer_package.FLAG_LAUNCHER,
+            ),
+        ),
+        VERSION,
+    )
+    installer = build_installer.assemble_installer(
+        build_installer._config_text(package, "bottom"),
+        build_installer._paths_text(PACKAGE_NAME, TEMP_NAME),
+    )
+    result = run_installer(
+        installer,
+        [source(package), MockFile(MARKER, 0, b"SPXV" + bytes(VERSION))],
+        start_slot=SOURCE_SLOT,
+    )
+    check(result.result_bc == 0, "single-entry current package reported failure")
+    check(
+        [call.path for call in result.named("OPEN")] == [PACKAGE_NAME, MARKER],
+        "single-entry current package walked past its final marker",
+    )
+    check(not result.named("WRITE"), "single-entry current package mutated XFS")
+
+
 def case_current_marker_repairs_payload(
     installer: bytes, package: bytes, launcher: bytes, payload: bytes
 ) -> None:
@@ -891,6 +921,7 @@ def main() -> int:
     installer, package, launcher, payload = build_fixture()
     case_fresh_install(installer, package, launcher, payload)
     case_already_current(installer, package, launcher, payload)
+    case_single_entry_current()
     case_current_marker_repairs_payload(installer, package, launcher, payload)
     case_force_install(package, launcher, payload)
     case_update_in_place(installer, package, launcher, payload)
