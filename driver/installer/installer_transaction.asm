@@ -425,11 +425,7 @@ load_segment:
     jr c,segment_fail
     jp close_source_checked
 segment_fail:
-    push af
-    call close_source_checked
-    pop af
-    scf
-    ret
+    jp metadata_fail
 
 store_target:
     call select_local_slot

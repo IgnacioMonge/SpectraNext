@@ -923,6 +923,7 @@ do_unlink:
     xor a
     jp finish_ok
 do_unlink_committed:
+do_chmod_committed:
     ld a,ERR_EIO
     jp finish_err
 
@@ -970,9 +971,6 @@ do_chmod:
 do_chmod_done:
     xor a
     jp finish_ok
-do_chmod_committed:
-    ld a,ERR_EIO
-    jp finish_err
 
 do_opendir:
     ld hl,fault_opendir
