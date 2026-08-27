@@ -3,9 +3,9 @@
 `test_installer_artifact.py` is static. This one runs the real Z80 image and
 asserts on the journalled jump-table calls: that the package is opened on the
 Resource Index slot with the documented flags, that every destination lookup
-pins slot 0, that a new local file is created with `$0302` and committed once,
-that an existing one is truncated in place and not committed again, and that a
-failed write or commit removes what the installer created.
+pins slot 0, that a new local file is created with `$0302` on a replace temporary, committed
+once and renamed over the final path, that an existing destination is never
+`O_TRUNC`'d, and that a failed write or commit removes the replace temporary.
 """
 
 from pathlib import Path
@@ -23,6 +23,7 @@ from installer_harness import MockFile, run_installer  # noqa: E402
 STEM = "DEMO"
 PACKAGE_NAME = f"{STEM}.PKG"
 TEMP_NAME = f"{STEM}.$$$"
+REPLACE_NAME = "SPXI.TMP"
 LAUNCHER = f"{STEM}.ZX"
 DATA_NAME = f"{STEM}.DAT"
 MARKER = f"{STEM}.VER"
@@ -62,9 +63,7 @@ def build_fixture(force_install: bool = False) -> tuple[bytes, bytes, bytes, byt
     )
     package, _ = installer_package.build_package(entries, VERSION)
     installer = build_installer.assemble_installer(
-        build_installer._config_text(
-            package, "bottom", force_install=force_install
-        ),
+        build_installer._config_text(package, "bottom", force_install=force_install),
         build_installer._paths_text(PACKAGE_NAME, TEMP_NAME),
     )
     return installer, package, launcher, payload
@@ -153,7 +152,9 @@ def crc16(data):
     for byte in data:
         crc ^= byte << 8
         for _ in range(8):
-            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
+            crc = (
+                ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
+            )
     return crc
 
 
@@ -219,7 +220,7 @@ def assert_slot_discipline(result) -> None:
                 f"unexpected mount slot {call.a}",
             )
             continue
-        if call.name in ("OPEN", "UNLINK", "CHMOD", "MKDIR", "OPENDIR"):
+        if call.name in ("OPEN", "UNLINK", "CHMOD", "MKDIR", "OPENDIR", "RENAME"):
             expected = SOURCE_SLOT if call.path == PACKAGE_NAME else 0
             check(
                 call.slot == expected,
@@ -268,25 +269,37 @@ def case_fresh_install(
     )
     created = {c.path for c in creates}
     check(
-        created == {TEMP_NAME, LAUNCHER, DATA_NAME, MARKER},
+        created == {TEMP_NAME, REPLACE_NAME},
         f"unexpected set of created files: {sorted(created)}",
     )
     for name in (LAUNCHER, DATA_NAME, MARKER):
         check(
-            any(
-                c.path == name and c.de == O_WRONLY_TRUNC for c in result.named("OPEN")
+            not any(
+                c.path == name and c.de in (O_WRONLY_TRUNC, O_WRONLY_CREATE_TRUNC)
+                for c in result.named("OPEN")
             ),
-            f"{name} was created without first trying the in-place truncate",
+            f"{name} was opened for truncate/create; replace must use {REPLACE_NAME}",
         )
 
     committed = {c.path for c in result.named("CHMOD") if c.de == XFS_COMMIT}
     check(
-        committed == {LAUNCHER, DATA_NAME, MARKER},
+        committed == {REPLACE_NAME},
         f"committed set is {sorted(committed)}",
     )
     check(
         TEMP_NAME not in committed,
         "the staging temporary must never be committed",
+    )
+    renamed = [c for c in result.named("RENAME") if not c.failed]
+    check(len(renamed) == 3, f"expected 3 successful RENAMEs, got {len(renamed)}")
+    check(
+        all(c.path == REPLACE_NAME for c in renamed),
+        "RENAME source must be the replace temporary",
+    )
+    seeks = [c for c in result.named("LSEEK") if (c.bc & 0xFF) == 2]
+    check(
+        len(seeks) >= 3,
+        "post-write verify must bind length with LSEEK_END",
     )
 
     check(
@@ -295,7 +308,10 @@ def case_fresh_install(
         "the staging temporary survived a successful install",
     )
     installed = result.file(LAUNCHER)
-    check(installed is not None and installed.data == launcher, "launcher payload was not restored")
+    check(
+        installed is not None and installed.data == launcher,
+        "launcher payload was not restored",
+    )
     data = result.file(DATA_NAME)
     check(data is not None and data.data == payload, "data payload was not restored")
     marker = result.file(MARKER)
@@ -342,6 +358,7 @@ def case_already_current(
     check(result.result_bc == 0, "up-to-date run reported failure")
     check(not result.named("WRITE"), "up-to-date run wrote to XFS")
     check(not result.named("CHMOD"), "up-to-date run committed something")
+    check(result.named("LSEEK"), "up-to-date verify must use LSEEK_END")
 
 
 def case_current_marker_repairs_payload(
@@ -365,9 +382,7 @@ def case_current_marker_repairs_payload(
         check(result.named("WRITE"), f"{label} payload did not trigger repair")
 
 
-def case_force_install(
-    package: bytes, launcher: bytes, payload: bytes
-) -> None:
+def case_force_install(package: bytes, launcher: bytes, payload: bytes) -> None:
     installer, _, _, _ = build_fixture(force_install=True)
     files = [
         source(package),
@@ -403,16 +418,16 @@ def case_update_in_place(
             if c.path == name and c.de in (O_WRONLY_TRUNC, O_WRONLY_CREATE_TRUNC)
         ]
         check(
-            opened and opened[0].de == O_WRONLY_TRUNC and not opened[0].failed,
-            f"{name} was not truncated in place",
-        )
-        check(
-            not any(c.de == O_WRONLY_CREATE_TRUNC for c in opened),
-            f"{name} was re-created although it already existed",
+            not opened,
+            f"{name} was truncated in place; Q13 replace must not open it for write",
         )
     check(
-        not [c for c in result.named("CHMOD") if c.de == XFS_COMMIT],
-        "an update must not commit an existing flash path a second time",
+        {c.path for c in result.named("CHMOD") if c.de == XFS_COMMIT} == {REPLACE_NAME},
+        "an update must commit only the replace temporary, not the final path",
+    )
+    check(
+        len([c for c in result.named("RENAME") if not c.failed]) == 3,
+        "update did not rename the committed temporary over each existing dest",
     )
     preserved = result.file("APP.CFG")
     check(
@@ -446,11 +461,16 @@ def case_silent_write_corruption_stops_before_marker(
         ]
 
     control = run_installer(installer, stale_files(), start_slot=SOURCE_SLOT)
-    data_writes = [
-        index for index, path in enumerate(write_paths(control), 1)
-        if path == DATA_NAME
+    replace_writes = [
+        index
+        for index, path in enumerate(write_paths(control), 1)
+        if path == REPLACE_NAME
     ]
-    check(len(data_writes) == 1, "control run did not isolate the data write")
+    check(
+        len(replace_writes) == 3,
+        f"control run did not isolate replace-temp writes: {replace_writes}",
+    )
+    data_writes = [replace_writes[1]]
 
     result = run_installer(
         installer,
@@ -460,8 +480,8 @@ def case_silent_write_corruption_stops_before_marker(
     )
     check(result.result_bc == 1, "silently corrupted final bytes were accepted")
     check(
-        MARKER not in write_paths(result),
-        "the transaction marker was written after a corrupt payload",
+        len([c for c in result.named("RENAME") if not c.failed]) == 2,
+        "the transaction marker was renamed after a corrupt payload",
     )
     installed = result.file(DATA_NAME)
     check(
@@ -500,11 +520,15 @@ def case_rollback_unlink_failure(installer: bytes, package: bytes) -> None:
     )
     check(result.result_bc == 1, "failed rollback unlink reported success")
     unlinks = result.named("UNLINK")
-    check(len(unlinks) == 1 and unlinks[0].failed,
-          "rollback unlink fault was not exercised")
+    check(
+        len(unlinks) == 1 and unlinks[0].failed,
+        "rollback unlink fault was not exercised",
+    )
     residue = result.file(TEMP_NAME)
-    check(residue is not None and not residue.committed,
-          "mock did not retain the expected uncommitted rollback residue")
+    check(
+        residue is not None and not residue.committed,
+        "mock did not retain the expected uncommitted rollback residue",
+    )
 
 
 def case_commit_failure(installer: bytes, package: bytes) -> None:
@@ -516,8 +540,13 @@ def case_commit_failure(installer: bytes, package: bytes) -> None:
         entry = result.file(name)
         check(
             entry is None or entry.name.startswith("(unlinked)"),
-            f"{name} survived a failed commit as an uncommitted RAM-layer file",
+            f"{name} was published although commit of the replace temporary failed",
         )
+    leftover = result.file(REPLACE_NAME) or result.file(f"(unlinked){REPLACE_NAME}")
+    check(
+        leftover is None or leftover.name.startswith("(unlinked)"),
+        "a failed commit left the replace temporary behind",
+    )
 
 
 def case_late_commit_failure_has_no_current_marker(
@@ -710,26 +739,20 @@ def case_runtime_rejects_launcher_cardinality(package: bytes) -> None:
     ):
         corrupt = bytearray(package)
         corrupt[
-            installer_package.HEADER_SIZE
-            + record * installer_package.ENTRY_SIZE
-            + 14
+            installer_package.HEADER_SIZE + record * installer_package.ENTRY_SIZE + 14
         ] = flags
         candidate = bytes(corrupt)
         installer = build_installer.assemble_installer(
             build_installer._config_text(candidate, "bottom"),
             build_installer._paths_text(PACKAGE_NAME, TEMP_NAME),
         )
-        result = run_installer(
-            installer, [source(candidate)], start_slot=SOURCE_SLOT
-        )
+        result = run_installer(installer, [source(candidate)], start_slot=SOURCE_SLOT)
         check(result.result_bc == 1, f"runtime accepted {label} launcher")
         check(not result.named("WRITE"), f"{label} launcher mutated XFS")
 
 
 def case_runtime_reserves_only_exact_boot_name(package: bytes) -> None:
-    name_offset = (
-        installer_package.HEADER_SIZE + installer_package.ENTRY_SIZE + 16
-    )
+    name_offset = installer_package.HEADER_SIZE + installer_package.ENTRY_SIZE + 16
     length_offset = name_offset - 1
     for name, accepted in (
         ("boot.zx", False),
@@ -747,18 +770,17 @@ def case_runtime_reserves_only_exact_boot_name(package: bytes) -> None:
             build_installer._config_text(candidate, "bottom"),
             build_installer._paths_text(PACKAGE_NAME, TEMP_NAME),
         )
-        result = run_installer(
-            installer, [source(candidate)], start_slot=SOURCE_SLOT
-        )
+        result = run_installer(installer, [source(candidate)], start_slot=SOURCE_SLOT)
         if accepted:
             check(result.result_bc == 0, f"runtime rejected legal name {name}")
             installed = result.file(name)
-            check(installed is not None and not installed.name.startswith("(unlinked)"),
-                  f"runtime did not install legal name {name}")
+            check(
+                installed is not None and not installed.name.startswith("(unlinked)"),
+                f"runtime did not install legal name {name}",
+            )
         else:
             check(result.result_bc == 1, f"runtime accepted reserved name {name}")
-            check(not result.named("WRITE"),
-                  f"reserved name {name} mutated XFS")
+            check(not result.named("WRITE"), f"reserved name {name} mutated XFS")
 
 
 def main() -> int:

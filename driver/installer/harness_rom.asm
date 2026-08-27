@@ -64,6 +64,7 @@ defc ID_READDIR       = 10
 defc ID_CLOSEDIR      = 11
 defc ID_SETMOUNTPOINT = 12
 defc ID_UNSUPPORTED   = 13
+defc ID_RENAME        = 14
 
 defc ERR_NOENT   = $02
 defc ERR_EXIST   = $0B
@@ -190,10 +191,12 @@ log_res:
 ; diagnostic result byte with zero. Byte 36 was reserved in LOG_STRIDE.
 log_out_a:
     push hl
+    push de
     ld hl,(log_last)
     ld de,36
     add hl,de
     ld (hl),a
+    pop de
     pop hl
     ret
 
@@ -300,14 +303,26 @@ slot_mounted:
     scf
     ret
 
-; HL = path. Appends a RAM-layer entry. Carry set on failure.
+; HL = path. Reuses an unlinked slot or appends a RAM-layer entry.
 create_file:
     ld (sv_path),hl
     call slot_mounted
     ret c
     ld a,(file_count)
+    or a
+    jr z,create_file_append
+    ld b,a
+    ld ix,FILE_TABLE
+create_file_scan:
+    bit 0,(ix+25)
+    jr z,create_file_reuse
+    ld de,FILE_STRIDE
+    add ix,de
+    djnz create_file_scan
+create_file_append:
+    ld a,(file_count)
     cp FILE_MAX
-    jr nc,create_file_full
+    jp nc,create_file_full
     ld l,a
     ld h,0
     ld de,FILE_STRIDE
@@ -316,6 +331,44 @@ create_file:
     add hl,de
     push hl
     pop ix
+    ld (ix+26),0
+    ld (ix+27),0
+    ld (ix+28),NEW_FILE_CAP & $FF
+    ld (ix+29),NEW_FILE_CAP / 256
+    ld hl,(heap_ptr)
+    ld (ix+30),l
+    ld (ix+31),h
+    ld de,NEW_FILE_CAP
+    add hl,de
+    ld de,HEAP_END
+    push hl
+    or a
+    sbc hl,de
+    pop hl
+    jp nc,create_file_full
+    ld (heap_ptr),hl
+    ld a,(file_count)
+    inc a
+    ld (file_count),a
+    jr create_file_named
+create_file_reuse:
+    ld (ix+26),0
+    ld (ix+27),0
+    ld (ix+28),NEW_FILE_CAP & $FF
+    ld (ix+29),NEW_FILE_CAP / 256
+    ld hl,(heap_ptr)
+    ld (ix+30),l
+    ld (ix+31),h
+    ld de,NEW_FILE_CAP
+    add hl,de
+    ld de,HEAP_END
+    push hl
+    or a
+    sbc hl,de
+    pop hl
+    jp nc,create_file_full
+    ld (heap_ptr),hl
+create_file_named:
     ld hl,(sv_path)
     push ix
     pop de
@@ -337,25 +390,6 @@ create_file_meta:
     ld a,(CUR_SLOT)
     ld (ix+24),a
     ld (ix+25),1
-    ld (ix+26),0
-    ld (ix+27),0
-    ld (ix+28),NEW_FILE_CAP & $FF
-    ld (ix+29),NEW_FILE_CAP / 256
-    ld hl,(heap_ptr)
-    ld (ix+30),l
-    ld (ix+31),h
-    ld de,NEW_FILE_CAP
-    add hl,de
-    ld de,HEAP_END
-    push hl
-    or a
-    sbc hl,de
-    pop hl
-    jr nc,create_file_full
-    ld (heap_ptr),hl
-    ld a,(file_count)
-    inc a
-    ld (file_count),a
     xor a
     ret
 create_file_full:
@@ -622,9 +656,11 @@ do_read_source_ready:
     xor a
     jp finish_ok
 do_read_none:
+    ; Physical XFS READ at EOF is carry (Q11/Q13). BC=0 without carry is not
+    ; a hardware-valid extra-byte probe.
     ld bc,0
-    xor a
-    jp finish_ok
+    ld a,ERR_EOF
+    jp finish_err
 do_read_bad_kind:
     ld a,ERR_BADF
     jp finish_err
@@ -1301,6 +1337,13 @@ page_exchange_byte:
     or c
     jr nz,page_exchange_byte
     ret
+stub_rename:
+    ld (log_id_store),a
+    ld a,ID_RENAME
+    ld (log_id),a
+    ld a,(log_id_store)
+    call log_enter
+    jp do_rename
 stub_unsupported:
     ld (log_id_store),a
     ld a,ID_UNSUPPORTED
@@ -1384,6 +1427,44 @@ defc harness_page_table = page_table
 defc harness_file_crc = file_crc
 defc harness_file_written = file_written
 
+; Lives above the paging journal window $0900..$0EFF.
+; HL = source, DE = destination. Existing dest takes the source content
+; (Q13 overwrite). Missing dest is a name change. Source is unlinked.
+do_rename:
+    ld hl,(sv_hl)
+    call find_file
+    jp c,finish_err
+    push ix
+    pop hl
+    ld (parent_slash),hl
+    ld hl,(sv_de)
+    ld (sv_path),hl
+    call find_file
+    jr c,do_rename_missing
+    ld (ix+25),0
+do_rename_missing:
+    ld hl,(parent_slash)
+    push hl
+    pop de
+    ld hl,(sv_de)
+    ld b,24
+do_rename_name:
+    ld a,(hl)
+    ld (de),a
+    or a
+    jr z,do_rename_pad
+    inc hl
+    inc de
+    djnz do_rename_name
+    xor a
+    jp finish_ok
+do_rename_pad:
+    ld (de),a
+    inc de
+    djnz do_rename_pad
+    xor a
+    jp finish_ok
+
 ; ------------------------------------------------------------ jump table
     defs $3E81 - ASMPC
     jp stub_pushpagea             ; $3E81 PUSHPAGEA
@@ -1413,7 +1494,7 @@ defc harness_file_written = file_written
     jp stub_closedir              ; $3EDB CLOSEDIR
     jp stub_unsupported           ; $3EDE CHDIR
     jp stub_unsupported           ; $3EE1 GETCWD
-    jp stub_unsupported           ; $3EE4 RENAME
+    jp stub_rename                ; $3EE4 RENAME
     jp stub_setmountpoint         ; $3EE7 SETMOUNTPOINT
 
     defs $3FF9 - ASMPC

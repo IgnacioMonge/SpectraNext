@@ -49,18 +49,17 @@ def target_validator_gate(assembler: str) -> None:
     second = installer_package.HEADER_SIZE + installer_package.ENTRY_SIZE
     third = second + installer_package.ENTRY_SIZE
     nonfinal_marker = bytearray(package)
-    nonfinal_marker[second:third], nonfinal_marker[
-        third : third + installer_package.ENTRY_SIZE
-    ] = (
+    (
+        nonfinal_marker[second:third],
+        nonfinal_marker[third : third + installer_package.ENTRY_SIZE],
+    ) = (
         nonfinal_marker[third : third + installer_package.ENTRY_SIZE],
         nonfinal_marker[second:third],
     )
     wrap_exact = bytearray(package)
     raw = int.from_bytes(wrap_exact[16:18], "little")
     wrap_delta = (
-        0x10000
-        - installer_package.copy_buffer_for_package(len(package))
-        - (raw - 1)
+        0x10000 - installer_package.copy_buffer_for_package(len(package)) - (raw - 1)
     )
     wrap_exact[24:26] = wrap_delta.to_bytes(2, "little")
     zero_raw = bytearray(package)
@@ -105,13 +104,16 @@ def target_validator_gate(assembler: str) -> None:
             (work / "installer_paths.asm").write_text(
                 "SECTION data_user\n"
                 'INSTALL_PACKAGE_PATH: defm "DEMO.PKG", 0\n'
-                'INSTALL_TEMP_PATH: defm "DEMO.$$$", 0\n',
+                'INSTALL_TEMP_PATH: defm "DEMO.$$$", 0\n'
+                'INSTALL_REPLACE_PATH: defm "SPXI.TMP", 0\n',
                 encoding="ascii",
             )
             (work / "package.bin").write_bytes(image)
             (work / "validator.asm").write_text(
                 'INCLUDE "spectranext_installer.asm"\n'
                 "PUBLIC test_start\nPUBLIC test_done\nPUBLIC test_result\n"
+                "SECTION validator_glue\n"
+                "ORG $8000\n"
                 "test_start:\n"
                 "    di\n    ld sp,$5FFF\n"
                 f"    ld hl,test_package+{len(image) - 1}\n"
@@ -145,13 +147,27 @@ def target_validator_gate(assembler: str) -> None:
             start = map_symbol(map_text, "test_start")
             done = map_symbol(map_text, "test_done")
             result_address = map_symbol(map_text, "test_result")
+            ram = bytearray(0x10000)
+            for section, head in (
+                ("validator_code_user.bin", "__code_user_head"),
+                ("validator_data_user.bin", "__data_user_head"),
+                ("validator_validator_glue.bin", "test_start"),
+            ):
+                blob = work / section
+                if not blob.is_file():
+                    continue
+                addr = map_symbol(map_text, head)
+                data = blob.read_bytes()
+                ram[addr : addr + len(data)] = data
+            source = work / "validator64.bin"
+            source.write_bytes(bytes(ram))
             memory = work / "validator.ram"
             executed = subprocess.run(
                 [
                     emulator,
                     "-mz80",
                     "-l",
-                    "0x6000",
+                    "0x0000",
                     "-pc",
                     f"{start:04x}",
                     "-end",
@@ -160,7 +176,7 @@ def target_validator_gate(assembler: str) -> None:
                     "2000000",
                     "-output",
                     str(memory),
-                    str(work / "validator_code_user.bin"),
+                    str(source),
                 ],
                 capture_output=True,
                 text=True,
@@ -236,15 +252,16 @@ def main() -> int:
         map_text = (Path(work) / "installer.map").read_text(encoding="utf-8")
         package_path = map_symbol(map_text, "INSTALL_PACKAGE_PATH")
         temp_path = map_symbol(map_text, "INSTALL_TEMP_PATH")
+        replace_path = map_symbol(map_text, "INSTALL_REPLACE_PATH")
         data_tail = map_symbol(map_text, "__data_user_tail")
         copy_buffer = map_symbol(map_text, "COPY_BUFFER")
         copy_primary_size = map_symbol(map_text, "COPY_PRIMARY_SIZE")
         copy_spill_size = map_symbol(map_text, "COPY_SPILL_SIZE")
         bar_targets = map_symbol(map_text, "bar_targets")
-        if package_path < 0x4000 or temp_path < 0x4000:
+        if package_path < 0x4000 or temp_path < 0x4000 or replace_path < 0x4000:
             raise SystemExit(
                 "installer paths must live in Spectrum RAM "
-                f"(${package_path:04X}, ${temp_path:04X})"
+                f"(${package_path:04X}, ${temp_path:04X}, ${replace_path:04X})"
             )
         if data_tail > copy_buffer:
             raise SystemExit(

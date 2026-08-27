@@ -147,15 +147,18 @@ local_file_read:
     ld (remaining),hl
     jr local_file_read_loop
 local_file_read_done:
-    ; A correct prefix with one more readable byte has a stale suffix.
+    ; Exact length via LSEEK_END. An extra READ at EOF is carry on hardware
+    ; (Q11/Q13); do not use it to probe a stale suffix.
     ld a,(source_fd)
-    ld de,entry_scratch
-    ld bc,1
-    ld hl,READ
-    call HLCALL
+    ld bc,SEEK_END
+    ld de,0
+    ld hl,0
+    ld ix,LSEEK
+    call IXCALL
     jr c,local_file_close_mismatch
-    ld a,b
-    or c
+    ld de,(entry_raw)
+    or a
+    sbc hl,de
     jr nz,local_file_close_mismatch
     call close_source_checked
     jr c,local_file_mismatch
@@ -440,31 +443,22 @@ segment_fail:
     ret
 
 store_target:
-    xor a
-    ld (dest_open),a
     call select_local_slot
     ret c
-    ld hl,(current_path)
-    ld de,O_WRONLY_TRUNC
-    ld bc,0
-    ld ix,OPEN
+    ; Drop leftover replace temp. ENOENT is ignored; OPEN|CREAT follows.
+    ld hl,INSTALL_REPLACE_PATH
+    ld ix,UNLINK
     call IXCALL
-    jr nc,target_open
-    ld hl,(current_path)
+    ld hl,INSTALL_REPLACE_PATH
     ld de,O_WRONLY_CREATE_TRUNC
     ld bc,CREATE_MODE
     ld ix,OPEN
     call IXCALL
     ret c
-    ; A is the new descriptor: record the create without spending it.
-    push af
-    ld a,1
-    ld (new_file),a
-    pop af
-target_open:
     ld (dest_fd),a
     ld a,1
     ld (dest_open),a
+    ld (replace_touched),a
     ld hl,(entry_raw)
     ld (remaining),hl
     ld hl,COPY_BUFFER
@@ -473,17 +467,15 @@ target_open:
     jr c,target_fail
     call close_dest_checked
     ret c
-    ld a,(new_file)
-    or a
-    ret z
-    ld hl,(current_path)
+    ld hl,INSTALL_REPLACE_PATH
     ld de,XFS_COMMIT
     ld ix,CHMOD
     call IXCALL
     ret c
-    xor a
-    ld (new_file),a
-    ret
+    ld hl,INSTALL_REPLACE_PATH
+    ld de,(current_path)
+    ld ix,RENAME
+    jp IXCALL
 target_fail:
     push af
     call close_dest_checked
@@ -833,14 +825,14 @@ close_source_checked:
 cleanup_handles:
     call close_dest_checked
     jp close_source_checked
-cleanup_new_target:
-    ld a,(new_file)
+cleanup_replace:
+    ld a,(replace_touched)
     or a
     ret z
     xor a
-    ld (new_file),a
+    ld (replace_touched),a
     call select_local_slot
-    ld hl,(current_path)
+    ld hl,INSTALL_REPLACE_PATH
     ld ix,UNLINK
     jp IXCALL
 cleanup_temp:

@@ -374,10 +374,14 @@ the network after its first XFS operation:
 
 1. read and close one complete, integrity-checked package from the network;
 2. write that package to an uncommitted product temporary on XFS;
-3. seek, read, expand and verify each entry locally, then close and commit each
-   newly created final file; reopen the final path and verify its exact size and
-   CRC before advancing to the next entry;
-4. unlink the temporary on success or failure.
+3. seek, read, expand and CRC-check each entry locally, then write it to a
+   distinct replace temporary, close, commit that temporary once, and `RENAME`
+   it over the final path (existing destination included; Q13). Do not
+   `O_TRUNC` the final path. Reopen the final path and verify exact size with
+   `LSEEK_END` plus a CRC of that many bytes; never probe EOF with an extra
+   `READ` (carry on hardware, Q11);
+4. unlink the package temporary on success or failure, and unlink a leftover
+   replace temporary on failure before rename.
 
 The raw TAP/OVL/DAT set may exceed the installer's contiguous high-memory
 staging area. Independently compressed ZX0 entries solve that without host

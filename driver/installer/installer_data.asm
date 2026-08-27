@@ -25,7 +25,7 @@ source_fd:        defb 0
 dest_fd:          defb 0
 source_open:      defb 0
 dest_open:        defb 0
-new_file:         defb 0
+replace_touched:  defb 0
 temp_touched:     defb 0
 entry_count:      defb 0
 entries_left:     defb 0

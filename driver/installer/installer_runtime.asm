@@ -19,6 +19,7 @@ defc READ = $3EC9
 defc WRITE = $3ECC
 defc LSEEK = $3ECF
 defc VCLOSE = $3ED2
+defc RENAME = $3EE4
 defc SETMOUNTPOINT = $3EE7
 defc O_RDONLY = $0001
 defc O_WRONLY_TRUNC = $0202
@@ -26,6 +27,7 @@ defc O_WRONLY_CREATE_TRUNC = $0302
 defc CREATE_MODE = $01B6
 defc XFS_COMMIT = $8000
 defc SEEK_SET = 0
+defc SEEK_END = 2
 defc SPXI_FLAG_VERSION_MARKER = 1
 defc SPXI_FLAG_LOCAL_LAUNCHER = 2
 defc COMPACT_COPY_BUFFER = $6C00
@@ -165,7 +167,7 @@ installer_ready:
 installer_failed:
     ld (error_code),a
     call cleanup_handles
-    call cleanup_new_target
+    call cleanup_replace
     call cleanup_temp
 IF INSTALL_PACKAGE_SIZE > COPY_PRIMARY_SIZE
     call sram_release

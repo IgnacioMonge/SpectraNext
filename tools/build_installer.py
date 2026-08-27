@@ -358,6 +358,7 @@ def _paths_text(package_name: str, temp_name: str) -> str:
             "SECTION data_user",
             'INSTALL_PACKAGE_PATH: defm "' + package_name + '", 0',
             'INSTALL_TEMP_PATH: defm "' + temp_name + '", 0',
+            'INSTALL_REPLACE_PATH: defm "SPXI.TMP", 0',
             "",
         )
     )

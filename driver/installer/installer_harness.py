@@ -63,6 +63,7 @@ CALL_NAMES = {
     11: "CLOSEDIR",
     12: "SETMOUNTPOINT",
     13: "UNSUPPORTED",
+    14: "RENAME",
 }
 
 
