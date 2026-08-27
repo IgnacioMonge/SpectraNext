@@ -41,7 +41,7 @@ defc PAGE_SHADOW  = $2000
 defc PAGE_FIRST   = $C1
 defc PAGE_COUNT   = 25
 
-defc FILE_TABLE   = $5B00
+defc FILE_TABLE   = $5C00
 defc FILE_STRIDE  = 32
 defc FILE_MAX     = 8
 defc HEAP_BASE    = $2C00

@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parent
 
 MOCK_SOURCE = ROOT / "harness_rom.asm"
 
-FILE_TABLE = 0x5B00
+FILE_TABLE = 0x5C00
 FILE_STRIDE = 32
 FILE_MAX = 8
 PRELOAD_BASE = 0x2400

@@ -11,7 +11,8 @@ class InstallerScreenTemplateTests(unittest.TestCase):
     def test_template_has_canonical_geometry(self) -> None:
         screen = installer_screen_template.build_template("DEMO")
         self.assertEqual(len(screen), spectrum_screen.SCR_SIZE)
-        for row in (22, 23):
+        bottom_row = spectrum_screen.INSTALLER_PANEL_ROWS["bottom"]
+        for row in range(bottom_row, bottom_row + 2):
             start = 6144 + row * 32 + installer_screen_template.PANEL_X
             self.assertEqual(
                 screen[start : start + installer_screen_template.PANEL_WIDTH],
@@ -24,7 +25,8 @@ class InstallerScreenTemplateTests(unittest.TestCase):
 
     def test_top_template_moves_only_the_fixed_panel(self) -> None:
         screen = installer_screen_template.build_template("DEMO", "top")
-        start = 6144 + installer_screen_template.PANEL_X
+        top_row = spectrum_screen.INSTALLER_PANEL_ROWS["top"]
+        start = 6144 + top_row * 32 + installer_screen_template.PANEL_X
         self.assertEqual(
             screen[start : start + installer_screen_template.PANEL_WIDTH],
             bytes((spectrum_screen.INSTALLER_ATTR,))
