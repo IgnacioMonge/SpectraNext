@@ -103,6 +103,9 @@ compatibility adapter calls the same ROM bridge directly to preserve an
 established consumer's globals, overlay ABI and size. Both
 implementations live here: `spxf.c` has scripted-ROM host tests, and the
 compatibility adapter has an isolated assembly/link gate.
+`spxf_replace_atomic()` writes and commits a caller-owned temp, then
+renames it over the existing target so `OLD` is not truncated first. The
+compact `esx_freplace` path is unchanged.
 
 `spxmount.c` is an optional native VFS extension for consumers that need to
 create XFS, HTTP(S) or TNFS mount bindings themselves. It is deliberately not
@@ -447,7 +450,7 @@ Do not link `libsocket` in v0. The body is an ASM jump-table shim.
 intended semantics; minor changes only add backward-compatible surface; patches
 preserve declarations and may correct behavior that violated the documented
 semantics. The
-current contract is **0.8.0**, for firmware `0.9-6fc153a3` or later. Source files remain selectively linkable: DNS
+current contract is **0.9.0**, for firmware `0.9-6fc153a3` or later. Source files remain selectively linkable: DNS
 is `spxresolve.c`, not part of the TCP state machine.
 
 ```

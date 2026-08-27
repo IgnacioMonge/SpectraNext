@@ -638,8 +638,12 @@ Before opening mutable state, select slot 0 explicitly. Check `/CFG` with
 `OPENDIR`; close it if present. If absent, create it with `MKDIR`, verify it
 immediately with a successful `OPENDIR`, then close that directory handle. A
 missing or invalid versioned `APP.CFG` falls back to application defaults.
-Commit a new configuration file once; later writes update the flash-backed path
-in place, because a second commit of an existing flash path is an error.
+Commit a new configuration file once. Later in-place writes to that same
+flash path must not `CHMOD` commit again (`EIO` `$03`). Native consumers that
+must keep the previous durable file until a complete `NEW` exists use
+`spxf_replace_atomic()`: write a distinct temp, commit it once, then public
+`RENAME` over the existing target. The compact `esx_freplace` seam still
+truncates an existing basename.
 
 Distinguish the two write paths with a positive scan of the parent directory.
 If the basename exists, use one `OPEN` with `O_WRONLY|O_TRUNC`. If it is absent,

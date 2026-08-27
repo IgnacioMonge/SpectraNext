@@ -1,4 +1,4 @@
-/* Bounded hardware proof for the public RENAME vector. */
+/* Three-boot hardware proof: public RENAME onto an existing destination. */
 
 #include <stdint.h>
 #include <stdio.h>
@@ -7,57 +7,397 @@
 #include "spxn.h"
 #include "spxn_rom.h"
 
-static const char source[] = "/rn-source";
-static const char destination[] = "/rn-dest";
-static const char payload[] = "RENAME";
+#define PHASE_NONE    0u
+#define PHASE_ARMED   1u
+#define PHASE_RENAMED 2u
+#define PHASE_BAD     255u
 
-static uint8_t check(uint8_t ok, const char *label)
+static const char source[] = "/q13-rn-src";
+static const char destination[] = "/q13-rn-dst";
+static const char control[] = "/q13-rn-ctl";
+
+/* Distinct lengths so LSEEK_END separates OLD from NEW without an EOF read. */
+static const uint8_t old_payload[] = {
+    'O', 'L', 'D', ':',
+    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'B', 'C', 'D', 'E', 'F'
+};
+static const uint8_t new_payload[] = {
+    'N', 'E', 'W', ':',
+    'F', 'E', 'D', 'C', 'B', 'A', '9', '8', '7', '6', '5', '4', '3', '2', '1', '0',
+    ':', 'C', 'O', 'M', 'P', 'L', 'E', 'T', 'E'
+};
+/* 'Q'^'1'^'3'^phase^0xFF in the last byte. */
+static const uint8_t control_armed[] = { 'Q', '1', '3', 'A', 0xED };
+static const uint8_t control_renamed[] = { 'Q', '1', '3', 'R', 0xFE };
+
+static uint8_t scratch[32];
+
+static uint8_t same_bytes(const uint8_t *left, const uint8_t *right,
+                          uint16_t length)
 {
-    printf("%s %s\n", ok ? "OK" : "FAIL", label);
-    return ok;
+    while (length != 0u) {
+        if (*left++ != *right++) return 0u;
+        --length;
+    }
+    return 1u;
 }
 
-static void cleanup(void)
+static uint8_t require_idle(const char *label)
 {
-    spxf_close_all();
-    (void)spxf_unlink(source);
-    (void)spxf_unlink(destination);
+    uint8_t n = spxf_open_count();
+
+    if (n == 0u) return 1u;
+    printf("FAIL %s HANDLES %u\n", label, (unsigned)n);
+    return 0u;
 }
 
-static uint8_t path_exists(const char *path)
+static void print_len(const char *label, uint32_t size, uint16_t expected)
 {
-    int16_t fd = spxf_open(path, SPXF_RDONLY, 0);
+    printf("FAIL %s LEN %04X:%04X EXPECT %u\n", label,
+           (unsigned)(size >> 16), (unsigned)size, (unsigned)expected);
+}
+
+static uint8_t close_fd(uint8_t fd, const char *label)
+{
+    if (spxf_close(fd) != SPXN_OK) {
+        printf("FAIL %s CLOSE ROM %u\n", label, (unsigned)spxn_rom_error());
+        return 0u;
+    }
+    return require_idle(label);
+}
+
+/* Length comes from LSEEK_END. READ requests exactly that expected size. */
+static uint8_t verify_exact(const char *path, const uint8_t *expected,
+                            uint16_t length, const char *label)
+{
+    uint32_t position = 0xFFFFFFFFUL;
+    int16_t fd;
+    int16_t count;
+
+    if (length > (uint16_t)sizeof scratch) {
+        printf("FAIL %s BUFFER\n", label);
+        return 0u;
+    }
+    if (!require_idle(label)) return 0u;
+
+    fd = spxf_open(path, SPXF_RDONLY, 0);
+    if (fd < 0) {
+        printf("FAIL %s OPEN ROM %u\n", label, (unsigned)spxn_rom_error());
+        return 0u;
+    }
+    if (spxf_open_count() != 1u) {
+        printf("FAIL %s HANDLES %u\n", label, (unsigned)spxf_open_count());
+        (void)spxf_close((uint8_t)fd);
+        return 0u;
+    }
+
+    if (spxf_seek((uint8_t)fd, 0, SPXF_SEEK_END, &position) != SPXN_OK) {
+        printf("FAIL %s LSEEK END ROM %u\n", label,
+               (unsigned)spxn_rom_error());
+        (void)spxf_close((uint8_t)fd);
+        return 0u;
+    }
+    if (position != (uint32_t)length) {
+        print_len(label, position, length);
+        (void)spxf_close((uint8_t)fd);
+        return 0u;
+    }
+
+    if (spxf_seek((uint8_t)fd, 0, SPXF_SEEK_SET, &position) != SPXN_OK) {
+        printf("FAIL %s LSEEK SET ROM %u\n", label,
+               (unsigned)spxn_rom_error());
+        (void)spxf_close((uint8_t)fd);
+        return 0u;
+    }
+    if (position != 0u) {
+        printf("FAIL %s POS %04X:%04X\n", label,
+               (unsigned)(position >> 16), (unsigned)position);
+        (void)spxf_close((uint8_t)fd);
+        return 0u;
+    }
+
+    count = spxf_read((uint8_t)fd, scratch, length);
+    if (count < 0) {
+        printf("FAIL %s READ ROM %u\n", label, (unsigned)spxn_rom_error());
+        (void)spxf_close((uint8_t)fd);
+        return 0u;
+    }
+    if (count != (int16_t)length) {
+        printf("FAIL %s SHORT %u\n", label, (unsigned)count);
+        (void)spxf_close((uint8_t)fd);
+        return 0u;
+    }
+    if (!same_bytes(scratch, expected, length)) {
+        printf("FAIL %s BYTES\n", label);
+        (void)spxf_close((uint8_t)fd);
+        return 0u;
+    }
+    return close_fd((uint8_t)fd, label);
+}
+
+static uint8_t path_present(const char *path, const char *label)
+{
+    int16_t fd;
+
+    if (!require_idle(label)) return 1u;
+    fd = spxf_open(path, SPXF_RDONLY, 0);
     if (fd < 0) return 0u;
-    (void)spxf_close((uint8_t)fd);
+    if (spxf_open_count() != 1u) {
+        printf("FAIL %s HANDLES %u\n", label, (unsigned)spxf_open_count());
+        (void)spxf_close((uint8_t)fd);
+        return 1u;
+    }
+    if (!close_fd((uint8_t)fd, label)) return 1u;
+    return 1u;
+}
+
+static uint8_t require_absent(const char *path, const char *label)
+{
+    if (path_present(path, label)) {
+        printf("FAIL %s PRESENT\n", label);
+        return 0u;
+    }
+    return require_idle(label);
+}
+
+static uint8_t write_committed(const char *path, const uint8_t *payload,
+                               uint16_t length, const char *label)
+{
+    int16_t fd;
+    int16_t count;
+
+    if (!require_idle(label)) return 0u;
+    fd = spxf_open(path, SPXF_WRONLY | SPXF_CREAT | SPXF_TRUNC, 0);
+    if (fd < 0) {
+        printf("FAIL CREATE %s ROM %u\n", label, (unsigned)spxn_rom_error());
+        return 0u;
+    }
+    if (spxf_open_count() != 1u) {
+        printf("FAIL CREATE %s HANDLES %u\n", label,
+               (unsigned)spxf_open_count());
+        (void)spxf_close((uint8_t)fd);
+        return 0u;
+    }
+    count = spxf_write((uint8_t)fd, payload, length);
+    if (count != (int16_t)length) {
+        if (count < 0)
+            printf("FAIL WRITE %s ROM %u\n", label,
+                   (unsigned)spxn_rom_error());
+        else
+            printf("FAIL WRITE %s SHORT %u\n", label, (unsigned)count);
+        (void)spxf_close((uint8_t)fd);
+        return 0u;
+    }
+    if (!close_fd((uint8_t)fd, label)) return 0u;
+    if (spxf_commit(path) != SPXN_OK) {
+        printf("FAIL COMMIT %s ROM %u\n", label, (unsigned)spxn_rom_error());
+        return 0u;
+    }
+    return 1u;
+}
+
+/* Flash-backed path: overwrite in place. A second commit is EIO ($03). */
+static uint8_t rewrite_inplace(const char *path, const uint8_t *payload,
+                               uint16_t length, const char *label)
+{
+    int16_t fd;
+    int16_t count;
+
+    if (!require_idle(label)) return 0u;
+    fd = spxf_open(path, SPXF_WRONLY, 0);
+    if (fd < 0) {
+        printf("FAIL OPEN %s ROM %u\n", label, (unsigned)spxn_rom_error());
+        return 0u;
+    }
+    if (spxf_open_count() != 1u) {
+        printf("FAIL OPEN %s HANDLES %u\n", label,
+               (unsigned)spxf_open_count());
+        (void)spxf_close((uint8_t)fd);
+        return 0u;
+    }
+    count = spxf_write((uint8_t)fd, payload, length);
+    if (count != (int16_t)length) {
+        if (count < 0)
+            printf("FAIL WRITE %s ROM %u\n", label,
+                   (unsigned)spxn_rom_error());
+        else
+            printf("FAIL WRITE %s SHORT %u\n", label, (unsigned)count);
+        (void)spxf_close((uint8_t)fd);
+        return 0u;
+    }
+    return close_fd((uint8_t)fd, label);
+}
+
+static uint8_t load_phase(void)
+{
+    uint32_t position = 0xFFFFFFFFUL;
+    int16_t fd;
+    int16_t count;
+
+    if (!require_idle("CONTROL")) return PHASE_BAD;
+    fd = spxf_open(control, SPXF_RDONLY, 0);
+    if (fd < 0) return PHASE_NONE;
+    if (spxf_open_count() != 1u) {
+        printf("FAIL CONTROL HANDLES %u\n", (unsigned)spxf_open_count());
+        (void)spxf_close((uint8_t)fd);
+        return PHASE_BAD;
+    }
+    if (spxf_seek((uint8_t)fd, 0, SPXF_SEEK_END, &position) != SPXN_OK) {
+        printf("FAIL CONTROL LSEEK END ROM %u\n",
+               (unsigned)spxn_rom_error());
+        (void)spxf_close((uint8_t)fd);
+        return PHASE_BAD;
+    }
+    if (position != (uint32_t)sizeof control_armed) {
+        print_len("CONTROL", position, (uint16_t)sizeof control_armed);
+        (void)spxf_close((uint8_t)fd);
+        return PHASE_BAD;
+    }
+    if (spxf_seek((uint8_t)fd, 0, SPXF_SEEK_SET, &position) != SPXN_OK ||
+        position != 0u) {
+        printf("FAIL CONTROL LSEEK SET ROM %u\n",
+               (unsigned)spxn_rom_error());
+        (void)spxf_close((uint8_t)fd);
+        return PHASE_BAD;
+    }
+    count = spxf_read((uint8_t)fd, scratch, (uint16_t)sizeof control_armed);
+    if (count != (int16_t)sizeof control_armed) {
+        if (count < 0)
+            printf("FAIL CONTROL READ ROM %u\n",
+                   (unsigned)spxn_rom_error());
+        else
+            printf("FAIL CONTROL SHORT %u\n", (unsigned)count);
+        (void)spxf_close((uint8_t)fd);
+        return PHASE_BAD;
+    }
+    if (!close_fd((uint8_t)fd, "CONTROL")) return PHASE_BAD;
+    if (same_bytes(scratch, control_armed, (uint16_t)sizeof control_armed))
+        return PHASE_ARMED;
+    if (same_bytes(scratch, control_renamed, (uint16_t)sizeof control_renamed))
+        return PHASE_RENAMED;
+    printf("FAIL CONTROL INVALID\n");
+    return PHASE_BAD;
+}
+
+static uint8_t setup_proof(void)
+{
+    printf("PHASE SETUP\n");
+    if (path_present(destination, "OLD") || path_present(source, "NEW")) {
+        printf("FAIL STALE Q13 PATHS\n");
+        return 0u;
+    }
+    if (!write_committed(destination, old_payload,
+                         (uint16_t)sizeof old_payload, "OLD"))
+        return 0u;
+    if (!write_committed(source, new_payload,
+                         (uint16_t)sizeof new_payload, "NEW"))
+        return 0u;
+    if (!write_committed(control, control_armed,
+                         (uint16_t)sizeof control_armed, "CONTROL"))
+        return 0u;
+    if (!verify_exact(destination, old_payload,
+                      (uint16_t)sizeof old_payload, "OLD") ||
+        !verify_exact(source, new_payload,
+                      (uint16_t)sizeof new_payload, "NEW") ||
+        !verify_exact(control, control_armed,
+                      (uint16_t)sizeof control_armed, "CONTROL")) {
+        printf("FAIL SETUP VERIFY\n");
+        return 0u;
+    }
+
+    printf("SETUP PASS 1/3\n");
+    printf("OLD+NEW+CONTROL COMMITTED\n");
+    printf("POWER OFF SPECTRUM\n");
+    printf("POWER ON; RUN AGAIN\n");
+    return 1u;
+}
+
+static uint8_t replace_existing(void)
+{
+    int16_t result;
+
+    printf("PHASE RENAME\n");
+    if (!verify_exact(destination, old_payload,
+                      (uint16_t)sizeof old_payload, "OLD") ||
+        !verify_exact(source, new_payload,
+                      (uint16_t)sizeof new_payload, "NEW") ||
+        !verify_exact(control, control_armed,
+                      (uint16_t)sizeof control_armed, "CONTROL")) {
+        printf("FAIL PRECONDITION\n");
+        return 0u;
+    }
+    printf("PRECONDITION PASS\n");
+    printf("RENAME EXISTING\n");
+    if (!require_idle("RENAME")) return 0u;
+    spxn_rom_error_clear();
+    result = spxf_rename(source, destination);
+    if (result != SPXN_OK) {
+        printf("FAIL RENAME ROM %u\n", (unsigned)spxn_rom_error());
+        return 0u;
+    }
+    if (!require_absent(source, "SOURCE")) return 0u;
+    if (!verify_exact(destination, new_payload,
+                      (uint16_t)sizeof new_payload, "TARGET")) {
+        printf("FAIL POST-RENAME\n");
+        return 0u;
+    }
+    if (!rewrite_inplace(control, control_renamed,
+                         (uint16_t)sizeof control_renamed, "CONTROL") ||
+        !verify_exact(control, control_renamed,
+                      (uint16_t)sizeof control_renamed, "CONTROL")) {
+        printf("FAIL CONTROL UPDATE\n");
+        return 0u;
+    }
+
+    printf("RENAME PASS 2/3\n");
+    printf("TARGET NEW EXACT\n");
+    printf("SOURCE ABSENT\n");
+    printf("POWER OFF SPECTRUM\n");
+    printf("POWER ON; RUN AGAIN\n");
+    return 1u;
+}
+
+static uint8_t verify_durable(void)
+{
+    printf("PHASE DURABLE\n");
+    printf("VERIFY AFTER POWER CYCLE\n");
+    if (!require_absent(source, "SOURCE")) return 0u;
+    if (!verify_exact(destination, new_payload,
+                      (uint16_t)sizeof new_payload, "TARGET") ||
+        !verify_exact(control, control_renamed,
+                      (uint16_t)sizeof control_renamed, "CONTROL")) {
+        printf("FAIL DURABLE BYTES\n");
+        return 0u;
+    }
+    printf("TARGET NEW EXACT\n");
+    printf("SOURCE ABSENT\n");
+    printf("DURABLE PASS 3/3\n");
+    printf("PASS OBSERVED\n");
     return 1u;
 }
 
 int main(void)
 {
-    int16_t fd;
-    uint8_t ok = 1u;
+    uint8_t phase;
 
-    printf("SPXRENAME PROOF\n");
-    ok &= check(spxn_rom_detect() == 1, "DETECT");
-    ok &= check(spxf_select_slot(0) == SPXN_OK, "SELECT S0");
-    cleanup();
+    printf("SPX RENAME Q13\n");
+    printf("FW MIN 0.9-6FC153A3\n");
+    if (spxn_rom_detect() != 1) {
+        printf("FAIL DETECT\n");
+        return 1;
+    }
+    if (spxf_select_slot(0) != SPXN_OK) {
+        printf("FAIL SELECT S0 ROM %u\n", (unsigned)spxn_rom_error());
+        return 1;
+    }
+    if (!require_idle("START")) return 1;
 
-    fd = ok ? spxf_open(source, SPXF_WRONLY | SPXF_CREAT | SPXF_TRUNC, 0)
-            : SPXN_EROM;
-    ok &= check(fd >= 0, "CREATE SOURCE");
-    if (fd >= 0)
-        ok &= check(spxf_write((uint8_t)fd, payload, 6u) == 6,
-                    "WRITE SOURCE");
-    if (fd >= 0)
-        ok &= check(spxf_close((uint8_t)fd) == SPXN_OK, "CLOSE SOURCE");
+    phase = load_phase();
+    if (phase == PHASE_BAD) return 1;
+    if (phase == PHASE_NONE) return setup_proof() ? 0 : 1;
+    if (phase == PHASE_ARMED) return replace_existing() ? 0 : 1;
+    if (phase == PHASE_RENAMED) return verify_durable() ? 0 : 1;
 
-    if (ok) ok &= check(spxf_rename(source, destination) == SPXN_OK, "RENAME");
-    ok &= check(!path_exists(source), "SOURCE GONE");
-    ok &= check(path_exists(destination), "DEST EXISTS");
-
-    cleanup();
-    (void)spxf_select_slot(0);
-    if (ok) printf("PASS\n");
-    else printf("FAIL ROM %u\n", (unsigned)spxn_rom_error());
-    return ok ? 0 : 1;
+    printf("FAIL INCONSISTENT PATHS\n");
+    return 1;
 }

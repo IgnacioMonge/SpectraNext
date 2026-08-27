@@ -496,6 +496,221 @@ static void test_file_and_directory_ids_may_match(void)
     assert(fake_rom_drained());
 }
 
+static void expect_unlink(const char *p, uint8_t enoent)
+{
+    struct rom_step s = { 0 };
+
+    s.addr = ROM_UNLINK;
+    s.check_hl = 1;
+    s.want_hl = (uint16_t)(uintptr_t)p;
+    if (enoent) {
+        s.carry = 1;
+        s.out_a = ROM_ERR_ENOENT;
+    }
+    fake_rom_expect(s);
+}
+
+static void expect_open_temp(const char *p, uint8_t fd)
+{
+    struct rom_step s = { 0 };
+
+    s.addr = ROM_OPEN;
+    s.check_hl = 1;
+    s.want_hl = (uint16_t)(uintptr_t)p;
+    s.check_de = 1;
+    s.want_de = SPXF_WRONLY | SPXF_CREAT | SPXF_TRUNC;
+    s.check_bc = 1;
+    s.want_bc = 0;
+    s.out_a = fd;
+    fake_rom_expect(s);
+}
+
+static void expect_write(uint8_t fd, const void *buf, uint16_t want,
+                         uint16_t got)
+{
+    struct rom_step s = { 0 };
+
+    s.addr = ROM_WRITE;
+    s.check_a = 1;
+    s.want_a = fd;
+    s.check_hl = 1;
+    s.want_hl = (uint16_t)(uintptr_t)buf;
+    s.check_bc = 1;
+    s.want_bc = want;
+    s.out_bc = got;
+    fake_rom_expect(s);
+}
+
+static void expect_close(uint8_t fd, uint8_t carry)
+{
+    struct rom_step s = { 0 };
+
+    s.addr = ROM_VCLOSE;
+    s.check_a = 1;
+    s.want_a = fd;
+    s.carry = carry;
+    fake_rom_expect(s);
+}
+
+static void expect_commit(const char *p, uint8_t carry)
+{
+    struct rom_step s = { 0 };
+
+    s.addr = ROM_CHMOD;
+    s.check_hl = 1;
+    s.want_hl = (uint16_t)(uintptr_t)p;
+    s.check_de = 1;
+    s.want_de = SPXF_COMMIT;
+    s.carry = carry;
+    fake_rom_expect(s);
+}
+
+static void expect_rename(const char *src, const char *dst, uint8_t carry)
+{
+    struct rom_step s = { 0 };
+
+    s.addr = ROM_RENAME;
+    s.check_hl = 1;
+    s.want_hl = (uint16_t)(uintptr_t)src;
+    s.check_de = 1;
+    s.want_de = (uint16_t)(uintptr_t)dst;
+    s.carry = carry;
+    fake_rom_expect(s);
+}
+
+static void test_replace_atomic_order_and_registers(void)
+{
+    static const char dst[] = "/APP.CFG";
+    static const char tmp[] = "/APP.CFG~";
+    static const uint8_t payload[] = { 'N', 'E', 'W', '1' };
+
+    reset();
+    expect_unlink(tmp, 1);
+    expect_open_temp(tmp, 4);
+    expect_write(4, payload, sizeof payload, sizeof payload);
+    expect_close(4, 0);
+    expect_commit(tmp, 0);
+    expect_rename(tmp, dst, 0);
+    assert(spxf_replace_atomic(dst, tmp, payload, sizeof payload) == SPXN_OK);
+    assert(spxf_open_count() == 0);
+    assert(fake_rom_drained());
+}
+
+static void test_replace_atomic_short_writes(void)
+{
+    static const char dst[] = "/APP.CFG";
+    static const char tmp[] = "/APP.CFG~";
+    static const uint8_t payload[] = { 'A', 'B', 'C', 'D' };
+
+    reset();
+    expect_unlink(tmp, 1);
+    expect_open_temp(tmp, 2);
+    expect_write(2, payload, 4, 1);
+    expect_write(2, payload + 1, 3, 3);
+    expect_close(2, 0);
+    expect_commit(tmp, 0);
+    expect_rename(tmp, dst, 0);
+    assert(spxf_replace_atomic(dst, tmp, payload, 4) == SPXN_OK);
+    assert(spxf_open_count() == 0);
+    assert(fake_rom_drained());
+}
+
+static void test_replace_atomic_errors_cleanup_and_restart(void)
+{
+    static const char dst[] = "/APP.CFG";
+    static const char tmp[] = "/APP.CFG~";
+    static const uint8_t payload[] = { 'N', 'E', 'W' };
+
+    reset();
+    expect_unlink(tmp, 1);
+    {
+        struct rom_step o = { 0 };
+        o.addr = ROM_OPEN;
+        o.carry = 1;
+        o.out_a = 0x02;
+        fake_rom_expect(o);
+    }
+    assert(spxf_replace_atomic(dst, tmp, payload, sizeof payload) ==
+           SPXN_EROM);
+    assert(spxf_open_count() == 0);
+    assert(fake_rom_drained());
+
+    reset();
+    expect_unlink(tmp, 1);
+    expect_open_temp(tmp, 3);
+    {
+        struct rom_step w = { 0 };
+        w.addr = ROM_WRITE;
+        w.carry = 1;
+        w.out_a = 0x03;
+        fake_rom_expect(w);
+    }
+    expect_close(3, 0);
+    expect_unlink(tmp, 0);
+    assert(spxf_replace_atomic(dst, tmp, payload, sizeof payload) ==
+           SPXN_EROM);
+    assert(spxf_open_count() == 0);
+    assert(fake_rom_drained());
+
+    reset();
+    expect_unlink(tmp, 1);
+    expect_open_temp(tmp, 3);
+    expect_write(3, payload, sizeof payload, sizeof payload);
+    expect_close(3, 1);
+    expect_unlink(tmp, 0);
+    assert(spxf_replace_atomic(dst, tmp, payload, sizeof payload) ==
+           SPXN_EROM);
+    assert(spxf_open_count() == 0);
+    assert(fake_rom_drained());
+
+    reset();
+    expect_unlink(tmp, 1);
+    expect_open_temp(tmp, 3);
+    expect_write(3, payload, sizeof payload, sizeof payload);
+    expect_close(3, 0);
+    expect_commit(tmp, 1);
+    expect_unlink(tmp, 0);
+    assert(spxf_replace_atomic(dst, tmp, payload, sizeof payload) ==
+           SPXN_EROM);
+    assert(spxf_open_count() == 0);
+    assert(fake_rom_drained());
+
+    reset();
+    expect_unlink(tmp, 1);
+    expect_open_temp(tmp, 3);
+    expect_write(3, payload, sizeof payload, sizeof payload);
+    expect_close(3, 0);
+    expect_commit(tmp, 0);
+    expect_rename(tmp, dst, 1);
+    assert(spxf_replace_atomic(dst, tmp, payload, sizeof payload) ==
+           SPXN_EROM);
+    assert(spxf_open_count() == 0);
+    assert(fake_rom_drained());
+
+    reset();
+    {
+        struct rom_step u = { 0 };
+        u.addr = ROM_UNLINK;
+        u.carry = 1;
+        u.out_a = ROM_ERR_EIO;
+        fake_rom_expect(u);
+    }
+    assert(spxf_replace_atomic(dst, tmp, payload, sizeof payload) ==
+           SPXN_EROM);
+    assert(fake_rom_drained());
+
+    reset();
+    expect_unlink(tmp, 0);
+    expect_open_temp(tmp, 5);
+    expect_write(5, payload, sizeof payload, sizeof payload);
+    expect_close(5, 0);
+    expect_commit(tmp, 0);
+    expect_rename(tmp, dst, 0);
+    assert(spxf_replace_atomic(dst, tmp, payload, sizeof payload) == SPXN_OK);
+    assert(spxf_open_count() == 0);
+    assert(fake_rom_drained());
+}
+
 static void test_argument_and_namespace_guards(void)
 {
     char buf[8];
@@ -508,6 +723,11 @@ static void test_argument_and_namespace_guards(void)
     assert(spxf_rmdir(0) == SPXN_EINVAL);
     assert(spxf_rename(0, path) == SPXN_EINVAL);
     assert(spxf_rename(path, 0) == SPXN_EINVAL);
+    assert(spxf_replace_atomic(0, path, buf, 1) == SPXN_EINVAL);
+    assert(spxf_replace_atomic(path, 0, buf, 1) == SPXN_EINVAL);
+    assert(spxf_replace_atomic(path, path, buf, 1) == SPXN_EINVAL);
+    assert(spxf_replace_atomic(path, "/T", 0, 1) == SPXN_EINVAL);
+    assert(spxf_replace_atomic(path, "/T", buf, 32768u) == SPXN_EINVAL);
     assert(spxf_read(99, buf, 1) == SPXF_EBADF);
     assert(spxf_write(99, buf, 1) == SPXF_EBADF);
     assert(spxf_read(99, buf, 32768u) == SPXN_EINVAL);
@@ -557,6 +777,9 @@ int main(void)
     test_rmdir_uses_path_in_hl();
     test_rename_uses_both_paths();
     test_commit_uses_the_flag();
+    test_replace_atomic_order_and_registers();
+    test_replace_atomic_short_writes();
+    test_replace_atomic_errors_cleanup_and_restart();
     test_failed_open_takes_no_slot();
     test_directory_calls_use_directory_close();
     test_readdir_eof_is_stable_without_rom_error();
