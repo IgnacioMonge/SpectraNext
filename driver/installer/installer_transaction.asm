@@ -47,11 +47,7 @@ copy_marker_name:
     call version_ge
     ret
 version_close_missing:
-    push af
     call close_source_checked
-    pop af
-    scf
-    ret
 version_missing:
     ld a,1
     or a
@@ -291,7 +287,7 @@ load_entry_metadata:
     ld de,12
     add hl,de
     ld a,(source_fd)
-    ld c,SEEK_SET
+    ld bc,SEEK_SET
     ld de,0
     ld ix,LSEEK
     call IXCALL
@@ -419,7 +415,7 @@ load_segment:
     ld a,1
     ld (source_open),a
     ld a,(source_fd)
-    ld c,SEEK_SET
+    ld bc,SEEK_SET
     ld hl,(entry_offset)
     ld de,0
     ld ix,LSEEK
@@ -446,13 +442,15 @@ segment_fail:
 store_target:
     call select_local_slot
     ret c
-    ; Leftover replace temp. Only ENOENT is ignored; any other carry is fatal.
+    ; Leftover replace temp. Only ENOENT is ignored; restore carry on any other.
     ld hl,INSTALL_REPLACE_PATH
     ld ix,UNLINK
     call IXCALL
     jr nc,replace_unlinked
     cp XFS_ENOENT
-    ret nz
+    jr z,replace_unlinked
+    scf
+    ret
 replace_unlinked:
     ld hl,INSTALL_REPLACE_PATH
     ld de,O_WRONLY_CREATE_TRUNC
@@ -774,6 +772,9 @@ sram_load:
 ; cartridge flash instead of the Spectrum ROM.
 sram_copy:
     ld a,i
+    jp pe,sram_copy_iff_ok
+    ld a,i
+sram_copy_iff_ok:
     di
     push af
     call PAGEIN

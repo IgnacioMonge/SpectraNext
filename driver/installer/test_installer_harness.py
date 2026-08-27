@@ -589,6 +589,28 @@ def case_read_failure(installer: bytes, package: bytes) -> None:
     check(not result.named("WRITE"), "failed package read mutated XFS")
 
 
+def case_replace_unlink_failure_stops_install(installer: bytes, package: bytes) -> None:
+    result = run_installer(
+        installer, [source(package)], start_slot=SOURCE_SLOT, faults={"unlink": 1}
+    )
+    check(result.result_bc == 1, "a failed leftover UNLINK must fail the installer")
+    unlinks = result.named("UNLINK")
+    check(
+        unlinks and unlinks[0].failed and unlinks[0].path == REPLACE_NAME,
+        "store_target leftover UNLINK fault was not exercised",
+    )
+    check(
+        not any(c.name == "RENAME" and not c.failed for c in result.calls),
+        "a failed leftover UNLINK still renamed over the destination",
+    )
+    for name in (LAUNCHER, DATA_NAME, MARKER):
+        entry = result.file(name)
+        check(
+            entry is None or entry.name.startswith("(unlinked)"),
+            f"{name} was published after leftover UNLINK failed",
+        )
+
+
 def case_rollback_unlink_failure(installer: bytes, package: bytes) -> None:
     result = run_installer(
         installer,
@@ -879,6 +901,7 @@ def main() -> int:
     case_short_write_is_completed(installer, package, launcher, payload)
     case_write_failure(installer, package)
     case_read_failure(installer, package)
+    case_replace_unlink_failure_stops_install(installer, package)
     case_rollback_unlink_failure(installer, package)
     case_commit_failure(installer, package)
     case_late_commit_failure_has_no_current_marker(installer, package)
