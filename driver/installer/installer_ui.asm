@@ -200,6 +200,9 @@ ui_status_centred:
     ld a,PANEL_NIBBLE_WIDTH
     sub b
     srl a
+    jr nc,ui_status_origin
+    or $80                     ; odd slack: shift the 4 px glyph grid by 2 px
+ui_status_origin:
     add a,PANEL_NIBBLE_X
     ld (ui_nibble),a
     call ui_clear_status
@@ -233,6 +236,7 @@ ui_draw_char:
     pop ix
     ld hl,STATUS_TEXT_BITMAP
     ld a,(ui_nibble)
+    and $7F
     srl a
     add a,l
     ld l,a
@@ -283,6 +287,8 @@ ui_expand_font_row:
     ld e,a
     pop hl
     ld a,(ui_nibble)
+    bit 7,a
+    jr nz,ui_expand_font_shifted
     and 1
     ld a,e
     jr nz,ui_expand_font_right
@@ -293,6 +299,29 @@ ui_expand_font_right:
 ui_expand_font_merge:
     or (hl)
     ld (hl),a
+    ret
+
+ui_expand_font_shifted:
+    and 1
+    ld a,e
+    rrca
+    rrca
+    jr nz,ui_expand_font_shifted_right
+    and $3C
+    or (hl)
+    ld (hl),a
+    ret
+ui_expand_font_shifted_right:
+    ld e,a
+    and $03
+    or (hl)
+    ld (hl),a
+    inc l
+    ld a,e
+    and $C0
+    or (hl)
+    ld (hl),a
+    dec l
     ret
 
 pixel_down_hl:

@@ -319,6 +319,14 @@ def case_fresh_install(
         max(remote) < first_write,
         "the installer went back to the source slot after its first XFS write",
     )
+    expected = spectrum_screen.installer_overlay(
+        bytes(6912), "bottom", status="READY", progress=8
+    )
+    for address in installer_panel_addresses("bottom"):
+        check(
+            result.memory[address] == expected[address - 0x4000],
+            f"runtime READY panel differs from preview at ${address:04X}",
+        )
 
 
 def case_already_current(
