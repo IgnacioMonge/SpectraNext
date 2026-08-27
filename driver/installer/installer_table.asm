@@ -232,24 +232,15 @@ entry_ok:
 ; DE -> NUL reserved path. Carry if the entry name matches, case-insensitive.
 reject_reserved_name:
     ld hl,(entry_ptr)
-    push de
-    ld de,16
-    add hl,de
-    pop de
+    ld bc,16
+    add hl,bc
 reserved_cmp:
     ld a,(de)
     or a
     jr z,reserved_end
-    ld c,(hl)
-    cp c
-    jr z,reserved_next
-    or $20
-    ld b,a
-    ld a,c
-    or $20
-    cp b
+    xor (hl)
+    and $DF
     jr nz,reserved_no
-reserved_next:
     inc hl
     inc de
     jr reserved_cmp

@@ -327,10 +327,6 @@ def case_fresh_install(
         committed == {REPLACE_NAME},
         f"committed set is {sorted(committed)}",
     )
-    check(
-        TEMP_NAME not in committed,
-        "the staging temporary must never be committed",
-    )
     renamed = [c for c in result.named("RENAME") if not c.failed]
     check(len(renamed) == 3, f"expected 3 successful RENAMEs, got {len(renamed)}")
     check(
@@ -455,13 +451,11 @@ def case_update_in_place(
     assert_write_descriptors(result)
     assert_replace_verified_before_rename(result)
     for name in (LAUNCHER, DATA_NAME, MARKER):
-        opened = [
-            c
-            for c in result.named("OPEN")
-            if c.path == name and c.de in (O_WRONLY_TRUNC, O_WRONLY_CREATE_TRUNC)
-        ]
         check(
-            not opened,
+            not any(
+                c.path == name and c.de in (O_WRONLY_TRUNC, O_WRONLY_CREATE_TRUNC)
+                for c in result.named("OPEN")
+            ),
             f"{name} was truncated in place; Q13 replace must not open it for write",
         )
     check(
@@ -533,9 +527,7 @@ def case_silent_write_corruption_stops_before_marker(
     )
 
 
-def case_rename_failure_keeps_destination(
-    installer: bytes, package: bytes, launcher: bytes, payload: bytes
-) -> None:
+def case_rename_failure_keeps_destination(installer: bytes, package: bytes) -> None:
     files = [
         source(package),
         MockFile(MARKER, 0, b"SPXV" + bytes(VERSION), capacity=0x20),
@@ -883,7 +875,7 @@ def main() -> int:
     case_silent_write_corruption_stops_before_marker(
         installer, package, launcher, payload
     )
-    case_rename_failure_keeps_destination(installer, package, launcher, payload)
+    case_rename_failure_keeps_destination(installer, package)
     case_short_write_is_completed(installer, package, launcher, payload)
     case_write_failure(installer, package)
     case_read_failure(installer, package)

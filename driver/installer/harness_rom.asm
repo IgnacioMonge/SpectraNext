@@ -1414,7 +1414,7 @@ do_rename:
     ld (sv_path),hl
     call find_file
     jr c,do_rename_missing
-    ld (ix+25),0
+    ld (ix+25),a
 do_rename_missing:
     ld hl,(parent_slash)
     push hl
@@ -1429,12 +1429,12 @@ do_rename_name:
     inc hl
     inc de
     djnz do_rename_name
-    xor a
-    jp finish_ok
+    jr do_rename_done
 do_rename_pad:
     ld (de),a
     inc de
     djnz do_rename_pad
+do_rename_done:
     xor a
     jp finish_ok
 
