@@ -4,13 +4,8 @@ local_version_current:
     ld de,16
     add hl,de
     ld de,name_buffer
-    ld b,16
-copy_marker_name:
-    ld a,(hl)
-    ld (de),a
-    inc hl
-    inc de
-    djnz copy_marker_name
+    ld bc,16
+    ldir
     xor a
     ld (source_open),a
     call select_local_slot
@@ -304,13 +299,8 @@ load_entry_metadata:
     ret c
     ld hl,entry_scratch+16
     ld de,name_buffer
-    ld b,16
-copy_name:
-    ld a,(hl)
-    ld (de),a
-    inc hl
-    inc de
-    djnz copy_name
+    ld bc,16
+    ldir
     ld hl,entry_scratch+4
     ld e,(hl)
     inc hl
@@ -444,26 +434,32 @@ segment_fail:
 store_target:
     call select_local_slot
     ret c
-    ; Leftover replace temp. Only ENOENT is ignored; restore carry on any other.
+    ; Leftover SPXI.TMP: NC/ENOENT create+CHMOD; EIO truncates without a second commit.
     ld hl,INSTALL_REPLACE_PATH
     ld ix,UNLINK
     call IXCALL
-    jr nc,replace_unlinked
-    cp XFS_ENOENT
-    jr z,replace_unlinked
-    scf
-    ret
-replace_unlinked:
-    ld hl,INSTALL_REPLACE_PATH
     ld de,O_WRONLY_CREATE_TRUNC
     ld bc,CREATE_MODE
+    jr nc,replace_open
+    cp XFS_ENOENT
+    jr z,replace_open
+    cp XFS_EIO
+    jr z,replace_flash
+    scf
+    ret
+replace_flash:
+    dec d                       ; $0302 -> $0202
+    ld bc,0
+replace_open:
+    ld a,d                      ; $03 = RAM-new CHMOD, $02 = leftover flash
+    ld (replace_touched),a
+    ld hl,INSTALL_REPLACE_PATH
     ld ix,OPEN
     call IXCALL
     ret c
     ld (dest_fd),a
     ld a,1
     ld (dest_open),a
-    ld (replace_touched),a
     ld hl,(entry_raw)
     ld (remaining),hl
     ld hl,COPY_BUFFER
@@ -472,11 +468,15 @@ replace_unlinked:
     jr c,target_fail
     call close_dest_checked
     ret c
+    ld a,(replace_touched)
+    rrca
+    jr nc,replace_verified
     ld hl,INSTALL_REPLACE_PATH
     ld de,XFS_COMMIT
     ld ix,CHMOD
     call IXCALL
     ret c
+replace_verified:
     ld hl,INSTALL_REPLACE_PATH
     call verify_path
     ret c
@@ -837,22 +837,19 @@ cleanup_handles:
     call close_dest_checked
     jp close_source_checked
 cleanup_replace:
-    ld a,(replace_touched)
-    or a
-    ret z
-    xor a
-    ld (replace_touched),a
-    call select_local_slot
-    ld hl,INSTALL_REPLACE_PATH
-    ld ix,UNLINK
-    jp IXCALL
+    ld hl,replace_touched
+    ld de,INSTALL_REPLACE_PATH
+    jr cleanup_touched_path
 cleanup_temp:
-    ld a,(temp_touched)
+    ld hl,temp_touched
+    ld de,INSTALL_TEMP_PATH
+cleanup_touched_path:
+    ld a,(hl)
     or a
     ret z
-    xor a
-    ld (temp_touched),a
+    ld (hl),0
+    push de
     call select_local_slot
-    ld hl,INSTALL_TEMP_PATH
+    pop hl
     ld ix,UNLINK
     jp IXCALL

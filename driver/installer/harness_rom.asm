@@ -70,6 +70,7 @@ defc ID_UNSUPPORTED   = 13
 defc ID_RENAME        = 14
 
 defc ERR_NOENT   = $02
+defc ERR_EIO     = $03            ; errno.inc EIO
 defc ERR_EXIST   = $0B
 defc ERR_EOF     = $21
 defc ERR_NOTMNT  = $23
@@ -915,9 +916,15 @@ do_unlink:
     ld hl,(sv_hl)
     call find_file
     jp c,finish_err
+    ; Flash-backed files reject UNLINK with EIO; RAM exists still clears.
+    bit 1,(ix+25)
+    jr nz,do_unlink_committed
     ld (ix+25),0
     xor a
     jp finish_ok
+do_unlink_committed:
+    ld a,ERR_EIO
+    jp finish_err
 
 do_mkdir:
     call find_file
@@ -954,6 +961,8 @@ do_chmod:
     ld a,(sv_flags+1)
     and $80                       ; XFS commit flag $8000
     jr z,do_chmod_done
+    bit 1,(ix+25)
+    jr nz,do_chmod_committed
     ld a,(ix+25)
     or 2
     and $F7                       ; commit consumes the RAM directory view
@@ -961,6 +970,9 @@ do_chmod:
 do_chmod_done:
     xor a
     jp finish_ok
+do_chmod_committed:
+    ld a,ERR_EIO
+    jp finish_err
 
 do_opendir:
     ld hl,fault_opendir

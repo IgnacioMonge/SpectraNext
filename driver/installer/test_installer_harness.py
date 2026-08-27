@@ -184,6 +184,7 @@ def paged_files(package, marker):
             address=PAGED_SPARE,
             capacity=len(package),
             sink=True,
+            committed=False,
         ),
         MockFile(PAGED_MARKER, 0, b"SPXV" + bytes(marker), address=PAGED_SPARE + 0x40),
         MockFile(PAGED_LAUNCHER, 0, b"", address=PAGED_SPARE + 0x80, sink=True),
@@ -383,6 +384,86 @@ def case_fresh_install(
         )
 
 
+def case_leftover_committed_replace_temp(
+    installer: bytes, package: bytes, launcher: bytes, payload: bytes
+) -> None:
+    """Hardware UNLINK of leftover committed SPXI.TMP is EIO $03; truncate, skip CHMOD."""
+    result = run_installer(
+        installer,
+        [
+            MockFile(
+                REPLACE_NAME, 0, b"STALE-SPXI-TMP", committed=True, capacity=0x0400
+            ),
+            source(package),
+        ],
+        start_slot=SOURCE_SLOT,
+    )
+    check(
+        result.result_bc == 0,
+        f"leftover committed SPXI.TMP reported BC={result.result_bc}",
+    )
+    unlinks = [
+        call
+        for call in result.named("UNLINK")
+        if call.slot == 0 and call.path == REPLACE_NAME
+    ]
+    check(
+        unlinks and unlinks[0].failed and unlinks[0].out_a == 0x03,
+        "leftover committed SPXI.TMP UNLINK was not EIO $03",
+    )
+    write_opens = [
+        call
+        for call in result.named("OPEN")
+        if (
+            not call.failed
+            and call.path == REPLACE_NAME
+            and call.de in (O_WRONLY_TRUNC, O_WRONLY_CREATE_TRUNC)
+        )
+    ]
+    check(write_opens, "leftover committed SPXI.TMP was never opened for write")
+    check(
+        write_opens[0].de == O_WRONLY_TRUNC,
+        f"first leftover write OPEN used DE=${write_opens[0].de:04X}, wanted $0202",
+    )
+    first_rename = next(
+        (
+            index
+            for index, call in enumerate(result.calls)
+            if call.name == "RENAME" and not call.failed
+        ),
+        None,
+    )
+    check(first_rename is not None, "leftover committed SPXI.TMP never renamed")
+    check(
+        not any(
+            call.name == "CHMOD" and call.path == REPLACE_NAME
+            for call in result.calls[:first_rename]
+        ),
+        "leftover committed SPXI.TMP was CHMOD'd before the first successful RENAME",
+    )
+    installed = result.file(LAUNCHER)
+    check(
+        installed is not None and installed.data == launcher,
+        "launcher payload was not restored over leftover SPXI.TMP",
+    )
+    data = result.file(DATA_NAME)
+    check(data is not None and data.data == payload, "data payload was not restored")
+    marker = result.file(MARKER)
+    check(
+        marker is not None and marker.data == b"SPXV" + bytes(VERSION),
+        "version marker was not installed",
+    )
+    check(
+        all(f.committed for f in (installed, data, marker)),
+        "installed files were left uncommitted in the RAM layer",
+    )
+    leftover = result.file(REPLACE_NAME)
+    check(
+        leftover is None or leftover.name.startswith("(unlinked)"),
+        "leftover committed SPXI.TMP was not renamed away",
+    )
+
+
 def case_already_current(
     installer: bytes, package: bytes, launcher: bytes, payload: bytes
 ) -> None:
@@ -572,10 +653,10 @@ def case_rename_failure_keeps_destination(installer: bytes, package: bytes) -> N
         result.file(LAUNCHER) is not None and result.file(LAUNCHER).data == b"stale",
         "failed RENAME replaced OLD",
     )
-    leftover = result.file(REPLACE_NAME) or result.file(f"(unlinked){REPLACE_NAME}")
+    leftover = result.file(REPLACE_NAME)
     check(
-        leftover is None or leftover.name.startswith("(unlinked)"),
-        "a failed RENAME left the replace temporary behind",
+        leftover is not None and leftover.name == REPLACE_NAME and leftover.committed,
+        "cleanup UNLINK of committed replace temp must leave flash leftover",
     )
 
 
@@ -920,6 +1001,7 @@ def case_runtime_reserves_only_exact_boot_name(package: bytes) -> None:
 def main() -> int:
     installer, package, launcher, payload = build_fixture()
     case_fresh_install(installer, package, launcher, payload)
+    case_leftover_committed_replace_temp(installer, package, launcher, payload)
     case_already_current(installer, package, launcher, payload)
     case_single_entry_current()
     case_current_marker_repairs_payload(installer, package, launcher, payload)
