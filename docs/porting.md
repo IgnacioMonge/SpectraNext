@@ -380,9 +380,15 @@ the network after its first XFS operation:
    zero) plus CRC **before** `RENAME` over the final path (existing
    destination included; Q13). Do not `O_TRUNC` the final path and never
    probe EOF with an extra `READ` (carry on hardware, Q11). `SPXI.TMP` is
-   reserved and must not appear as a package entry;
-4. unlink the package temporary on success or failure, and unlink a leftover
-   replace temporary on failure before rename.
+   reserved and must not appear as a package entry. A leftover committed
+   `SPXI.TMP` cannot be unlinked (`EIO` `$03`): `OPEN` it with
+   `O_WRONLY|O_TRUNC` (`$0202`), skip a second `CHMOD`, verify, and
+   `RENAME`. A missing or RAM-layer leftover still `UNLINK`s (ENOENT is
+   ignored) then uses `OPEN $0302` and one `CHMOD`. Any other leftover
+   `UNLINK` error fails closed;
+4. unlink the package temporary on success or failure. Cleanup `UNLINK` of
+   a committed replace temporary is also EIO and leaves the leftover for
+   the retry path above.
 
 The raw TAP/OVL/DAT set may exceed the installer's contiguous high-memory
 staging area. Independently compressed ZX0 entries solve that without host
