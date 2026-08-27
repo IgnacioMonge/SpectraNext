@@ -55,6 +55,8 @@
 /* Flags returned by the primitives. */
 #define ROM_CARRY          0x01    /* the ROM reported an error */
 #define ROM_ZERO           0x02    /* POLLFD: nothing ready */
+#define ROM_ERR_ENOENT     0x02    /* include/errno.inc: no such file */
+#define ROM_ERR_EIO        0x03    /* include/errno.inc: I/O error */
 #define ROM_ERR_EOF        0x21    /* include/errno.inc: READDIR exhausted */
 
 struct spxn_regs {

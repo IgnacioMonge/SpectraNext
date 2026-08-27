@@ -205,7 +205,7 @@ $(SEEK_TAP): spxf.c seek_proof/main.c spxn_rom.asm spxf.h spxn.h spxn_rom.h | $(
 
 $(RENAME_TAP): spxf.c rename_proof/main.c spxn_rom.asm spxf.h spxn.h spxn_rom.h | $(BUILD)
 	$(CC) $(CFLAGS) spxf.c rename_proof/main.c spxn_rom.asm -o $(BUILD)/rename-proof -create-app
-	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/rename-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxf_rename' in t and '_spxn_connect' not in t, 'RENAME proof composition is incomplete'"
+	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/rename-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxf_rename' in t and '_spxf_seek' in t and '_spxf_commit' in t and '_spxn_connect' not in t, 'RENAME proof composition is incomplete'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(RENAME_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
 $(COMMIT_TAP): spxf.c commit_proof/main.c spxn_rom.asm spxf.h spxn.h spxn_rom.h | $(BUILD)
@@ -235,7 +235,7 @@ $(ADAPTER_CHECK): spxn_rom.asm adapters/xfs_compat.asm tests/check_adapter_artif
 $(Z80_CHECK): Makefile spxn.c spxresolve.c spxn_stream.c spxudp.c spxtime.c spxf.c spxmount.c spxinfo.c spxtls.c spxengine.c spxn_rom.asm spxmount_rom.asm tests/z80_surface_check.c tests/check_mount_artifact.py spxn.h spxn_internal.h spxn_stream.h spxudp.h spxtime.h spxf.h spxmount.h spxmount_rom.h spxinfo.h spxtls.h spxengine.h spxn_rom.h | $(BUILD)
 	$(CC) $(CFLAGS) spxn.c spxresolve.c spxn_stream.c spxudp.c spxtime.c spxf.c spxmount.c spxinfo.c spxtls.c spxengine.c tests/z80_surface_check.c spxn_rom.asm spxmount_rom.asm -o $(Z80_CHECK_BASE)
 	@$(PYTHON) tests/check_mount_artifact.py --map $(Z80_CHECK_BASE).map --bin $(Z80_CHECK)
-	@$(PYTHON) -c "from pathlib import Path; t=Path('$(Z80_CHECK_BASE).map').read_text(encoding='utf-8', errors='replace'); assert '_spxn_rom_dump' not in t and '_spxn_rom_probe' not in t, 'proof ROM diagnostics leaked into product surface'; assert '_spxf_rename' in t, 'RENAME missing from target surface'"
+	@$(PYTHON) -c "from pathlib import Path; t=Path('$(Z80_CHECK_BASE).map').read_text(encoding='utf-8', errors='replace'); assert '_spxn_rom_dump' not in t and '_spxn_rom_probe' not in t, 'proof ROM diagnostics leaked into product surface'; assert '_spxf_rename' in t and '_spxf_replace_atomic' in t, 'RENAME/replace-atomic missing from target surface'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(Z80_CHECK)'); print(p, p.stat().st_size, 'bytes')"
 
 $(Z80_TIME_CHECK): Makefile spxresolve.c spxudp.c spxtime.c spxn_rom.asm tests/z80_time_check.c spxn.h spxudp.h spxtime.h spxn_rom.h | $(BUILD)

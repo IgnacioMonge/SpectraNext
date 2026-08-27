@@ -115,7 +115,11 @@ it opens the target once with `O_WRONLY|O_TRUNC` and reports existing through
 `O_WRONLY|O_CREAT|O_TRUNC`; `esx_result=0` reports new. Reissuing `MKDIR`
 materializes the writable RAM view of a directory that was visible only from
 flash. `EEXIST` is harmless when the RAM view already exists; the following
-child `OPEN` is authoritative.
+child `OPEN` is authoritative. That path truncates `OLD` before `NEW` is
+complete. Native consumers that must keep `OLD` until `NEW` is closed and
+committed call `spxf_replace_atomic()` instead. The compact adapter has no
+`_esx_replace_atomic`: its fastcall ABI carries one path in `HL`, owns one
+handle, and has no caller-owned temp slot without new globals.
 
 The seam clears its shared ROM diagnostic immediately before each path/file
 operation after selecting slot 0, so a reported error belongs to that
@@ -204,7 +208,8 @@ see `status.md`.
 ## Ours
 
 `driver/spxf.c` implements this surface: slot selection, open, read, write,
-32-bit seek, close, unlink, mkdir, rmdir, rename, commit, stat and directory iteration,
+32-bit seek, close, unlink, mkdir, rmdir, rename, commit,
+`spxf_replace_atomic()`, stat and directory iteration,
 plus a
 combined file/dir handle count so a fifth open is refused here rather than by
 the ROM, and `spxf_close_all()` for a clean exit.
@@ -310,11 +315,44 @@ Build `driver/build/vfs-proof.tap` with `make vfs-proof`. It owns one temporary
 directory in slot 0, creates it, removes it through `RMDIR`, verifies that it is
 gone and restores slot 0.
 
-Build `driver/build/rename-proof.tap` with `make rename-proof`. It creates one
-temporary source in slot 0, calls public `RENAME`, verifies the source is gone
-and destination exists, then removes both names. `PASS` requires the
-platform-minimum firmware. Stable 0.8 is retained only as an unsupported
-negative historical control.
+Build `driver/build/rename-proof.tap` with `make rename-proof`. It is a
+three-boot, existing-destination proof on isolated slot-0 paths
+`/q13-rn-src`, `/q13-rn-dst` and `/q13-rn-ctl`. It never opens, reuses or
+deletes `/q11-rn-*` or `/q12-rn-*`. The first run creates, closes and commits
+`OLD` at the destination, a complete `NEW` source and a checksummed `ARMED`
+phase record. Exact length is bound with `LSEEK_END` plus one `READ` of that
+size; the proof never requests a byte past the expected length and does not
+treat a carry from that extra byte as EOF. Power-cycle the Spectrum without
+touching the cartridge or USB-C, then run the same TAP again.
+It first proves both committed preconditions survived, calls public `RENAME`
+with the existing destination, and requires the source to be absent and the
+destination to contain exactly `NEW`. The phase record is already flash-backed,
+so the proof overwrites it in place to `RENAMED` and re-reads it; it does not
+issue a second `CHMOD` commit (`EIO` `$03` on an existing flash path).
+Power-cycle and run it a third time; `DURABLE PASS 3/3` plus `PASS OBSERVED`
+requires those exact postconditions to survive. The proof deliberately leaves
+both the success evidence and any failure state untouched.
+
+The artifact is single-sequence evidence. A fresh acceptance must begin with
+`SETUP PASS 1/3`; seeing phase 2 or 3 on the first launch means the dedicated
+paths are stale and is not a new PASS. Preserve all three screens/results for
+the acceptance record.
+
+Record the installed firmware provenance separately: detection does not return
+its version, and the public vector requires at least `0.9-6fc153a3`. The
+accepted Q13 TAP (`11247` bytes, SHA-256
+`fdb39b90c06cdfd6f6a9d1e8e8889dbb6a10bc31cc1caf30b8438d03c13cc3fd`)
+reported `SETUP PASS 1/3`, then after a physical power cycle
+`RENAME PASS 2/3` / `TARGET NEW EXACT` / `SOURCE ABSENT`, then after a second
+cycle `DURABLE PASS 3/3` / `PASS OBSERVED` on 2026-08-27. This proof
+establishes overwrite and post-return durability for the tested firmware. It
+does not establish a point of linearization or behavior under a power cut
+inside the firmware call; that requires a firmware fault hook or transactional
+specification. Stable 0.8 remains only an unsupported negative historical
+control. The dest-absent `RENAME` acceptance of 2026-08-20 remains in
+`status.md`. `spxf_replace_atomic()` is the native wrapper of that overwrite
+sequence: create/write/close/commit a distinct temp, then public `RENAME`
+onto the existing target.
 
 Build `driver/build/seek-proof.tap` with `make seek-proof`. It reports the
 post-call `DEHL` value independently from the binding check: success requires

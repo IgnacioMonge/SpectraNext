@@ -35,12 +35,9 @@ _spxn_rom_hlcall:
     push iy
     push ix
 
-    ld   ix, _spxn_regs
-    ld   a, (ix+0)
-    ld   c, (ix+1)
-    ld   b, (ix+2)
-    ld   e, (ix+3)
-    ld   d, (ix+4)
+    ld   a, (_spxn_regs)
+    ld   bc, (_spxn_regs + 1)
+    ld   de, (_spxn_regs + 3)
 
     call HLCALL
     jr   store
@@ -51,14 +48,10 @@ _spxn_rom_ixcall:
     push ix
     ld   (target), hl
 
-    ld   ix, _spxn_regs
-    ld   a, (ix+0)
-    ld   c, (ix+1)
-    ld   b, (ix+2)
-    ld   e, (ix+3)
-    ld   d, (ix+4)
-    ld   l, (ix+5)
-    ld   h, (ix+6)
+    ld   a, (_spxn_regs)
+    ld   bc, (_spxn_regs + 1)
+    ld   de, (_spxn_regs + 3)
+    ld   hl, (_spxn_regs + 5)
 
     push hl                 ; the argument
     ld   hl, (target)
@@ -72,15 +65,11 @@ _spxn_rom_ixcall:
 ; LD nor SET does.
 store:
     push af                 ; keep flags and A across the stores
-    ld   ix, _spxn_regs
-    ld   (ix+1), c
-    ld   (ix+2), b
-    ld   (ix+3), e
-    ld   (ix+4), d
-    ld   (ix+5), l
-    ld   (ix+6), h
+    ld   (_spxn_regs + 1), bc
+    ld   (_spxn_regs + 3), de
+    ld   (_spxn_regs + 5), hl
     pop  af
-    ld   (ix+0), a
+    ld   (_spxn_regs), a
     jr   nc, no_rom_error
     ld   (last_error), a
 no_rom_error:

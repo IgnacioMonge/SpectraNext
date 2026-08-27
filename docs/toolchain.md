@@ -447,18 +447,23 @@ same TAP again. Record the complete second screen, especially `DIR CHMOD`,
 results is `NO`. Do not rerun the setup with the same paths after deleting only
 the RAM view; the proof leaves its flash evidence intact.
 
-### RENAME firmware proof
+### RENAME existing-destination proof (Q13)
 
 ```
 cd driver
 make rename-proof
 cd ..
-tools/dev deploy driver/build/rename-proof.tap --name RNP.tap
+tools/dev deploy driver/build/rename-proof.tap --name Q13.tap
 ```
 
-The proof creates a source, renames it, checks source absence and destination
-presence, and cleans up. Platform-minimum firmware `0.9-6fc153a3` is
-hardware-proven; stable 0.8 is an unsupported negative control.
+Three physical runs of `Q13.tap` with slot 0 mounted as local `xfs://ram/`.
+Do not reuse `/q11-rn-*` or `/q12-rn-*`. The first boot must print
+`SETUP PASS 1/3`. Power the Spectrum off normally, power it on, and run the
+same TAP: `RENAME PASS 2/3`, `TARGET NEW EXACT`, `SOURCE ABSENT`. Power off,
+power on, and run it again: `DURABLE PASS 3/3` and `PASS OBSERVED`. Never pull
+the cart or connect USB-C while the Spectrum is powered. Platform-minimum
+firmware `0.9-6fc153a3` is required; stable 0.8 is an unsupported negative
+control.
 
 ### TLS/HTTPS proof
 
