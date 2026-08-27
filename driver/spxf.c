@@ -165,28 +165,27 @@ void spxf_close_all(void)
     }
 }
 
-int16_t spxf_unlink(const char *path) SPXN_FASTCALL
+static int16_t path_ixcall(const char *path, uint16_t rom)
 {
     if (!path) return SPXN_EINVAL;
     spxn_regs.hl = (uint16_t)(uintptr_t)path;
-    if (rom_failed(spxn_rom_ixcall(ROM_UNLINK))) return SPXN_EROM;
+    if (rom_failed(spxn_rom_ixcall(rom))) return SPXN_EROM;
     return SPXN_OK;
+}
+
+int16_t spxf_unlink(const char *path) SPXN_FASTCALL
+{
+    return path_ixcall(path, ROM_UNLINK);
 }
 
 int16_t spxf_mkdir(const char *path) SPXN_FASTCALL
 {
-    if (!path) return SPXN_EINVAL;
-    spxn_regs.hl = (uint16_t)(uintptr_t)path;
-    if (rom_failed(spxn_rom_ixcall(ROM_MKDIR))) return SPXN_EROM;
-    return SPXN_OK;
+    return path_ixcall(path, ROM_MKDIR);
 }
 
 int16_t spxf_rmdir(const char *path) SPXN_FASTCALL
 {
-    if (!path) return SPXN_EINVAL;
-    spxn_regs.hl = (uint16_t)(uintptr_t)path;
-    if (rom_failed(spxn_rom_ixcall(ROM_RMDIR))) return SPXN_EROM;
-    return SPXN_OK;
+    return path_ixcall(path, ROM_RMDIR);
 }
 
 int16_t spxf_rename(const char *source, const char *destination) SPXN_CALLEE

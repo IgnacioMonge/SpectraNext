@@ -278,6 +278,27 @@ static void test_mkdir_uses_path_in_hl(void)
     assert(fake_rom_drained());
 }
 
+static void test_unlink_uses_path_in_hl(void)
+{
+    reset();
+    {
+        struct rom_step s = { 0 };
+        s.addr = ROM_UNLINK;
+        s.check_hl = 1;
+        s.want_hl = (uint16_t)(uintptr_t)path;
+        fake_rom_expect(s);
+        assert(spxf_unlink(path) == SPXN_OK);
+    }
+    {
+        struct rom_step s = { 0 };
+        s.addr = ROM_UNLINK;
+        s.carry = 1;
+        fake_rom_expect(s);
+        assert(spxf_unlink(path) == SPXN_EROM);
+    }
+    assert(fake_rom_drained());
+}
+
 static void test_rmdir_uses_path_in_hl(void)
 {
     reset();
@@ -482,6 +503,8 @@ static void test_argument_and_namespace_guards(void)
     reset();
     assert(spxf_select_slot(4) == SPXN_EINVAL);
     assert(spxf_open(0, SPXF_RDONLY, 0) == SPXN_EINVAL);
+    assert(spxf_unlink(0) == SPXN_EINVAL);
+    assert(spxf_mkdir(0) == SPXN_EINVAL);
     assert(spxf_rmdir(0) == SPXN_EINVAL);
     assert(spxf_rename(0, path) == SPXN_EINVAL);
     assert(spxf_rename(path, 0) == SPXN_EINVAL);
@@ -530,6 +553,7 @@ int main(void)
     test_close_all_and_unknown_handle();
     test_stat_decodes_size_and_mtime();
     test_mkdir_uses_path_in_hl();
+    test_unlink_uses_path_in_hl();
     test_rmdir_uses_path_in_hl();
     test_rename_uses_both_paths();
     test_commit_uses_the_flag();
