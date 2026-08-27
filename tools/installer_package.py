@@ -28,14 +28,11 @@ VERSION_RE = re.compile(r"^(\d+)\.(\d+)(?:\.(\d+))?(?:-[-A-Za-z0-9.]+)?$")
 
 FLAG_VERSION = 0x01
 FLAG_LAUNCHER = 0x02
+RESERVED_FILENAMES = frozenset({"boot.zx", "spxi.tmp"})
 
 
 def copy_buffer_for_package(package_size: int) -> int:
-    return (
-        COMPACT_COPY_BUFFER
-        if package_size <= PRIMARY_PACKAGE_SIZE
-        else COPY_BUFFER
-    )
+    return COMPACT_COPY_BUFFER if package_size <= PRIMARY_PACKAGE_SIZE else COPY_BUFFER
 
 
 def primary_size_for_package(package_size: int) -> int:
@@ -192,7 +189,8 @@ def validate_name(name: str) -> bytes:
         raise PackageError(f"installed filename must be 1..{MAX_NAME} bytes: {name!r}")
     if any(byte <= 0x20 or byte > 0x7E for byte in encoded):
         raise PackageError(f"unsafe installed filename: {name!r}")
-    if any(char in name for char in '/\\:"') or name.casefold() == "boot.zx":
+    folded = name.casefold()
+    if any(char in name for char in '/\\:"') or folded in RESERVED_FILENAMES:
         raise PackageError(f"forbidden installed filename: {name!r}")
     return encoded
 

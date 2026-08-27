@@ -189,7 +189,14 @@ name_padding:
 name_next:
     inc hl
     djnz name_loop
-    call reject_boot_name
+    ld de,boot_zx_name
+    call reject_reserved_name
+    jp c,entry_invalid
+    ld de,INSTALL_REPLACE_PATH
+    call reject_reserved_name
+    jp c,entry_invalid
+    ld de,INSTALL_TEMP_PATH
+    call reject_reserved_name
     jp c,entry_invalid
     ld a,(ix+14)
     bit 1,a
@@ -222,62 +229,37 @@ entry_ok:
     or a
     ret
 
-reject_boot_name:
+; DE -> NUL reserved path. Carry if the entry name matches, case-insensitive.
+reject_reserved_name:
     ld hl,(entry_ptr)
+    push de
     ld de,16
     add hl,de
-    ld a,(hl)
-    cp 'b'
-    jr z,boot_b
-    cp 'B'
-    jr nz,boot_name_allowed
-boot_b:
+    pop de
+reserved_cmp:
+    ld a,(de)
+    or a
+    jr z,reserved_end
+    ld c,(hl)
+    cp c
+    jr z,reserved_next
+    or $20
+    ld b,a
+    ld a,c
+    or $20
+    cp b
+    jr nz,reserved_no
+reserved_next:
     inc hl
-    ld a,(hl)
-    cp 'o'
-    jr z,boot_o1
-    cp 'O'
-    jr nz,boot_name_allowed
-boot_o1:
-    inc hl
-    ld a,(hl)
-    cp 'o'
-    jr z,boot_o2
-    cp 'O'
-    jr nz,boot_name_allowed
-boot_o2:
-    inc hl
-    ld a,(hl)
-    cp 't'
-    jr z,boot_dot
-    cp 'T'
-    jr nz,boot_name_allowed
-boot_dot:
-    inc hl
-    ld a,(hl)
-    cp '.'
-    jr nz,boot_name_allowed
-    inc hl
-    ld a,(hl)
-    cp 'z'
-    jr z,boot_z
-    cp 'Z'
-    jr nz,boot_name_allowed
-boot_z:
-    inc hl
-    ld a,(hl)
-    cp 'x'
-    jr z,boot_x
-    cp 'X'
-    jr nz,boot_name_allowed
-boot_x:
-    inc hl
+    inc de
+    jr reserved_cmp
+reserved_end:
     ld a,(hl)
     or a
-    jr nz,boot_name_allowed
+    jr nz,reserved_no
     scf
     ret
-boot_name_allowed:
+reserved_no:
     or a
     ret
 
@@ -289,3 +271,6 @@ package_invalid:
     ld a,$FE
     scf
     ret
+
+boot_zx_name:
+    defb 'b','o','o','t','.','z','x',0

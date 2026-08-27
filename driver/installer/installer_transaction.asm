@@ -95,11 +95,14 @@ local_files_current_loop:
     ret
 
 local_file_current:
+    ld hl,name_buffer
+verify_path:
+    push hl
     xor a
     ld (source_open),a
     call select_local_slot
+    pop hl
     jp c,local_file_mismatch
-    ld hl,name_buffer
     ld de,O_RDONLY
     ld bc,0
     ld ix,OPEN
@@ -156,6 +159,9 @@ local_file_read_done:
     ld ix,LSEEK
     call IXCALL
     jr c,local_file_close_mismatch
+    ld a,d
+    or e
+    jr nz,local_file_close_mismatch
     ld de,(entry_raw)
     or a
     sbc hl,de
@@ -251,11 +257,6 @@ install_entry_loop:
     call load_entry_metadata
     ret c
     call install_current
-    ret c
-    ; XFS success only proves that WRITE/VCLOSE accepted the request. Read the
-    ; final path back before advancing to the next package entry. In particular,
-    ; the final SPXV receipt cannot be written after a stale TAP/OVL/DAT entry.
-    call local_file_current
     ret c
     call progress_step
     ld a,(entries_left)
@@ -445,10 +446,14 @@ segment_fail:
 store_target:
     call select_local_slot
     ret c
-    ; Drop leftover replace temp. ENOENT is ignored; OPEN|CREAT follows.
+    ; Leftover replace temp. Only ENOENT is ignored; any other carry is fatal.
     ld hl,INSTALL_REPLACE_PATH
     ld ix,UNLINK
     call IXCALL
+    jr nc,replace_unlinked
+    cp XFS_ENOENT
+    ret nz
+replace_unlinked:
     ld hl,INSTALL_REPLACE_PATH
     ld de,O_WRONLY_CREATE_TRUNC
     ld bc,CREATE_MODE
@@ -471,6 +476,9 @@ store_target:
     ld de,XFS_COMMIT
     ld ix,CHMOD
     call IXCALL
+    ret c
+    ld hl,INSTALL_REPLACE_PATH
+    call verify_path
     ret c
     ld hl,INSTALL_REPLACE_PATH
     ld de,(current_path)

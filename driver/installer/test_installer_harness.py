@@ -228,6 +228,47 @@ def assert_slot_discipline(result) -> None:
             )
 
 
+def assert_replace_verified_before_rename(result) -> None:
+    """VCLOSE → CHMOD REPLACE → OPEN RDONLY REPLACE → LSEEK_END → VCLOSE → RENAME."""
+    phase = "idle"
+    renames = 0
+    for call in result.calls:
+        if call.failed:
+            if call.name == "RENAME":
+                phase = "idle"
+            continue
+        if call.name == "VCLOSE":
+            if phase in ("sized", "verifying"):
+                phase = "closed_verify"
+            else:
+                phase = "closed_write"
+        elif (
+            call.name == "CHMOD" and call.path == REPLACE_NAME and call.de == XFS_COMMIT
+        ):
+            check(
+                phase == "closed_write",
+                "CHMOD REPLACE ran before VCLOSE of the replace temporary",
+            )
+            phase = "committed"
+        elif (
+            phase == "committed"
+            and call.name == "OPEN"
+            and call.path == REPLACE_NAME
+            and call.de == O_RDONLY
+        ):
+            phase = "verifying"
+        elif phase == "verifying" and call.name == "LSEEK" and (call.bc & 0xFF) == 2:
+            phase = "sized"
+        elif call.name == "RENAME":
+            check(
+                phase == "closed_verify",
+                "RENAME ran before VCLOSE → CHMOD → size+CRC verify → VCLOSE",
+            )
+            phase = "idle"
+            renames += 1
+    check(renames >= 1, "no successful RENAME to sequence-check")
+
+
 def assert_write_descriptors(result) -> None:
     """Every WRITE must use the fd returned by the live successful OPEN."""
     live_fd = None
@@ -299,8 +340,9 @@ def case_fresh_install(
     seeks = [c for c in result.named("LSEEK") if (c.bc & 0xFF) == 2]
     check(
         len(seeks) >= 3,
-        "post-write verify must bind length with LSEEK_END",
+        "replace-temp verify must bind length with LSEEK_END",
     )
+    assert_replace_verified_before_rename(result)
 
     check(
         result.file(TEMP_NAME) is None
@@ -411,6 +453,7 @@ def case_update_in_place(
     result = run_installer(installer, files, start_slot=SOURCE_SLOT)
     check(result.result_bc == 0, "update run reported failure")
     assert_write_descriptors(result)
+    assert_replace_verified_before_rename(result)
     for name in (LAUNCHER, DATA_NAME, MARKER):
         opened = [
             c
@@ -480,13 +523,56 @@ def case_silent_write_corruption_stops_before_marker(
     )
     check(result.result_bc == 1, "silently corrupted final bytes were accepted")
     check(
-        len([c for c in result.named("RENAME") if not c.failed]) == 2,
-        "the transaction marker was renamed after a corrupt payload",
+        len([c for c in result.named("RENAME") if not c.failed]) == 1,
+        "a corrupt replace temporary was renamed over the destination",
     )
     installed = result.file(DATA_NAME)
     check(
-        installed is not None and installed.data != payload,
-        "the corruption fault did not alter the installed payload",
+        installed is not None and installed.data == b"stale",
+        "OLD destination was replaced before the corrupt temporary was rejected",
+    )
+
+
+def case_rename_failure_keeps_destination(
+    installer: bytes, package: bytes, launcher: bytes, payload: bytes
+) -> None:
+    files = [
+        source(package),
+        MockFile(MARKER, 0, b"SPXV" + bytes(VERSION), capacity=0x20),
+        MockFile(LAUNCHER, 0, b"stale", capacity=0x0200),
+        MockFile(DATA_NAME, 0, b"stale", capacity=0x0200),
+    ]
+    result = run_installer(
+        installer, files, start_slot=SOURCE_SLOT, faults={"rename": 1}
+    )
+    check(result.result_bc == 1, "a failed RENAME must fail the installer")
+    check(
+        result.file(LAUNCHER) is not None and result.file(LAUNCHER).data == b"stale",
+        "failed RENAME replaced OLD",
+    )
+    leftover = result.file(REPLACE_NAME) or result.file(f"(unlinked){REPLACE_NAME}")
+    check(
+        leftover is None or leftover.name.startswith("(unlinked)"),
+        "a failed RENAME left the replace temporary behind",
+    )
+
+
+def case_short_write_is_completed(
+    installer: bytes, package: bytes, launcher: bytes, payload: bytes
+) -> None:
+    result = run_installer(
+        installer, [source(package)], start_slot=SOURCE_SLOT, faults={"short": 1}
+    )
+    check(result.result_bc == 0, "a short WRITE must be completed by write_exact")
+    shorts = [
+        c
+        for c in result.named("WRITE")
+        if not c.failed and c.out_bc and c.out_bc < c.bc
+    ]
+    check(shorts, "short-write fault was not exercised")
+    check(
+        result.file(DATA_NAME) is not None and result.file(DATA_NAME).data == payload,
+        "short WRITE left an incomplete destination",
     )
 
 
@@ -757,9 +843,13 @@ def case_runtime_reserves_only_exact_boot_name(package: bytes) -> None:
     for name, accepted in (
         ("boot.zx", False),
         ("BOOT.ZX", False),
+        ("SPXI.TMP", False),
+        ("spxi.tmp", False),
+        (TEMP_NAME, False),
         ("A.ZX", True),
         ("1GAME", True),
         ("BOOT.ZXY", True),
+        ("SPXI.TMX", True),
     ):
         candidate = bytearray(package)
         encoded = name.encode("ascii")
@@ -793,6 +883,8 @@ def main() -> int:
     case_silent_write_corruption_stops_before_marker(
         installer, package, launcher, payload
     )
+    case_rename_failure_keeps_destination(installer, package, launcher, payload)
+    case_short_write_is_completed(installer, package, launcher, payload)
     case_write_failure(installer, package)
     case_read_failure(installer, package)
     case_rollback_unlink_failure(installer, package)

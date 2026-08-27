@@ -43,6 +43,8 @@ class InstallerPackageTests(unittest.TestCase):
     def test_rejects_unsafe_or_ambiguous_entries(self) -> None:
         cases = [
             [package.InputEntry("LOAD", "boot.zx", b"x", package.FLAG_LAUNCHER)],
+            [package.InputEntry("LOAD", "SPXI.TMP", b"x", package.FLAG_LAUNCHER)],
+            [package.InputEntry("LOAD", "spxi.tmp", b"x", package.FLAG_LAUNCHER)],
             [package.InputEntry("LOAD", "/CFG/X", b"x", package.FLAG_LAUNCHER)],
             [package.InputEntry("LOAD", "BAD:NAME", b"x", package.FLAG_LAUNCHER)],
             [package.InputEntry("LOAD", 'BAD"NAME', b"x", package.FLAG_LAUNCHER)],

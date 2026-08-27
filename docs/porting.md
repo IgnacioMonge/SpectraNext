@@ -375,11 +375,12 @@ the network after its first XFS operation:
 1. read and close one complete, integrity-checked package from the network;
 2. write that package to an uncommitted product temporary on XFS;
 3. seek, read, expand and CRC-check each entry locally, then write it to a
-   distinct replace temporary, close, commit that temporary once, and `RENAME`
-   it over the final path (existing destination included; Q13). Do not
-   `O_TRUNC` the final path. Reopen the final path and verify exact size with
-   `LSEEK_END` plus a CRC of that many bytes; never probe EOF with an extra
-   `READ` (carry on hardware, Q11);
+   distinct reserved replace temporary (`SPXI.TMP`), close, commit that
+   temporary once, and verify its exact size (`LSEEK_END` DEHL, high word
+   zero) plus CRC **before** `RENAME` over the final path (existing
+   destination included; Q13). Do not `O_TRUNC` the final path and never
+   probe EOF with an extra `READ` (carry on hardware, Q11). `SPXI.TMP` is
+   reserved and must not appear as a package entry;
 4. unlink the package temporary on success or failure, and unlink a leftover
    replace temporary on failure before rename.
 

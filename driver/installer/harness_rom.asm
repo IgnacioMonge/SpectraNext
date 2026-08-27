@@ -24,11 +24,14 @@
 defc CUR_SLOT     = $3F6F
 defc MOUNT_FLAGS  = $3F97
 
-; The journal normally owns $1000..$1FFF. A paging run needs that span as the
-; real Page A window, so it uses the shorter journal below the mock's own code
-; and asserts on the file table, CRCs and allocator state instead.
+; The journal normally owns $1000..$23FF (preloads start at $2400). A paging
+; run needs $1000..$1FFF as the real Page A window, so it uses the shorter
+; journal below the mock's own code and asserts on the file table, CRCs and
+; allocator state instead.
 defc LOG_BASE     = $1000
-defc LOG_END      = $2000
+; Preloads start at $2400. Verify-before-rename plus the up-to-date probe
+; overflow a 4K journal on a 3-entry update.
+defc LOG_END      = $2400
 defc LOG_PAGED_BASE = $0900
 defc LOG_PAGED_END  = $0F00
 defc LOG_STRIDE   = 48
@@ -671,9 +674,19 @@ do_write:
 do_write_faults:
     ld hl,fault_write
     call fault_hit
-    jr nc,do_write_start
+    jr nc,do_write_short
     ld bc,0
     jp finish_err
+do_write_short:
+    ld hl,fault_short
+    call fault_hit
+    jr nc,do_write_start
+    ld bc,(sv_bc)
+    ld a,b
+    or c
+    jr z,do_write_start
+    ld bc,1
+    ld (sv_bc),bc
 do_write_start:
     ld a,(sv_a)
     call find_fd
@@ -724,6 +737,7 @@ do_write_go:
     jr c,do_write_done
     ld (iy+26),l
     ld (iy+27),h
+    jr do_write_done
 do_write_sink:
     ; A sink keeps its preloaded readable image: only the running length and
     ; CRC of the candidate's byte stream are recorded.
@@ -1303,55 +1317,6 @@ page_record:
     pop bc
     ret
 
-page_stash:
-    ld hl,PAGE_WINDOW
-    ld de,PAGE_SHADOW
-    ld bc,PAGE_SIZE
-    ldir
-    ret
-
-; A never-mapped page holds whatever the cartridge left there.
-page_poison:
-    ld hl,PAGE_WINDOW
-    ld de,PAGE_WINDOW+1
-    ld bc,PAGE_SIZE-1
-    ld (hl),$FF
-    ldir
-    ret
-
-page_exchange:
-    ld hl,PAGE_WINDOW
-    ld de,PAGE_SHADOW
-    ld bc,PAGE_SIZE
-page_exchange_byte:
-    ld a,(de)
-    push af
-    ld a,(hl)
-    ld (de),a
-    pop af
-    ld (hl),a
-    inc hl
-    inc de
-    dec bc
-    ld a,b
-    or c
-    jr nz,page_exchange_byte
-    ret
-stub_rename:
-    ld (log_id_store),a
-    ld a,ID_RENAME
-    ld (log_id),a
-    ld a,(log_id_store)
-    call log_enter
-    jp do_rename
-stub_unsupported:
-    ld (log_id_store),a
-    ld a,ID_UNSUPPORTED
-    ld (log_id),a
-    ld a,(log_id_store)
-    call log_enter
-    jp do_unsupported
-
 ; ------------------------------------------------------------------ vars
     defs $0F00 - ASMPC
 log_id:        defb 0
@@ -1373,6 +1338,8 @@ fault_close:   defb 0
 fault_closedir:defb 0
 fault_unlink:  defb 0
 fault_chmod:   defb 0
+fault_rename:  defb 0
+fault_short:   defb 0
 log_ptr:       defw 0
 log_last:      defw 0
 log_res_ptr:   defw 0
@@ -1418,6 +1385,8 @@ defc harness_fault_close = fault_close
 defc harness_fault_closedir = fault_closedir
 defc harness_fault_unlink = fault_unlink
 defc harness_fault_chmod = fault_chmod
+defc harness_fault_rename = fault_rename
+defc harness_fault_short = fault_short
 defc harness_page_fault = page_fault
 defc harness_paging_mode = paging_mode
 defc harness_phase_fault = phase_fault
@@ -1427,10 +1396,14 @@ defc harness_page_table = page_table
 defc harness_file_crc = file_crc
 defc harness_file_written = file_written
 
-; Lives above the paging journal window $0900..$0EFF.
+; Lives above the paging journal window $0900..$0EFF and below the
+; non-paging journal at $1000.
 ; HL = source, DE = destination. Existing dest takes the source content
 ; (Q13 overwrite). Missing dest is a name change. Source is unlinked.
 do_rename:
+    ld hl,fault_rename
+    call fault_hit
+    jp c,finish_err
     ld hl,(sv_hl)
     call find_file
     jp c,finish_err
@@ -1496,6 +1469,57 @@ do_rename_pad:
     jp stub_unsupported           ; $3EE1 GETCWD
     jp stub_rename                ; $3EE4 RENAME
     jp stub_setmountpoint         ; $3EE7 SETMOUNTPOINT
+
+; $3EEA..$3FF8 sits between SETMOUNTPOINT and PAGEIN. Split-package tails
+; occupy $3000..$3E5C, and both journals plus Page A occupy $0900..$23FF.
+page_stash:
+    ld hl,PAGE_WINDOW
+    ld de,PAGE_SHADOW
+    ld bc,PAGE_SIZE
+    ldir
+    ret
+
+; A never-mapped page holds whatever the cartridge left there.
+page_poison:
+    ld hl,PAGE_WINDOW
+    ld de,PAGE_WINDOW+1
+    ld bc,PAGE_SIZE-1
+    ld (hl),$FF
+    ldir
+    ret
+
+page_exchange:
+    ld hl,PAGE_WINDOW
+    ld de,PAGE_SHADOW
+    ld bc,PAGE_SIZE
+page_exchange_byte:
+    ld a,(de)
+    push af
+    ld a,(hl)
+    ld (de),a
+    pop af
+    ld (hl),a
+    inc hl
+    inc de
+    dec bc
+    ld a,b
+    or c
+    jr nz,page_exchange_byte
+    ret
+stub_rename:
+    ld (log_id_store),a
+    ld a,ID_RENAME
+    ld (log_id),a
+    ld a,(log_id_store)
+    call log_enter
+    jp do_rename
+stub_unsupported:
+    ld (log_id_store),a
+    ld a,ID_UNSUPPORTED
+    ld (log_id),a
+    ld a,(log_id_store)
+    call log_enter
+    jp do_unsupported
 
     defs $3FF9 - ASMPC
     ret                           ; $3FF9 PAGEIN
