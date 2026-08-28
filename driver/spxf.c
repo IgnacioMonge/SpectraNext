@@ -206,63 +206,6 @@ int16_t spxf_commit(const char *path) SPXN_FASTCALL
     return SPXN_OK;
 }
 
-static uint8_t same_cstr(const char *left, const char *right)
-{
-    while (*left == *right) {
-        if (*left == '\0') return 1u;
-        ++left;
-        ++right;
-    }
-    return 0u;
-}
-
-int16_t spxf_replace_atomic(const char *target, const char *temp,
-                            const void *buf, uint16_t len) SPXN_CALLEE
-{
-    const uint8_t *bytes;
-    int16_t fd;
-    int16_t n;
-    int16_t rc;
-    uint16_t done;
-
-    if (!target || !temp || same_cstr(target, temp)) return SPXN_EINVAL;
-    if (len > SPXN_MAX_IO_SIZE) return SPXN_EINVAL;
-    if (len != 0u && !buf) return SPXN_EINVAL;
-
-    bytes = (const uint8_t *)buf;
-    spxn_rom_error_clear();
-    rc = spxf_unlink(temp);
-    if (rc != SPXN_OK && spxn_rom_error() != ROM_ERR_ENOENT) return rc;
-
-    fd = spxf_open(temp, SPXF_WRONLY | SPXF_CREAT | SPXF_TRUNC, 0);
-    if (fd < 0) return fd;
-
-    done = 0u;
-    while (done < len) {
-        n = spxf_write((uint8_t)fd, bytes + done, (uint16_t)(len - done));
-        if (n <= 0) {
-            (void)spxf_close((uint8_t)fd);
-            (void)spxf_unlink(temp);
-            return n < 0 ? n : SPXN_EPROTO;
-        }
-        done = (uint16_t)(done + (uint16_t)n);
-    }
-
-    rc = spxf_close((uint8_t)fd);
-    if (rc != SPXN_OK) {
-        (void)spxf_unlink(temp);
-        return rc;
-    }
-
-    rc = spxf_commit(temp);
-    if (rc != SPXN_OK) {
-        (void)spxf_unlink(temp);
-        return rc;
-    }
-
-    return spxf_rename(temp, target);
-}
-
 #ifdef SPXF_ENABLE_STAT
 int16_t spxf_stat(const char *path, struct spxf_stat *out,
                   uint8_t *raw) SPXN_CALLEE

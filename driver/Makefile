@@ -35,6 +35,10 @@ Z80_CHECK_BASE := $(BUILD)/z80-surface-check
 Z80_CHECK := $(Z80_CHECK_BASE)_CODE.bin
 Z80_TIME_CHECK_BASE := $(BUILD)/z80-time-check
 Z80_TIME_CHECK := $(Z80_TIME_CHECK_BASE)_CODE.bin
+Z80_ATOMIC_CHECK_BASE := $(BUILD)/z80-atomic-check
+Z80_ATOMIC_CHECK := $(Z80_ATOMIC_CHECK_BASE)_CODE.bin
+Z80_ATOMIC_BASELINE_BASE := $(BUILD)/z80-atomic-baseline
+Z80_ATOMIC_BASELINE := $(Z80_ATOMIC_BASELINE_BASE)_CODE.bin
 
 ifeq ($(OS),Windows_NT)
 PYTHON   ?= python
@@ -117,7 +121,7 @@ xfs-adapter-proof: check $(XFS_ADAPTER_TAP)
 
 adapter-check: $(ADAPTER_CHECK)
 
-z80-check: $(Z80_CHECK) $(Z80_TIME_CHECK)
+z80-check: $(Z80_CHECK) $(Z80_TIME_CHECK) $(Z80_ATOMIC_CHECK)
 
 installer-check:
 	@cd .. && $(PYTHON) -m unittest tools.tests.test_installer_package tools.tests.test_spectrum_screen tools.tests.test_build_installer
@@ -232,19 +236,25 @@ $(ADAPTER_CHECK): spxn_rom.asm adapters/xfs_compat.asm tests/check_adapter_artif
 	@$(PYTHON) tests/test_xfs_adapter_harness.py
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ADAPTER_CHECK)'); print(p, p.stat().st_size, 'bytes')"
 
-$(Z80_CHECK): Makefile spxn.c spxresolve.c spxn_stream.c spxudp.c spxtime.c spxf.c spxmount.c spxinfo.c spxtls.c spxengine.c spxn_rom.asm spxmount_rom.asm tests/z80_surface_check.c tests/check_mount_artifact.py spxn.h spxn_internal.h spxn_stream.h spxudp.h spxtime.h spxf.h spxmount.h spxmount_rom.h spxinfo.h spxtls.h spxengine.h spxn_rom.h | $(BUILD)
-	$(CC) $(CFLAGS) spxn.c spxresolve.c spxn_stream.c spxudp.c spxtime.c spxf.c spxmount.c spxinfo.c spxtls.c spxengine.c tests/z80_surface_check.c spxn_rom.asm spxmount_rom.asm -o $(Z80_CHECK_BASE)
+$(Z80_CHECK): Makefile spxn.c spxresolve.c spxn_stream.c spxudp.c spxtime.c spxf.c spxf_replace.c spxmount.c spxinfo.c spxtls.c spxengine.c spxn_rom.asm spxmount_rom.asm tests/z80_surface_check.c tests/check_mount_artifact.py spxn.h spxn_internal.h spxn_stream.h spxudp.h spxtime.h spxf.h spxmount.h spxmount_rom.h spxinfo.h spxtls.h spxengine.h spxn_rom.h | $(BUILD)
+	$(CC) $(CFLAGS) spxn.c spxresolve.c spxn_stream.c spxudp.c spxtime.c spxf.c spxf_replace.c spxmount.c spxinfo.c spxtls.c spxengine.c tests/z80_surface_check.c spxn_rom.asm spxmount_rom.asm -o $(Z80_CHECK_BASE)
 	@$(PYTHON) tests/check_mount_artifact.py --map $(Z80_CHECK_BASE).map --bin $(Z80_CHECK)
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(Z80_CHECK_BASE).map').read_text(encoding='utf-8', errors='replace'); assert '_spxn_rom_dump' not in t and '_spxn_rom_probe' not in t, 'proof ROM diagnostics leaked into product surface'; assert '_spxf_rename' in t and '_spxf_replace_atomic' in t, 'RENAME/replace-atomic missing from target surface'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(Z80_CHECK)'); print(p, p.stat().st_size, 'bytes')"
+
+$(Z80_ATOMIC_CHECK): Makefile spxf_replace.c spxf.h spxn.h spxn_rom.h spxn_rom.asm tests/z80_atomic_check.c tests/check_atomic_artifact.py | $(BUILD)
+	$(CC) $(CFLAGS) spxf_replace.c tests/z80_atomic_check.c spxn_rom.asm -o $(Z80_ATOMIC_CHECK_BASE)
+	$(CC) $(CFLAGS) -DSPXF_ATOMIC_BASELINE tests/z80_atomic_check.c spxn_rom.asm -o $(Z80_ATOMIC_BASELINE_BASE)
+	@$(PYTHON) tests/check_atomic_artifact.py --atomic-map $(Z80_ATOMIC_CHECK_BASE).map --baseline-map $(Z80_ATOMIC_BASELINE_BASE).map
+	@$(PYTHON) -c "from pathlib import Path; p=Path('$(Z80_ATOMIC_CHECK)'); print(p, p.stat().st_size, 'bytes')"
 
 $(Z80_TIME_CHECK): Makefile spxresolve.c spxudp.c spxtime.c spxn_rom.asm tests/z80_time_check.c spxn.h spxudp.h spxtime.h spxn_rom.h | $(BUILD)
 	$(CC) $(CFLAGS) spxresolve.c spxudp.c spxtime.c tests/z80_time_check.c spxn_rom.asm -o $(Z80_TIME_CHECK_BASE)
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(Z80_TIME_CHECK_BASE).map').read_text(encoding='utf-8', errors='replace'); forbidden=('_spxn_connect','_spxn_listen','_spxn_accept','_spxn_send','_spxn_recv','_spxmount_mount','_spxmount_unmount','_spxinfo_read','_spxtls_connect','_spxengine_call'); assert not any(s in t for s in forbidden), 'unselected TCP/mount/info/TLS/engine code leaked into time-only surface'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(Z80_TIME_CHECK)'); print(p, p.stat().st_size, 'bytes')"
 
-$(TEST_FS): spxf.c tests/test_spxf.c tests/fake_rom.c spxf.h spxn_rom.h tests/fake_rom.h | $(BUILD)
-	$(HOSTCC) $(HOSTFLAGS) -DSPXF_ENABLE_STAT spxf.c tests/test_spxf.c tests/fake_rom.c -o $@
+$(TEST_FS): spxf.c spxf_replace.c tests/test_spxf.c tests/fake_rom.c spxf.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) -DSPXF_ENABLE_STAT spxf.c spxf_replace.c tests/test_spxf.c tests/fake_rom.c -o $@
 
 $(TEST_MOUNT): spxmount.c tests/test_spxmount.c tests/fake_rom.c spxmount.h spxmount_rom.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxmount.c tests/test_spxmount.c tests/fake_rom.c -o $@

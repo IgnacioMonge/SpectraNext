@@ -207,12 +207,16 @@ see `status.md`.
 
 ## Ours
 
-`driver/spxf.c` implements this surface: slot selection, open, read, write,
-32-bit seek, close, unlink, mkdir, rmdir, rename, commit,
-`spxf_replace_atomic()`, stat and directory iteration,
-plus a
+`driver/spxf.c` implements the general surface: slot selection, open, read,
+write, 32-bit seek, close, unlink, mkdir, rmdir, rename, commit, stat and
+directory iteration, plus a
 combined file/dir handle count so a fifth open is refused here rather than by
 the ROM, and `spxf_close_all()` for a clean exit.
+`driver/spxf_replace.c` implements `spxf_replace_atomic()` as a standalone
+translation unit over the shared ROM trampoline. An atomic-only consumer links
+that file and `spxn_rom.asm`; it does not pull `spxf.c`, its handle state, or
+any unrelated public `spxf_*` function. The guarded `sdcc_iy` composition adds
+486 bytes CODE and 0 bytes BSS over the same empty ROM-bridge baseline.
 Host tests assert on the registers, because a shim that passes the buffer
 in DE to `WRITE` compiles and looks right.
 

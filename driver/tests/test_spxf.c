@@ -615,6 +615,24 @@ static void test_replace_atomic_short_writes(void)
     assert(fake_rom_drained());
 }
 
+static void test_replace_atomic_zero_write_is_protocol_failure(void)
+{
+    static const char dst[] = "/APP.CFG";
+    static const char tmp[] = "/APP.CFG~";
+    static const uint8_t payload[] = { 'A', 'B', 'C' };
+
+    reset();
+    expect_unlink(tmp, 1);
+    expect_open_temp(tmp, 2);
+    expect_write(2, payload, sizeof payload, 0);
+    expect_close(2, 0);
+    expect_unlink(tmp, 0);
+    assert(spxf_replace_atomic(dst, tmp, payload, sizeof payload) ==
+           SPXN_EPROTO);
+    assert(spxf_open_count() == 0);
+    assert(fake_rom_drained());
+}
+
 static void test_replace_atomic_errors_cleanup_and_restart(void)
 {
     static const char dst[] = "/APP.CFG";
@@ -779,6 +797,7 @@ int main(void)
     test_commit_uses_the_flag();
     test_replace_atomic_order_and_registers();
     test_replace_atomic_short_writes();
+    test_replace_atomic_zero_write_is_protocol_failure();
     test_replace_atomic_errors_cleanup_and_restart();
     test_failed_open_takes_no_slot();
     test_directory_calls_use_directory_close();

@@ -100,10 +100,12 @@ Sources, by selection:
 
 `spxf.c` is the product-neutral native VFS API for new consumers. The compact
 compatibility adapter calls the same ROM bridge directly to preserve an
-established consumer's globals, overlay ABI and size. Both
-implementations live here: `spxf.c` has scripted-ROM host tests, and the
-compatibility adapter has an isolated assembly/link gate.
-`spxf_replace_atomic()` writes and commits a caller-owned temp, then
+established consumer's globals, overlay ABI and size. `spxf_replace.c` is the
+standalone native atomic-replace unit: an atomic-only consumer links it with
+`spxn_rom.asm` without pulling `spxf.c`. Scripted-ROM host tests bind the same
+public contract, and a dedicated `sdcc_iy` map gate rejects every unrelated
+`spxf_*` symbol. Its measured incremental cost is 486 bytes CODE and 0 bytes
+BSS. `spxf_replace_atomic()` writes and commits a caller-owned temp, then
 renames it over the existing target so `OLD` is not truncated first. The
 compact `esx_freplace` path is unchanged.
 
@@ -463,7 +465,8 @@ driver/
   spxn_stream.c   bounded TCP send completion
   spxudp.c        caller-owned UDP transport
   spxtime.c       reusable SNTP-to-UTC service
-  spxf.h spxf.c   storage backend (docs/storage.md)
+  spxf.h spxf.c   general storage backend (docs/storage.md)
+  spxf_replace.c  standalone native atomic replace
   spxmount.c      optional mount/unmount API
   spxmount_rom.asm  IX-argument MOUNT bridge, linked only with spxmount
   spxinfo.c       optional raw controller identity/debug API
@@ -650,8 +653,11 @@ authorization for that tree:
 3. Link `spxudp.c` and `spxtime.c` where the product needs the portable SNTP
    service. They use the resident `spxresolve.c`; a standalone time-only
    consumer instead links all three without the TCP state machine.
-4. Use `spxf.c` for a native VFS seam, or the driver-owned
-   `adapters/xfs_compat.asm` for an established compact `esx_*` ABI.
+4. Use `spxf.c` for the general native VFS seam,
+   `spxf_replace.c` plus `spxn_rom.asm` for an atomic-only native seam, or the
+   driver-owned `adapters/xfs_compat.asm` for an established compact `esx_*`
+   ABI. Link both C units when the general seam also calls
+   `spxf_replace_atomic()`.
 5. Reject both invalid network/storage half-selections at parse time.
 6. Keep `transport/link.h` unchanged. If a symbol cannot be honoured,
    it returns the existing failure code — the header does not grow a
