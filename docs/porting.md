@@ -491,12 +491,27 @@ without renaming its local product launcher, and generates:
 
 - `index.txt`, with official `type=file name=... size=...` entries;
 - `package.json`, with resource/version/minimum-firmware plus SHA-256 and size
-  for every payload file.
+  for every payload file;
+- `index.html` and `.nojekyll`, host-root extras so GitHub Pages returns HTTP
+  200 for the directory URL. They are not HTTP-filesystem listing entries and
+  are not installed by the SPXI package.
 
-Upload that directory byte-for-byte over HTTPS and verify `index.txt`,
-`boot.zx` and `package.json` in a desktop browser before submitting its root
-URL. The staging tool does not publish, overwrite an existing output directory
-or invent a product installer; those remain explicit release actions.
+Upload that directory byte-for-byte over HTTPS. The **canonical URL** is the
+HTTPS directory root with a trailing slash. Verify that root itself returns
+HTTP 200 in a desktop browser, then `index.txt`, `boot.zx` and `package.json`,
+before submitting that canonical root at
+`spectranext.net/submit-resource.html`. GitHub Pages 404s a directory URL
+without `index.html`; the cartridge mounts that URL and maps 404 to ENOENT
+(`No such file or directory`) even when `boot.zx` exists. Hardware 2026-08-28:
+GitHub Pages HTTPS mount **PASS** after the directory root returned 200 HTML.
+
+An optional **typing alias** may wrap the canonical root for Spectrum
+keyboard entry. It must be HTTPS and must preserve path suffixes by redirect
+(`alias/boot.zx` → `canonical/boot.zx`). TinyURL is the documented class;
+`is.gd` is not. Do not submit the alias to the Resource Index: the Index and
+production `%mount` use the canonical root only. The staging tool does not
+publish, overwrite an existing output directory or invent a product installer;
+those remain explicit release actions.
 
 #### Reusable installer compilation
 
@@ -512,8 +527,9 @@ tools/dev installer packaging/spectranext/installer.json public-resource \
 
 On Windows PowerShell use `tools\dev.cmd`. The output is already the flat
 publishable resource: reserved remote `boot.zx`, product-named installer code,
-`SPXI v1` package, compiled `.SCR`, `package.json` and `index.txt`. The preview
-is a local review artifact and is not added to the resource.
+`SPXI v1` package, compiled `.SCR`, `package.json`, `index.txt`, plus host-root
+`index.html` and `.nojekyll`. The preview is a local review artifact and is not
+added to the resource.
 
 Before installer work starts, obtain the artwork, whether installer information
 belongs at `top` or `bottom`, any character-row offset, and the bar/text palettes.
@@ -728,8 +744,9 @@ A tree is ready for a Spectranext build when all of these are true:
 - [ ] Published `boot.zx` remains remote; the slot-0 loader is product-named
 - [ ] Resource staging generates `index.txt` and a versioned, hashed
       `package.json` from the exact hardware-tested artifacts
-- [ ] The published HTTPS root serves `boot.zx`, `index.txt` and
-      `package.json`, then is submitted through the official Resource Index form
+- [ ] The published HTTPS root itself returns HTTP 200, serves `boot.zx`,
+      `index.txt` and `package.json`, then is submitted through the official
+      Resource Index form (canonical URL, not a typing alias)
 - [ ] Resource and USB installs produce the same slot-0 layout and preserve
       `/CFG/APP.CFG` during updates
 - [ ] No absolute-time requirement, or a fallback exists

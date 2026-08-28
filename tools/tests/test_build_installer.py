@@ -91,6 +91,8 @@ class BuildInstallerTests(unittest.TestCase):
                     "DEMO.SCR",
                     "package.json",
                     "index.txt",
+                    "index.html",
+                    ".nojekyll",
                 },
             )
             package = (output / "DEMO.PKG").read_bytes()
@@ -184,9 +186,7 @@ class BuildInstallerTests(unittest.TestCase):
             self.assertIn("defc STATUS_UI_ATTR = $47", config)
             data["screen"]["bar_palette"] = "invalid"
             manifest.write_text(json.dumps(data), encoding="utf-8")
-            with self.assertRaisesRegex(
-                build_installer.BuildError, "ink.*paper.*ZX"
-            ):
+            with self.assertRaisesRegex(build_installer.BuildError, "ink.*paper.*ZX"):
                 build_installer.validate_inputs(manifest)
 
     def test_legacy_palette_still_applies_to_bar_and_text(self) -> None:
@@ -215,14 +215,14 @@ class BuildInstallerTests(unittest.TestCase):
 
     def test_force_install_is_an_explicit_development_build_option(self) -> None:
         normal = build_installer._config_text(b"package", "bottom")
-        forced = build_installer._config_text(
-            b"package", "bottom", force_install=True
-        )
+        forced = build_installer._config_text(b"package", "bottom", force_install=True)
 
         self.assertIn("defc INSTALL_FORCE_INSTALL = 0", normal)
         self.assertIn("defc INSTALL_FORCE_INSTALL = 1", forced)
 
-    def test_remote_boot_keeps_failure_stop_before_post_install_black_clear(self) -> None:
+    def test_remote_boot_keeps_failure_stop_before_post_install_black_clear(
+        self,
+    ) -> None:
         lines = self.basic_lines(
             build_installer.build_remote_boot(
                 "DEMO", "DEMO.INS", "DEMO.SCR", "DEMO.tap"
@@ -266,7 +266,9 @@ class BuildInstallerTests(unittest.TestCase):
             1,
         )
 
-    def test_local_launcher_starts_black_then_selects_slot_and_launches_tape(self) -> None:
+    def test_local_launcher_starts_black_then_selects_slot_and_launches_tape(
+        self,
+    ) -> None:
         lines = self.basic_lines(
             build_installer.build_local_launcher("DEMO", "DEMO.tap")
         )
@@ -302,10 +304,7 @@ class BuildInstallerTests(unittest.TestCase):
             installed = {entry.name: entry.data for entry in inputs.entries}
             self.assertNotIn("DEMO.tap", installed)
             self.assertEqual(installed["DEMO.BIN"], code)
-            statements = [
-                body
-                for _, body in self.basic_lines(installed["DEMO.ZX"])
-            ]
+            statements = [body for _, body in self.basic_lines(installed["DEMO.ZX"])]
             self.assertNotIn(b'%tapein "DEMO.tap"', statements)
             self.assertIn(
                 b'%aload "DEMO.BIN" '

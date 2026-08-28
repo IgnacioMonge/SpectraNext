@@ -183,9 +183,13 @@ Contrato visual:
 - el panel no reserva ni borra el resto de filas de la imagen.
 
 El compilador emite `boot.zx`, launcher local, paquete SPXI, pantalla,
-`package.json` e `index.txt`. Valida nombres, cardinalidad del launcher y del
-marcador de versión, offsets, tamaños, CRC y límites conjuntos de RAM y SRAM.
-La pantalla nunca se usa como staging del paquete.
+`package.json`, `index.txt`, `index.html` y `.nojekyll`. Valida nombres,
+cardinalidad del launcher y del marcador de versión, offsets, tamaños, CRC y
+límites conjuntos de RAM y SRAM. `index.html` es un extra de host para que
+GitHub Pages no 404 la raíz HTTPS que monta el cartucho; no entra en
+`index.txt` ni en el paquete SPXI. La pantalla nunca se usa como staging del
+paquete. La URL canónica es la raíz HTTPS con barra final; un acortador solo
+es alias de tecleo y no se envía al Resource Index.
 
 El recurso publicado vive en slot 2 de solo lectura. El programa instalado y
 su estado viven en slot 0. `boot.zx` es remoto y reservado; no se instala como

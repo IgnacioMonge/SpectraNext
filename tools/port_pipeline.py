@@ -496,9 +496,8 @@ def validate_seam(spec: PortSpec) -> list[str]:
         ) or not candidate.is_file():
             continue
         text = candidate.read_text(encoding="utf-8", errors="replace").casefold()
-        direct_fusex = (
-            DIRECT_FUSEX_RE.search(text) is not None
-            or ("--auto-load" in text and "--tape" in text)
+        direct_fusex = DIRECT_FUSEX_RE.search(text) is not None or (
+            "--auto-load" in text and "--tape" in text
         )
         if direct_fusex:
             raise PortError(
@@ -540,6 +539,8 @@ def validate_resource_identity(spec: PortSpec, output: Path | None = None) -> No
         f"{stem}.SCR",
         "package.json",
         "index.txt",
+        "index.html",
+        ".nojekyll",
     }
     actual_names = {path.name for path in output.iterdir() if path.is_file()}
     if actual_names != names:
@@ -560,18 +561,32 @@ def validate_resource_identity(spec: PortSpec, output: Path | None = None) -> No
         or public.get("minimum_firmware") != inputs.manifest["minimum_firmware"]
         or not isinstance(public.get("files"), list)
     ):
-        raise PortError("generated package.json does not match current installer metadata")
+        raise PortError(
+            "generated package.json does not match current installer metadata"
+        )
 
-    expected_public_names = names - {"package.json", "index.txt"}
+    expected_public_names = names - {
+        "package.json",
+        "index.txt",
+        "index.html",
+        ".nojekyll",
+    }
     listed: set[str] = set()
     for item in public["files"]:
         if not isinstance(item, dict) or set(item) != {"name", "size", "sha256"}:
             raise PortError("generated package.json has an invalid file record")
         name = item["name"]
-        if not isinstance(name, str) or name not in expected_public_names or name in listed:
+        if (
+            not isinstance(name, str)
+            or name not in expected_public_names
+            or name in listed
+        ):
             raise PortError("generated package.json has an unexpected file name")
         data = (output / name).read_bytes()
-        if item["size"] != len(data) or item["sha256"] != hashlib.sha256(data).hexdigest():
+        if (
+            item["size"] != len(data)
+            or item["sha256"] != hashlib.sha256(data).hexdigest()
+        ):
             raise PortError(f"generated resource hash mismatch: {name}")
         listed.add(name)
     if listed != expected_public_names:
@@ -595,14 +610,15 @@ def validate_resource_identity(spec: PortSpec, output: Path | None = None) -> No
         (entry.role, entry.name, entry.data, entry.flags) for entry in inputs.entries
     )
     if actual_entries != expected_entries or package[8:11] != bytes(inputs.version):
-        raise PortError("generated installer package does not contain current artifacts")
+        raise PortError(
+            "generated installer package does not contain current artifacts"
+        )
 
     expected_index = "".join(
         f"type=file name={item['name']} size={item['size']}\n"
         for item in public["files"]
     ) + (
-        "type=file name=package.json size="
-        f"{(output / 'package.json').stat().st_size}\n"
+        f"type=file name=package.json size={(output / 'package.json').stat().st_size}\n"
     )
     if (output / "index.txt").read_text(encoding="ascii") != expected_index:
         raise PortError("generated index.txt is stale")
@@ -691,9 +707,7 @@ def _validate_gate_commands(
 
 
 def run_gates(spec: PortSpec) -> GateRun:
-    _require_clean_seam(
-        spec, "port run requires a committed, clean product worktree"
-    )
+    _require_clean_seam(spec, "port run requires a committed, clean product worktree")
     results = _expected_gate_commands(spec)
     for record in results:
         if "reused_from" in record:
@@ -793,9 +807,7 @@ def _write_json(path: Path, value: object) -> None:
     path.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
 
 
-def write_gate_report(
-    spec: PortSpec, output: Path, run: GateRun
-) -> None:
+def write_gate_report(spec: PortSpec, output: Path, run: GateRun) -> None:
     output = _inside(spec.repo, output.resolve(), "gate report output")
     _require_clean_seam(
         spec, "gate report requires a clean product worktree after build"
@@ -822,9 +834,7 @@ def write_hardware_template(spec: PortSpec, gate_report: Path, output: Path) -> 
     output = _inside(spec.repo, output.resolve(), "hardware report output")
     gate = _read_report(gate_report, "gate report")
     _validate_gate_identity(spec, gate)
-    _require_clean_seam(
-        spec, "hardware template requires a clean product worktree"
-    )
+    _require_clean_seam(spec, "hardware template requires a clean product worktree")
     report = {
         "schema": SCHEMA,
         "product": spec.product["name"],
@@ -910,17 +920,13 @@ def write_handoff(
         raise PortError("hardware cases are not PASS: " + ", ".join(failed))
     base = spec.repository["base"]
     try:
-        base_upstream = _git(
-            spec, "rev-parse", "--abbrev-ref", f"{base}@{{upstream}}"
-        )
+        base_upstream = _git(spec, "rev-parse", "--abbrev-ref", f"{base}@{{upstream}}")
     except PortError as error:
         raise PortError(
             f"handoff requires integration branch {base!r} to have an upstream"
         ) from error
     if _git(spec, "rev-parse", base_upstream) != _git(spec, "rev-parse", base):
-        raise PortError(
-            f"integration branch {base!r} does not match {base_upstream!r}"
-        )
+        raise PortError(f"integration branch {base!r} does not match {base_upstream!r}")
     upstream = _git(spec, "rev-parse", "--abbrev-ref", "@{upstream}")
     expected_upstream = f"origin/{spec.repository['branch']}"
     if upstream != expected_upstream:

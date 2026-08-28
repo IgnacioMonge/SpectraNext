@@ -552,7 +552,11 @@ python tools/package_resource.py path/to/resource-package.json path/to/public-re
 ```
 
 The destination must be new or empty. Publish its generated `boot.zx`, payload,
-`package.json` and `index.txt` unchanged, verify all three metadata/entry URLs,
-then submit the HTTPS root at
-`https://spectranext.net/submit-resource.html`. A TAP remains media and is not
-directly `%load`-able: the remote `boot.zx` is the community-facing entry point.
+`package.json`, `index.txt` and host-root `index.html` unchanged. Verify that
+the HTTPS **directory root** returns HTTP 200, then `index.txt`, `boot.zx` and
+`package.json`. Submit that canonical root at
+`https://spectranext.net/submit-resource.html`. GitHub Pages requires
+`index.html` at the mounted directory or the cartridge reports ENOENT. An
+optional TinyURL-class path-preserving alias may be used only for typing; do
+not submit it to the Index. A TAP remains media and is not directly
+`%load`-able: the remote `boot.zx` is the community-facing entry point.
