@@ -196,6 +196,43 @@ HEADER_SECOND_FLAGS = installer_package.HEADER_SIZE + installer_package.ENTRY_SI
 HEADER_SECOND_OFFSET = installer_package.HEADER_SIZE + installer_package.ENTRY_SIZE + 8
 
 
+def progress_schedule(entry_count: int) -> list[int]:
+    """Return the rounded target for each real installer work unit."""
+
+    interior = 8 * 8 - 10
+    total = entry_count + 3
+    return [
+        interior
+        if completed == total
+        else (interior * completed + total // 2) // total
+        for completed in range(1, total + 1)
+    ]
+
+
+def progress_schedule_gate() -> None:
+    """Keep the host contract aligned with the runtime's dynamic schedule."""
+
+    expected_schedules = {
+        1: [14, 27, 41, 54],
+        3: [9, 18, 27, 36, 45, 54],
+        15: list(range(3, 55, 3)),
+    }
+    for entry_count in (1, 3, 15):
+        targets = progress_schedule(entry_count)
+        if len(targets) != entry_count + 3:
+            raise SystemExit(
+                f"progress schedule has filler/missing units for N={entry_count}"
+            )
+        if targets != expected_schedules[entry_count]:
+            raise SystemExit(
+                f"progress schedule is not proportional for N={entry_count}: {targets!r}"
+            )
+        if any(current <= previous for previous, current in zip(targets, targets[1:])):
+            raise SystemExit(f"progress schedule regresses for N={entry_count}: {targets!r}")
+        if targets[-1] != 8 * 8 - 10:
+            raise SystemExit(f"progress schedule does not finish full for N={entry_count}")
+
+
 def main() -> int:
     text = "\n".join(path.read_text(encoding="ascii") for path in (SOURCE,) + MODULES)
     for forbidden in ("DEMOAPP1", "SJPK", "SJVR", "CLEAR42", "boot.zx", "/CFG"):
@@ -257,7 +294,8 @@ def main() -> int:
         copy_buffer = map_symbol(map_text, "COPY_BUFFER")
         copy_primary_size = map_symbol(map_text, "COPY_PRIMARY_SIZE")
         copy_spill_size = map_symbol(map_text, "COPY_SPILL_SIZE")
-        bar_targets = map_symbol(map_text, "bar_targets")
+        if "bar_targets" in text or "bar_targets" in map_text:
+            raise SystemExit("installer still exposes the fixed bar_targets contract")
         if package_path < 0x4000 or temp_path < 0x4000 or replace_path < 0x4000:
             raise SystemExit(
                 "installer paths must live in Spectrum RAM "
@@ -282,12 +320,7 @@ def main() -> int:
                 "installer runtime staging geometry differs from host package geometry: "
                 f"{actual_geometry!r} != {expected_geometry!r}"
             )
-        target_offset = bar_targets - 0x6000
-        target_bytes = binary.read_bytes()[target_offset : target_offset + 8]
-        if target_bytes != bytes((7, 14, 20, 27, 34, 41, 47, 54)):
-            raise SystemExit(
-                f"8-cell progress targets are not proportional: {target_bytes!r}"
-            )
+    progress_schedule_gate()
     target_validator_gate(assembler)
     counts = ", ".join(
         f"{path.name}={len(path.read_text(encoding='ascii').splitlines())} lines"

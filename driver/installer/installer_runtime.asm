@@ -157,10 +157,10 @@ installer_install:
     call ui_status
     call remove_temp_checked
     jp c,installer_failed
+    call progress_step
 installer_ready:
     ld hl,status_ready
     call ui_status
-    call progress_complete
     ld bc,0
     ld hl,0
     pop iy

@@ -10,6 +10,28 @@ from tools import build_installer, installer_package, spectrum_screen
 
 
 class BuildInstallerTests(unittest.TestCase):
+    @staticmethod
+    def basic_lines(image: bytes) -> list[tuple[int, bytes]]:
+        """Return tokenized BASIC lines from a generated single-program .ZX."""
+        header_length = int.from_bytes(image[:2], "little")
+        data_block = 2 + header_length
+        data_length = int.from_bytes(image[data_block : data_block + 2], "little")
+        payload_start = data_block + 2
+        payload = image[payload_start : payload_start + data_length - 1]
+        if payload[:1] != b"\xff":
+            raise AssertionError(".ZX data block is not a BASIC program")
+
+        program = payload[1:]
+        lines: list[tuple[int, bytes]] = []
+        offset = 0
+        while offset < len(program):
+            number = int.from_bytes(program[offset : offset + 2], "big")
+            length = int.from_bytes(program[offset + 2 : offset + 4], "little")
+            body = program[offset + 4 : offset + 4 + length]
+            lines.append((number, body[1:-1]))
+            offset += 4 + length
+        return lines
+
     def fixture(self, root: Path) -> Path:
         (root / "VERSION").write_text("1.2.3\n", encoding="ascii")
         (root / "DEMO.tap").write_bytes(b"TAPE" * 32)
@@ -183,6 +205,69 @@ class BuildInstallerTests(unittest.TestCase):
 
         self.assertIn("defc INSTALL_FORCE_INSTALL = 0", normal)
         self.assertIn("defc INSTALL_FORCE_INSTALL = 1", forced)
+
+    def test_remote_boot_keeps_failure_stop_before_post_install_black_clear(self) -> None:
+        lines = self.basic_lines(
+            build_installer.build_remote_boot(
+                "DEMO", "DEMO.INS", "DEMO.SCR", "DEMO.tap"
+            )
+        )
+        statements = [body for _, body in lines]
+        success = (
+            bytes((build_installer.TOKEN_IF,))
+            + b" "
+            + bytes((build_installer.TOKEN_USR,))
+            + b" "
+            + build_installer._zx_integer(build_installer.INSTALLER_ADDR)
+            + b" "
+            + bytes((build_installer.TOKEN_THEN,))
+            + b" "
+            + bytes((build_installer.TOKEN_STOP,))
+        )
+        black = (
+            bytes((build_installer.TOKEN_BORDER,))
+            + b" "
+            + build_installer._zx_integer(0),
+            bytes((build_installer.TOKEN_PAPER,))
+            + b" "
+            + build_installer._zx_integer(0),
+            bytes((build_installer.TOKEN_CLS,)),
+        )
+        launch = (
+            b"%fs " + build_installer._zx_integer(0),
+            b'%tapein "DEMO.tap"',
+            bytes((build_installer.TOKEN_LOAD,)) + b' ""',
+        )
+
+        success_index = statements.index(success)
+        black_index = statements.index(black[0], success_index + 1)
+        self.assertLess(success_index, black_index)
+        self.assertEqual(tuple(statements[black_index : black_index + 3]), black)
+        launch_index = black_index + len(black)
+        self.assertEqual(tuple(statements[launch_index : launch_index + 3]), launch)
+        self.assertEqual(
+            sum(build_installer.TOKEN_CLEAR in statement for statement in statements),
+            1,
+        )
+
+    def test_local_launcher_starts_black_then_selects_slot_and_launches_tape(self) -> None:
+        lines = self.basic_lines(
+            build_installer.build_local_launcher("DEMO", "DEMO.tap")
+        )
+        statements = [body for _, body in lines]
+        expected = (
+            bytes((build_installer.TOKEN_BORDER,))
+            + b" "
+            + build_installer._zx_integer(0),
+            bytes((build_installer.TOKEN_PAPER,))
+            + b" "
+            + build_installer._zx_integer(0),
+            bytes((build_installer.TOKEN_CLS,)),
+            b"%fs " + build_installer._zx_integer(0),
+            b'%tapein "DEMO.tap"',
+            bytes((build_installer.TOKEN_LOAD,)) + b' ""',
+        )
+        self.assertEqual(tuple(statements), expected)
 
 
 if __name__ == "__main__":

@@ -34,6 +34,7 @@ TOKEN_THEN = 0xCB
 TOKEN_STOP = 0xE2
 TOKEN_LOAD = 0xEF
 TOKEN_IF = 0xFA
+TOKEN_CLS = 0xFB
 TOKEN_CLEAR = 0xFD
 TOKEN_PAPER = 0xDA
 TOKEN_BORDER = 0xE7
@@ -103,13 +104,16 @@ def _build_image(program: bytes, internal_name: str) -> bytes:
 
 def build_local_launcher(stem: str, tap_name: str) -> bytes:
     statements = (
+        bytes((TOKEN_BORDER,)) + b" " + _zx_integer(0),
+        bytes((TOKEN_PAPER,)) + b" " + _zx_integer(0),
+        bytes((TOKEN_CLS,)),
         b"%fs " + _zx_integer(0),
         b'%tapein "' + tap_name.encode("ascii") + b'"',
         bytes((TOKEN_LOAD,)) + b' ""',
     )
     program = b"".join(
         _basic_line(number, statement)
-        for number, statement in zip(range(10, 40, 10), statements)
+        for number, statement in zip(range(10, 70, 10), statements)
     )
     return _build_image(program, stem)
 
@@ -142,13 +146,16 @@ def build_remote_boot(
         + bytes((TOKEN_THEN,))
         + b" "
         + bytes((TOKEN_STOP,)),
+        bytes((TOKEN_BORDER,)) + b" " + _zx_integer(0),
+        bytes((TOKEN_PAPER,)) + b" " + _zx_integer(0),
+        bytes((TOKEN_CLS,)),
         b"%fs " + _zx_integer(0),
         b'%tapein "' + tap_name.encode("ascii") + b'"',
         bytes((TOKEN_LOAD,)) + b' ""',
     )
     program = b"".join(
         _basic_line(number, statement)
-        for number, statement in zip(range(10, 100, 10), statements)
+        for number, statement in zip(range(10, 130, 10), statements)
     )
     return _build_image(program, "INSTALL")
 
