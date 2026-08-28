@@ -679,6 +679,9 @@ do_write_faults:
     ld bc,0
     jp finish_err
 do_write_short:
+    ld a,(fault_short)
+    and $C0
+    jp nz,do_write_count_special
     ld hl,fault_short
     call fault_hit
     jr nc,do_write_start
@@ -1445,6 +1448,21 @@ do_rename_pad:
     inc de
     djnz do_rename_pad
 do_rename_done:
+    xor a
+    jp finish_ok
+
+; Fault-only ROM returns for atomic replace: success with zero bytes, or with
+; one byte more than requested. This occupies the last free bytes below the
+; non-paging journal at $1000, keeping live mock code below $0900.
+do_write_count_special:
+    bit 7,a
+    jr nz,do_write_count_zero
+    ld bc,(sv_bc)
+    inc bc
+    jr do_write_count_finish
+do_write_count_zero:
+    ld bc,0
+do_write_count_finish:
     xor a
     jp finish_ok
 

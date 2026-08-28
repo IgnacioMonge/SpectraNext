@@ -465,6 +465,24 @@ the cart or connect USB-C while the Spectrum is powered. Platform-minimum
 firmware `0.9-6fc153a3` is required; stable 0.8 is an unsupported negative
 control.
 
+### Atomic replace proof (Q14)
+
+```
+cd driver
+make atomic-replace-proof
+cd ..
+tools/dev deploy driver/build/atomic-replace-proof.tap --name Q14.tap
+```
+
+Three physical runs of `Q14.tap` with slot 0 mounted as local `xfs://ram/`.
+Do not reuse `/q13-rn-*`. The first boot must print `SETUP PASS 1/3`. Power
+the Spectrum off normally, power it on, and run the same TAP: `ATOMIC PASS 2/3`,
+`TARGET NEW EXACT`, `SOURCE ABSENT`. Power off, power on, and run it again:
+`DURABLE PASS 3/3` and `PASS OBSERVED`. Never pull the cart or connect USB-C
+while the Spectrum is powered. Platform-minimum firmware `0.9-6fc153a3` is
+required. The helper ignores `EIO` `$03` from the initial `UNLINK` of a missing
+`/`-absolute temp; that is the firmware code, not `ENOENT`.
+
 ### TLS/HTTPS proof
 
 The optional TLS client has one live Internet proof:

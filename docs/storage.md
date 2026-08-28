@@ -30,7 +30,11 @@ Relevant `include/errno.inc` values are `$02` `ENOENT`, `$0B` `EEXIST`, `$15`
 `ENAMETOOLONG`, `$21` end-of-directory and `$23` filesystem not mounted. These
 are Spectranet ROM values, not the host C library's errno numbers. A diagnostic
 must snapshot the byte from the call being diagnosed; an older carry byte is
-not evidence about a later call.
+not evidence about a later call. On firmware `0.9-6fc153a3`, `UNLINK` of a
+missing `/`-absolute path returns `EIO` `$03`, not `ENOENT` `$02`; `OPEN` of
+that same missing path is still `ENOENT`. A flash-backed existing path also
+rejects `UNLINK` with `EIO`. `spxf_replace_atomic()` treats both `ENOENT` and
+`EIO` from its initial `UNLINK` as “temp absent”.
 
 | Call | Addr | In | Out (carry clear) |
 | --- | --- | --- | --- |
@@ -212,13 +216,15 @@ write, 32-bit seek, close, unlink, mkdir, rmdir, rename, commit, stat and
 directory iteration, plus a
 combined file/dir handle count so a fifth open is refused here rather than by
 the ROM, and `spxf_close_all()` for a clean exit.
-`driver/spxf_replace.c` implements `spxf_replace_atomic()` as a standalone
-translation unit over the shared ROM trampoline. An atomic-only consumer links
+`driver/spxf_replace.asm` implements `spxf_replace_atomic()` as a standalone
+unit over the shared ROM trampoline. An atomic-only consumer links
 that file and `spxn_rom.asm`; it does not pull `spxf.c`, its handle state, or
 any unrelated public `spxf_*` function. The guarded `sdcc_iy` composition adds
-486 bytes CODE and 0 bytes BSS over the same empty ROM-bridge baseline.
-Host tests assert on the registers, because a shim that passes the buffer
-in DE to `WRITE` compiles and looks right.
+360 bytes CODE and 0 bytes BSS over the same empty ROM-bridge baseline; the ASM
+body is 349 bytes and the complete Z80 surface is 87 bytes smaller than the C
+implementation it replaced. Its executable `z88dk-ticks` harness asserts the
+order, paths and A/BC/DE/HL geometry through the real ROM bridge, because a shim
+that passes the buffer in DE to `WRITE` compiles and looks right.
 
 `spxf_select_slot(slot)` binds `$3EE7` for slots 0–3. Selection is global ROM
 state and is never implicit: call it before each product-controlled batch of
@@ -357,6 +363,18 @@ control. The dest-absent `RENAME` acceptance of 2026-08-20 remains in
 `status.md`. `spxf_replace_atomic()` is the native wrapper of that overwrite
 sequence: create/write/close/commit a distinct temp, then public `RENAME`
 onto the existing target.
+
+Build `driver/build/atomic-replace-proof.tap` with
+`make atomic-replace-proof`. It uses isolated Q14 paths and the public
+`spxf_replace_atomic()` wrapper. Run it three times with a physical power cycle
+between runs: setup commits `OLD` plus its control record; phase 2 performs the
+complete temp/write/close/commit/rename transaction and requires exact `NEW`
+with no temp; phase 3 requires that result to remain durable. A fresh acceptance
+must begin with `SETUP PASS 1/3`; the proof deliberately preserves its evidence.
+The accepted Q14 TAP (`11685` bytes, SHA-256
+`e8589328e98b801a5e1a08cefe44b85fedf509b4c180aa6a9d2faecfe54f93c8`)
+reported `ATOMIC PASS 2/3` / `TARGET NEW EXACT` / `SOURCE ABSENT`, then after a
+physical power cycle `DURABLE PASS 3/3` / `PASS OBSERVED` on 2026-08-28.
 
 Build `driver/build/seek-proof.tap` with `make seek-proof`. It reports the
 post-call `DEHL` value independently from the binding check: success requires

@@ -6,6 +6,9 @@ from pathlib import Path
 import re
 
 
+MAX_CODE_DELTA = 360
+
+
 def symbol(text, name):
     match = re.search(
         r"^%s\s*=\s*\$([0-9A-Fa-f]+)" % re.escape(name), text, re.M
@@ -66,6 +69,11 @@ def main():
     require(code_delta >= 0, "incremental helper CODE is negative")
     require(bss_delta >= 0, "incremental helper BSS is negative")
     require(bss_delta == 0, "incremental helper BSS is nonzero")
+    require(code_delta <= MAX_CODE_DELTA,
+            "incremental helper CODE exceeds accepted backend baseline")
+    for helper in ("___sdcc_enter_ix", "____sdcc_4_push_hlix"):
+        require(helper not in atomic or helper in baseline,
+                "atomic helper pulled compiler runtime symbol " + helper)
     return 0
 
 

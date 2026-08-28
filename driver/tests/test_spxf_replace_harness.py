@@ -1,0 +1,305 @@
+#!/usr/bin/env python3
+"""Execute the atomic-replace contract against the real Z80 ROM bridge."""
+
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "installer"))
+
+from installer_harness import HarnessError, MockFile, run_installer  # noqa: E402
+
+DRIVER = ROOT / "tests" / "harness_spxf_replace.asm"
+CALLER = ROOT / "tests" / "harness_spxf_replace_call.c"
+REPLACE = ROOT / "spxf_replace.asm"
+ROM = ROOT / "spxn_rom.asm"
+ORIGIN = 0x6000
+EINVAL = 0xFFFA
+EPROTO = 0xFFF9
+EROM = 0xFFFF
+TARGET = "/TARGET.CFG"
+TEMP = "/TARGET.TMP"
+PAYLOAD = b"NEW!"
+
+
+class GateError(SystemExit):
+    pass
+
+
+def check(condition, message):
+    if not condition:
+        raise GateError("atomic replace harness: " + message)
+
+
+def build_candidate():
+    zcc = shutil.which("zcc")
+    if zcc is None:
+        raise HarnessError("zcc not found")
+    with tempfile.TemporaryDirectory(prefix="spxf-replace-") as raw:
+        base = Path(raw) / "candidate"
+        command = [
+            zcc,
+            "+zx",
+            "-clib=sdcc_iy",
+            "-compiler=sdcc",
+            "-SO3",
+            "--opt-code-size",
+            "--max-allocs-per-node200000",
+            "--no-crt",
+            "-m",
+            str(DRIVER),
+            str(CALLER),
+            str(REPLACE),
+            str(ROM),
+            "-o",
+            str(base),
+        ]
+        completed = subprocess.run(
+            command, cwd=ROOT, capture_output=True, text=True, check=False
+        )
+        if completed.returncode:
+            raise HarnessError((completed.stdout + completed.stderr).strip())
+        image = Path(str(base) + "_code_user.bin").read_bytes()
+        map_text = Path(str(base) + ".map").read_text(
+            encoding="utf-8", errors="replace"
+        )
+    symbols = {
+        match.group(1): int(match.group(2), 16)
+        for match in re.finditer(
+            r"^(\w+)\s*=\s*\$([0-9A-Fa-f]+)\b", map_text, re.MULTILINE
+        )
+    }
+    return image, symbols
+
+
+def get_word(memory, address):
+    return memory[address] | (memory[address + 1] << 8)
+
+
+def put_word(image, symbols, name, value):
+    offset = symbols[name] - ORIGIN
+    image[offset] = value & 0xFF
+    image[offset + 1] = value >> 8
+
+
+def execute(
+    image,
+    symbols,
+    *,
+    target=None,
+    temp=None,
+    buf=None,
+    length=4,
+    files=None,
+    faults=None,
+):
+    candidate = bytearray(image)
+    put_word(
+        candidate,
+        symbols,
+        "atomic_target_arg",
+        symbols["atomic_target"] if target is None else target,
+    )
+    put_word(
+        candidate,
+        symbols,
+        "atomic_temp_arg",
+        symbols["atomic_temp"] if temp is None else temp,
+    )
+    put_word(
+        candidate,
+        symbols,
+        "atomic_buf_arg",
+        symbols["atomic_buf"] if buf is None else buf,
+    )
+    put_word(candidate, symbols, "atomic_len_arg", length)
+    result = run_installer(
+        bytes(candidate),
+        files if files is not None else [MockFile(TARGET, 0, b"OLD")],
+        mounted=(0,),
+        start_slot=0,
+        faults=faults,
+    )
+    memory = result.memory
+    check(
+        get_word(memory, symbols["atomic_sp_before"])
+        == get_word(memory, symbols["atomic_sp_after"]),
+        "callee did not restore SP",
+    )
+    check(
+        get_word(memory, symbols["atomic_ix_before"])
+        == get_word(memory, symbols["atomic_ix_after"]),
+        "callee did not restore IX",
+    )
+    check(
+        get_word(memory, symbols["atomic_iy_before"])
+        == get_word(memory, symbols["atomic_iy_after"]),
+        "callee did not restore IY",
+    )
+    return result, get_word(memory, symbols["atomic_result"])
+
+
+def names(result):
+    return [call.name for call in result.calls]
+
+
+def assert_success_geometry(result, symbols, write_counts):
+    expected = (
+        ["UNLINK", "OPEN"]
+        + ["WRITE"] * len(write_counts)
+        + ["VCLOSE", "CHMOD", "RENAME"]
+    )
+    check(names(result) == expected, f"wrong success trace: {result.trace()}")
+    unlink, opened = result.calls[:2]
+    check(unlink.path == TEMP, "initial UNLINK used the wrong path")
+    check(
+        opened.path == TEMP and opened.de == 0x0302 and opened.bc == 0,
+        "OPEN geometry is wrong",
+    )
+    fd = opened.out_a
+    offset = 0
+    for call, returned in zip(result.named("WRITE"), write_counts):
+        check(call.a == fd, "WRITE used the wrong fd")
+        check(
+            call.hl == symbols["atomic_buf"] + offset,
+            "WRITE used the wrong buffer address",
+        )
+        check(call.bc == len(PAYLOAD) - offset, "WRITE used the wrong remaining length")
+        check(call.out_bc == returned, "WRITE returned an unexpected count")
+        offset += returned
+    close = result.named("VCLOSE")[0]
+    commit = result.named("CHMOD")[0]
+    rename = result.named("RENAME")[0]
+    check(close.a == fd, "VCLOSE used the wrong fd")
+    check(commit.path == TEMP and commit.de == 0x8000, "CHMOD commit geometry is wrong")
+    check(
+        rename.path == TEMP and rename.de == symbols["atomic_target"],
+        "RENAME geometry is wrong",
+    )
+
+
+def check_success(image, symbols):
+    result, rc = execute(image, symbols)
+    check(rc == 0, "complete replace failed")
+    assert_success_geometry(result, symbols, [4])
+    target = result.file(TARGET)
+    check(
+        target is not None and target.data == PAYLOAD and target.committed,
+        "destination does not contain committed NEW",
+    )
+    check(result.file(TEMP) is None, "temporary survived successful rename")
+
+    result, rc = execute(image, symbols, faults={"short": 1})
+    check(rc == 0, "short-write completion failed")
+    assert_success_geometry(result, symbols, [1, 3])
+
+    result, rc = execute(
+        image,
+        symbols,
+        files=[
+            MockFile(TARGET, 0, b"OLD"),
+            MockFile(TEMP, 0, b"STALE", committed=False),
+        ],
+    )
+    check(rc == 0 and result.calls[0].result == 0, "residual temporary was not removed")
+
+    result, rc = execute(
+        image,
+        symbols,
+        files=[
+            MockFile(TARGET, 0, b"OLD"),
+            MockFile(TEMP, 0, b"STALE", committed=True),
+        ],
+    )
+    check(names(result)[0] == "UNLINK", "committed leftover skipped the initial UNLINK")
+    check(
+        result.calls[0].failed and result.calls[0].out_a == 0x03,
+        "committed leftover UNLINK was not EIO",
+    )
+    check("OPEN" in names(result), "UNLINK EIO failed closed before OPEN")
+
+    result, rc = execute(image, symbols, buf=0, length=0)
+    check(
+        rc == 0 and not result.named("WRITE"),
+        "zero-length NULL buffer was not accepted",
+    )
+    target = result.file(TARGET)
+    check(
+        target is not None and target.data == b"" and target.committed,
+        "empty replacement was not committed",
+    )
+
+
+def check_invalid_arguments(image, symbols):
+    cases = (
+        {"target": 0},
+        {"temp": 0},
+        {"temp": symbols["atomic_target"]},
+        {"temp": symbols["atomic_target_same"]},
+        {"buf": 0, "length": 1},
+        {"length": 0x8000},
+    )
+    for case in cases:
+        result, rc = execute(image, symbols, **case)
+        check(
+            rc == EINVAL and not result.calls, f"invalid arguments reached ROM: {case}"
+        )
+
+
+def check_count_failures(image, symbols):
+    for mode in (0x80, 0x40):
+        result, rc = execute(image, symbols, faults={"short": mode})
+        check(rc == EPROTO, f"invalid WRITE count mode {mode} returned {rc:#06x}")
+        check(
+            names(result) == ["UNLINK", "OPEN", "WRITE", "VCLOSE", "UNLINK"],
+            f"invalid WRITE count cleanup is wrong: {result.trace()}",
+        )
+        check(result.file(TARGET).data == b"OLD", "protocol failure changed OLD")
+        check(result.file(TEMP) is None, "protocol failure retained temporary")
+
+
+def check_stage_failures(image, symbols):
+    cases = (
+        ("unlink", ["UNLINK"]),
+        ("open", ["UNLINK", "OPEN"]),
+        ("write", ["UNLINK", "OPEN", "WRITE", "VCLOSE", "UNLINK"]),
+        ("close", ["UNLINK", "OPEN", "WRITE", "VCLOSE", "UNLINK"]),
+        ("chmod", ["UNLINK", "OPEN", "WRITE", "VCLOSE", "CHMOD", "UNLINK"]),
+        ("rename", ["UNLINK", "OPEN", "WRITE", "VCLOSE", "CHMOD", "RENAME"]),
+    )
+    for fault, expected in cases:
+        result, rc = execute(image, symbols, faults={fault: 1})
+        check(rc == EROM, f"{fault} failure returned {rc:#06x}")
+        check(
+            names(result) == expected,
+            f"{fault} failure trace is wrong: {result.trace()}",
+        )
+        check(result.file(TARGET).data == b"OLD", f"{fault} failure changed OLD")
+        temporary = result.file(TEMP)
+        if fault == "rename":
+            check(
+                temporary is not None
+                and temporary.data == PAYLOAD
+                and temporary.committed,
+                "rename failure did not preserve committed temporary",
+            )
+        else:
+            check(temporary is None, f"{fault} failure retained temporary")
+
+
+def main():
+    image, symbols = build_candidate()
+    check_success(image, symbols)
+    check_invalid_arguments(image, symbols)
+    check_count_failures(image, symbols)
+    check_stage_failures(image, symbols)
+    print("atomic replace Z80 harness: PASS")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

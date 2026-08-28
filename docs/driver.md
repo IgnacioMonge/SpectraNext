@@ -100,14 +100,19 @@ Sources, by selection:
 
 `spxf.c` is the product-neutral native VFS API for new consumers. The compact
 compatibility adapter calls the same ROM bridge directly to preserve an
-established consumer's globals, overlay ABI and size. `spxf_replace.c` is the
+established consumer's globals, overlay ABI and size. `spxf_replace.asm` is the
 standalone native atomic-replace unit: an atomic-only consumer links it with
-`spxn_rom.asm` without pulling `spxf.c`. Scripted-ROM host tests bind the same
-public contract, and a dedicated `sdcc_iy` map gate rejects every unrelated
-`spxf_*` symbol. Its measured incremental cost is 486 bytes CODE and 0 bytes
-BSS. `spxf_replace_atomic()` writes and commits a caller-owned temp, then
-renames it over the existing target so `OLD` is not truncated first. The
-compact `esx_freplace` path is unchanged.
+`spxn_rom.asm` without pulling `spxf.c`. An executable `z88dk-ticks` harness
+drives the real ROM bridge through argument, short-write and failure cases; a
+dedicated `sdcc_iy` map gate rejects every unrelated `spxf_*` symbol and new
+compiler-runtime pull. Its measured incremental cost is 360 bytes CODE and 0
+bytes BSS over the empty bridge baseline; the ASM body is 349 bytes and uses at
+most 14 additional driver-owned stack bytes beyond function entry, including
+the bridge's transient IXCALL pushes. `spxf_replace_atomic()` writes and commits
+a caller-owned temp, then renames it over the existing target so `OLD` is not
+truncated first. Its initial `UNLINK` treats both `ENOENT` and `EIO` as absent:
+firmware `0.9-6fc153a3` returns `EIO` `$03` for a missing `/`-absolute path.
+The compact `esx_freplace` path is unchanged.
 
 `spxmount.c` is an optional native VFS extension for consumers that need to
 create XFS, HTTP(S) or TNFS mount bindings themselves. It is deliberately not
@@ -466,7 +471,7 @@ driver/
   spxudp.c        caller-owned UDP transport
   spxtime.c       reusable SNTP-to-UTC service
   spxf.h spxf.c   general storage backend (docs/storage.md)
-  spxf_replace.c  standalone native atomic replace
+  spxf_replace.asm  standalone native atomic replace
   spxmount.c      optional mount/unmount API
   spxmount_rom.asm  IX-argument MOUNT bridge, linked only with spxmount
   spxinfo.c       optional raw controller identity/debug API
@@ -654,9 +659,9 @@ authorization for that tree:
    service. They use the resident `spxresolve.c`; a standalone time-only
    consumer instead links all three without the TCP state machine.
 4. Use `spxf.c` for the general native VFS seam,
-   `spxf_replace.c` plus `spxn_rom.asm` for an atomic-only native seam, or the
+   `spxf_replace.asm` plus `spxn_rom.asm` for an atomic-only native seam, or the
    driver-owned `adapters/xfs_compat.asm` for an established compact `esx_*`
-   ABI. Link both C units when the general seam also calls
+   ABI. Link `spxf.c` and `spxf_replace.asm` when the general seam also calls
    `spxf_replace_atomic()`.
 5. Reject both invalid network/storage half-selections at parse time.
 6. Keep `transport/link.h` unchanged. If a symbol cannot be honoured,

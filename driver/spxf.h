@@ -81,10 +81,11 @@ int16_t spxf_commit(const char *path) SPXN_FASTCALL;
 
 /* Write buf to temp, close, commit, then RENAME temp over target.
    Target is never truncated. OLD stays until NEW is durable. temp must be
-   a distinct caller-owned path on the current slot. A leftover temp is
-   unlinked first so a retry does not CHMOD a flash path twice (EIO).
-   On rename failure the committed temp is left for retry. Does not
-   linearize a power cut inside the ROM RENAME call. */
+   a distinct caller-owned path on the current slot. Unlink leftover temp
+   first: ENOENT and EIO both continue, because firmware 0.9-6fc153a3
+   returns EIO for a missing `/`-absolute path as well as for a committed
+   leftover. Then OPEN $0302. On rename failure the committed temp is left
+   for retry. Does not linearize a power cut inside the ROM RENAME call. */
 int16_t spxf_replace_atomic(const char *target, const char *temp,
                             const void *buf, uint16_t len) SPXN_CALLEE;
 

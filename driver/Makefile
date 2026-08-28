@@ -28,6 +28,7 @@ ENGINE_TAP := $(BUILD)/engine-proof.tap
 VFS_TAP := $(BUILD)/vfs-proof.tap
 SEEK_TAP := $(BUILD)/seek-proof.tap
 RENAME_TAP := $(BUILD)/rename-proof.tap
+ATOMIC_REPLACE_TAP := $(BUILD)/atomic-replace-proof.tap
 COMMIT_TAP := $(BUILD)/commit-proof.tap
 XFS_ADAPTER_TAP := $(BUILD)/xfs-adapter-proof.tap
 ADAPTER_CHECK := $(BUILD)/adapter_check
@@ -93,7 +94,7 @@ TEST_STREAM := $(BUILD)/test_spxn_stream.exe
 TEST_ACCEPT := $(BUILD)/test_accept_proof.exe
 TEST_ACCEPT_DATA := $(BUILD)/test_accept_data_proof.exe
 
-.PHONY: all check proof mount-proof info-proof tls-proof engine-proof vfs-proof seek-proof rename-proof commit-proof xfs-adapter-proof adapter-check z80-check installer-check accept-proof accept-check accept-data-proof accept-data-check run test test-tools check-collector FORCE clean
+.PHONY: all check proof mount-proof info-proof tls-proof engine-proof vfs-proof seek-proof rename-proof atomic-replace-proof commit-proof xfs-adapter-proof adapter-check z80-check installer-check accept-proof accept-check accept-data-proof accept-data-check run test test-tools check-collector FORCE clean
 
 all: check
 
@@ -114,6 +115,8 @@ vfs-proof: check $(VFS_TAP)
 seek-proof: check $(SEEK_TAP)
 
 rename-proof: check $(RENAME_TAP)
+
+atomic-replace-proof: check $(ATOMIC_REPLACE_TAP)
 
 commit-proof: check $(COMMIT_TAP)
 
@@ -161,6 +164,7 @@ test: test-tools $(TEST) $(TEST_FS) $(TEST_MOUNT) $(TEST_INFO) $(TEST_TLS) $(TES
 
 test-tools:
 	@cd .. && $(PYTHON) -m unittest discover -s tools/tests
+	@$(PYTHON) tests/test_spxf_replace_harness.py
 
 check-collector: $(PROOF_NET_HEADER)
 
@@ -212,6 +216,11 @@ $(RENAME_TAP): spxf.c rename_proof/main.c spxn_rom.asm spxf.h spxn.h spxn_rom.h 
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/rename-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxf_rename' in t and '_spxf_seek' in t and '_spxf_commit' in t and '_spxn_connect' not in t, 'RENAME proof composition is incomplete'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(RENAME_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
+$(ATOMIC_REPLACE_TAP): spxf.c spxf_replace.asm rename_proof/main.c spxn_rom.asm spxf.h spxn.h spxn_rom.h | $(BUILD)
+	$(CC) $(CFLAGS) -DSPXF_ATOMIC_PROOF -Ca-DSPXF_ATOMIC_PROOF=1 spxf.c spxf_replace.asm rename_proof/main.c spxn_rom.asm -o $(BUILD)/atomic-replace-proof -create-app
+	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/atomic-replace-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxf_replace_atomic' in t and '_spxf_replace_last_stage' in t and '_spxf_rename' in t and '_spxn_connect' not in t, 'atomic replace proof composition is incomplete'"
+	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ATOMIC_REPLACE_TAP)'); print(p, p.stat().st_size, 'bytes')"
+
 $(COMMIT_TAP): spxf.c commit_proof/main.c spxn_rom.asm spxf.h spxn.h spxn_rom.h | $(BUILD)
 	$(CC) $(CFLAGS) spxf.c commit_proof/main.c spxn_rom.asm -o $(BUILD)/commit-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/commit-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxf_commit' in t and '_spxf_mkdir' in t and '_spxn_connect' not in t, 'commit proof composition is incomplete'"
@@ -236,14 +245,14 @@ $(ADAPTER_CHECK): spxn_rom.asm adapters/xfs_compat.asm tests/check_adapter_artif
 	@$(PYTHON) tests/test_xfs_adapter_harness.py
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ADAPTER_CHECK)'); print(p, p.stat().st_size, 'bytes')"
 
-$(Z80_CHECK): Makefile spxn.c spxresolve.c spxn_stream.c spxudp.c spxtime.c spxf.c spxf_replace.c spxmount.c spxinfo.c spxtls.c spxengine.c spxn_rom.asm spxmount_rom.asm tests/z80_surface_check.c tests/check_mount_artifact.py spxn.h spxn_internal.h spxn_stream.h spxudp.h spxtime.h spxf.h spxmount.h spxmount_rom.h spxinfo.h spxtls.h spxengine.h spxn_rom.h | $(BUILD)
-	$(CC) $(CFLAGS) spxn.c spxresolve.c spxn_stream.c spxudp.c spxtime.c spxf.c spxf_replace.c spxmount.c spxinfo.c spxtls.c spxengine.c tests/z80_surface_check.c spxn_rom.asm spxmount_rom.asm -o $(Z80_CHECK_BASE)
+$(Z80_CHECK): Makefile spxn.c spxresolve.c spxn_stream.c spxudp.c spxtime.c spxf.c spxf_replace.asm spxmount.c spxinfo.c spxtls.c spxengine.c spxn_rom.asm spxmount_rom.asm tests/z80_surface_check.c tests/check_mount_artifact.py spxn.h spxn_internal.h spxn_stream.h spxudp.h spxtime.h spxf.h spxmount.h spxmount_rom.h spxinfo.h spxtls.h spxengine.h spxn_rom.h | $(BUILD)
+	$(CC) $(CFLAGS) spxn.c spxresolve.c spxn_stream.c spxudp.c spxtime.c spxf.c spxf_replace.asm spxmount.c spxinfo.c spxtls.c spxengine.c tests/z80_surface_check.c spxn_rom.asm spxmount_rom.asm -o $(Z80_CHECK_BASE)
 	@$(PYTHON) tests/check_mount_artifact.py --map $(Z80_CHECK_BASE).map --bin $(Z80_CHECK)
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(Z80_CHECK_BASE).map').read_text(encoding='utf-8', errors='replace'); assert '_spxn_rom_dump' not in t and '_spxn_rom_probe' not in t, 'proof ROM diagnostics leaked into product surface'; assert '_spxf_rename' in t and '_spxf_replace_atomic' in t, 'RENAME/replace-atomic missing from target surface'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(Z80_CHECK)'); print(p, p.stat().st_size, 'bytes')"
 
-$(Z80_ATOMIC_CHECK): Makefile spxf_replace.c spxf.h spxn.h spxn_rom.h spxn_rom.asm tests/z80_atomic_check.c tests/check_atomic_artifact.py | $(BUILD)
-	$(CC) $(CFLAGS) spxf_replace.c tests/z80_atomic_check.c spxn_rom.asm -o $(Z80_ATOMIC_CHECK_BASE)
+$(Z80_ATOMIC_CHECK): Makefile spxf_replace.asm spxf.h spxn.h spxn_rom.h spxn_rom.asm tests/z80_atomic_check.c tests/check_atomic_artifact.py | $(BUILD)
+	$(CC) $(CFLAGS) spxf_replace.asm tests/z80_atomic_check.c spxn_rom.asm -o $(Z80_ATOMIC_CHECK_BASE)
 	$(CC) $(CFLAGS) -DSPXF_ATOMIC_BASELINE tests/z80_atomic_check.c spxn_rom.asm -o $(Z80_ATOMIC_BASELINE_BASE)
 	@$(PYTHON) tests/check_atomic_artifact.py --atomic-map $(Z80_ATOMIC_CHECK_BASE).map --baseline-map $(Z80_ATOMIC_BASELINE_BASE).map
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(Z80_ATOMIC_CHECK)'); print(p, p.stat().st_size, 'bytes')"
@@ -253,8 +262,8 @@ $(Z80_TIME_CHECK): Makefile spxresolve.c spxudp.c spxtime.c spxn_rom.asm tests/z
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(Z80_TIME_CHECK_BASE).map').read_text(encoding='utf-8', errors='replace'); forbidden=('_spxn_connect','_spxn_listen','_spxn_accept','_spxn_send','_spxn_recv','_spxmount_mount','_spxmount_unmount','_spxinfo_read','_spxtls_connect','_spxengine_call'); assert not any(s in t for s in forbidden), 'unselected TCP/mount/info/TLS/engine code leaked into time-only surface'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(Z80_TIME_CHECK)'); print(p, p.stat().st_size, 'bytes')"
 
-$(TEST_FS): spxf.c spxf_replace.c tests/test_spxf.c tests/fake_rom.c spxf.h spxn_rom.h tests/fake_rom.h | $(BUILD)
-	$(HOSTCC) $(HOSTFLAGS) -DSPXF_ENABLE_STAT spxf.c spxf_replace.c tests/test_spxf.c tests/fake_rom.c -o $@
+$(TEST_FS): spxf.c tests/test_spxf.c tests/fake_rom.c spxf.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) -DSPXF_ENABLE_STAT spxf.c tests/test_spxf.c tests/fake_rom.c -o $@
 
 $(TEST_MOUNT): spxmount.c tests/test_spxmount.c tests/fake_rom.c spxmount.h spxmount_rom.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxmount.c tests/test_spxmount.c tests/fake_rom.c -o $@

@@ -12,9 +12,23 @@
 #define PHASE_RENAMED 2u
 #define PHASE_BAD     255u
 
+#ifdef SPXF_ATOMIC_PROOF
+#define PROOF_TITLE "SPX ATOMIC Q14"
+#define ACTION_LABEL "ATOMIC REPLACE"
+extern uint8_t spxf_replace_last_stage;
+static const char source[] = "/q14-ar-tmp";
+static const char destination[] = "/q14-ar-dst";
+static const char control[] = "/q14-ar-ctl";
+static const char *const replace_stages[] = {
+    "STAGE", "UNLINK", "OPEN", "WRITE", "VCLOSE", "CHMOD", "RENAME"
+};
+#else
+#define PROOF_TITLE "SPX RENAME Q13"
+#define ACTION_LABEL "RENAME EXISTING"
 static const char source[] = "/q13-rn-src";
 static const char destination[] = "/q13-rn-dst";
 static const char control[] = "/q13-rn-ctl";
+#endif
 
 /* Distinct lengths so LSEEK_END separates OLD from NEW without an EOF read. */
 static const uint8_t old_payload[] = {
@@ -26,9 +40,15 @@ static const uint8_t new_payload[] = {
     'F', 'E', 'D', 'C', 'B', 'A', '9', '8', '7', '6', '5', '4', '3', '2', '1', '0',
     ':', 'C', 'O', 'M', 'P', 'L', 'E', 'T', 'E'
 };
+#ifdef SPXF_ATOMIC_PROOF
+/* 'Q'^'1'^'4'^phase^0xFF in the last byte. */
+static const uint8_t control_armed[] = { 'Q', '1', '4', 'A', 0xEA };
+static const uint8_t control_renamed[] = { 'Q', '1', '4', 'R', 0xF9 };
+#else
 /* 'Q'^'1'^'3'^phase^0xFF in the last byte. */
 static const uint8_t control_armed[] = { 'Q', '1', '3', 'A', 0xED };
 static const uint8_t control_renamed[] = { 'Q', '1', '3', 'R', 0xFE };
+#endif
 
 static uint8_t scratch[32];
 
@@ -283,30 +303,40 @@ static uint8_t setup_proof(void)
 {
     printf("PHASE SETUP\n");
     if (path_present(destination, "OLD") || path_present(source, "NEW")) {
-        printf("FAIL STALE Q13 PATHS\n");
+        printf("FAIL STALE PROOF PATHS\n");
         return 0u;
     }
     if (!write_committed(destination, old_payload,
                          (uint16_t)sizeof old_payload, "OLD"))
         return 0u;
+#ifndef SPXF_ATOMIC_PROOF
     if (!write_committed(source, new_payload,
                          (uint16_t)sizeof new_payload, "NEW"))
         return 0u;
+#endif
     if (!write_committed(control, control_armed,
                          (uint16_t)sizeof control_armed, "CONTROL"))
         return 0u;
     if (!verify_exact(destination, old_payload,
                       (uint16_t)sizeof old_payload, "OLD") ||
-        !verify_exact(source, new_payload,
-                      (uint16_t)sizeof new_payload, "NEW") ||
         !verify_exact(control, control_armed,
                       (uint16_t)sizeof control_armed, "CONTROL")) {
         printf("FAIL SETUP VERIFY\n");
         return 0u;
     }
+#ifdef SPXF_ATOMIC_PROOF
+    if (!require_absent(source, "TEMP")) return 0u;
+#else
+    if (!verify_exact(source, new_payload,
+                      (uint16_t)sizeof new_payload, "NEW")) return 0u;
+#endif
 
     printf("SETUP PASS 1/3\n");
+#ifdef SPXF_ATOMIC_PROOF
+    printf("OLD+CONTROL COMMITTED\n");
+#else
     printf("OLD+NEW+CONTROL COMMITTED\n");
+#endif
     printf("POWER OFF SPECTRUM\n");
     printf("POWER ON; RUN AGAIN\n");
     return 1u;
@@ -319,20 +349,38 @@ static uint8_t replace_existing(void)
     printf("PHASE RENAME\n");
     if (!verify_exact(destination, old_payload,
                       (uint16_t)sizeof old_payload, "OLD") ||
-        !verify_exact(source, new_payload,
-                      (uint16_t)sizeof new_payload, "NEW") ||
         !verify_exact(control, control_armed,
                       (uint16_t)sizeof control_armed, "CONTROL")) {
         printf("FAIL PRECONDITION\n");
         return 0u;
     }
+#ifdef SPXF_ATOMIC_PROOF
+    if (!require_absent(source, "TEMP")) return 0u;
+#else
+    if (!verify_exact(source, new_payload,
+                      (uint16_t)sizeof new_payload, "NEW")) return 0u;
+#endif
     printf("PRECONDITION PASS\n");
-    printf("RENAME EXISTING\n");
+    printf(ACTION_LABEL "\n");
     if (!require_idle("RENAME")) return 0u;
     spxn_rom_error_clear();
+#ifdef SPXF_ATOMIC_PROOF
+    result = spxf_replace_atomic(destination, source, new_payload,
+                                 (uint16_t)sizeof new_payload);
+#else
     result = spxf_rename(source, destination);
+#endif
     if (result != SPXN_OK) {
+#ifdef SPXF_ATOMIC_PROOF
+        {
+            uint8_t stage = spxf_replace_last_stage;
+            const char *label = (stage < 7u) ? replace_stages[stage]
+                                             : replace_stages[0];
+            printf("FAIL %s ROM %u\n", label, (unsigned)spxn_rom_error());
+        }
+#else
         printf("FAIL RENAME ROM %u\n", (unsigned)spxn_rom_error());
+#endif
         return 0u;
     }
     if (!require_absent(source, "SOURCE")) return 0u;
@@ -349,7 +397,11 @@ static uint8_t replace_existing(void)
         return 0u;
     }
 
+#ifdef SPXF_ATOMIC_PROOF
+    printf("ATOMIC PASS 2/3\n");
+#else
     printf("RENAME PASS 2/3\n");
+#endif
     printf("TARGET NEW EXACT\n");
     printf("SOURCE ABSENT\n");
     printf("POWER OFF SPECTRUM\n");
@@ -380,7 +432,7 @@ int main(void)
 {
     uint8_t phase;
 
-    printf("SPX RENAME Q13\n");
+    printf(PROOF_TITLE "\n");
     printf("FW MIN 0.9-6FC153A3\n");
     if (spxn_rom_detect() != 1) {
         printf("FAIL DETECT\n");
