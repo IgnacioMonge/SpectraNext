@@ -11,10 +11,6 @@ static const uint8_t day_seconds[4] = { 0x00u, 0x01u, 0x51u, 0x80u };
 static const uint8_t hour_seconds[4] = { 0x00u, 0x00u, 0x0Eu, 0x10u };
 static const uint8_t minute_seconds[4] = { 0x00u, 0x00u, 0x00u, 0x3Cu };
 
-static const uint8_t month_days_normal[12] = {
-    31u, 28u, 31u, 30u, 31u, 30u, 31u, 31u, 30u, 31u, 30u, 31u
-};
-
 /* Subtract right from the big-endian left value only when left >= right. */
 static uint8_t consume4(uint8_t *left, const uint8_t *right)
 {
@@ -42,16 +38,13 @@ static uint8_t consume4(uint8_t *left, const uint8_t *right)
 
 static uint8_t leap_year(uint8_t year2)
 {
-    if (year2 == 100u) return 0u;
     return (uint8_t)((year2 & 3u) == 0u);
 }
 
 static uint8_t days_in_month(uint8_t year2, uint8_t month)
 {
-    uint8_t days = month_days_normal[month - 1u];
-
-    if (month == 2u && leap_year(year2)) ++days;
-    return days;
+    if (month == 2u) return (uint8_t)(28u + leap_year(year2));
+    return (uint8_t)(30u + ((month + (month > 7u)) & 1u));
 }
 
 int16_t spxtime_parse_sntp(const uint8_t *packet, uint16_t length,
@@ -81,7 +74,7 @@ int16_t spxtime_parse_sntp(const uint8_t *packet, uint16_t length,
         const uint8_t *span = leap_year(year2) ? year_leap : year_normal;
 
         if (!consume4(seconds, span)) break;
-        if (++year2 > 127u) return SPXTIME_EPACKET;
+        ++year2;
     }
     while (consume4(seconds, day_seconds)) {
         if (++day > days_in_month(year2, month)) {

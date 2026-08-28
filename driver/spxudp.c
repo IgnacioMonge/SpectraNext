@@ -42,7 +42,6 @@ int16_t spxudp_open(struct spxudp_socket *socket) SPXN_FASTCALL
 
     socket->fd = spxn_regs.a;
     socket->open = 1u;
-    socket->poll_in = 0u;
     return SPXN_OK;
 }
 
