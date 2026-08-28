@@ -61,7 +61,7 @@ def png(
 
 
 class SpectrumScreenTests(unittest.TestCase):
-    def test_preview_font_matches_the_embedded_installer_font(self):
+    def test_preview_font_matches_embedded_installer_glyphs(self):
         source = (
             Path(__file__).parents[2] / "driver" / "installer" / "installer_ui.asm"
         ).read_text(encoding="ascii")
@@ -71,7 +71,11 @@ class SpectrumScreenTests(unittest.TestCase):
                 r"\$([0-9A-Fa-f]{2})", source.split("ui_font:", 1)[1]
             )
         )
-        self.assertEqual(_IKKLE_FONT, values)
+        expected = b"".join(
+            _IKKLE_FONT[(ord(char) - 32) * 3 : (ord(char) - 32) * 3 + 3]
+            for char in "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        )
+        self.assertEqual(expected, values)
 
     def test_scr_passthrough_and_size(self):
         with tempfile.TemporaryDirectory() as d:

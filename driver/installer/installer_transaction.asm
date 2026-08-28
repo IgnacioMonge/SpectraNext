@@ -6,19 +6,9 @@ local_version_current:
     ld de,name_buffer
     ld bc,16
     ldir
-    xor a
-    ld (source_open),a
-    call select_local_slot
-    jr c,version_missing
     ld hl,name_buffer
-    ld de,O_RDONLY
-    ld bc,0
-    ld ix,OPEN
-    call IXCALL
+    call open_source_readonly
     jr c,version_missing
-    ld (source_fd),a
-    ld a,1
-    ld (source_open),a
     ld hl,7
     ld (remaining),hl
     ld hl,version_scratch
@@ -90,20 +80,8 @@ local_files_current_done:
 local_file_current:
     ld hl,name_buffer
 verify_path:
-    push hl
-    xor a
-    ld (source_open),a
-    call select_local_slot
-    pop hl
+    call open_source_readonly
     jp c,local_file_mismatch
-    ld de,O_RDONLY
-    ld bc,0
-    ld ix,OPEN
-    call IXCALL
-    jp c,local_file_mismatch
-    ld (source_fd),a
-    ld a,1
-    ld (source_open),a
     ld hl,(entry_raw)
     ld (remaining),hl
     ld hl,$FFFF
@@ -211,6 +189,29 @@ select_slot:
     ld hl,SETMOUNTPOINT
     jp HLCALL
 
+; Open one local source path. HL is saved while selecting the local slot,
+; because SETMOUNTPOINT consumes it; all ROM failure bytes/flags pass through.
+open_source_readonly:
+    push hl
+    xor a
+    ld (source_open),a
+    call select_local_slot
+    jr c,open_source_select_failed
+    pop hl
+    ld de,O_RDONLY
+    ld bc,0
+    ld ix,OPEN
+    call IXCALL
+    jr c,open_source_done
+    ld (source_fd),a
+    ld a,1
+    ld (source_open),a
+open_source_done:
+    ret
+open_source_select_failed:
+    pop hl
+    ret
+
 cache_package:
     xor a
     ld (dest_open),a
@@ -260,19 +261,9 @@ install_entry_loop:
     ret
 
 load_entry_metadata:
-    xor a
-    ld (source_open),a
-    call select_local_slot
-    ret c
     ld hl,INSTALL_TEMP_PATH
-    ld de,O_RDONLY
-    ld bc,0
-    ld ix,OPEN
-    call IXCALL
+    call open_source_readonly
     ret c
-    ld (source_fd),a
-    ld a,1
-    ld (source_open),a
     ld a,(entry_index)
     ld l,a
     ld h,0
@@ -355,8 +346,6 @@ metadata_payload_ok:
     ld de,(entry_delta)
     add hl,de
     jr c,metadata_invalid
-    ld hl,name_buffer
-    ld (current_path),hl
     ld a,(entry_index)
     inc a
     ld (entry_index),a
@@ -393,19 +382,9 @@ install_bad:
     ret
 
 load_segment:
-    xor a
-    ld (source_open),a
-    call select_local_slot
-    ret c
     ld hl,INSTALL_TEMP_PATH
-    ld de,O_RDONLY
-    ld bc,0
-    ld ix,OPEN
-    call IXCALL
+    call open_source_readonly
     ret c
-    ld (source_fd),a
-    ld a,1
-    ld (source_open),a
     ld a,(source_fd)
     ld bc,SEEK_SET
     ld hl,(entry_offset)
@@ -477,7 +456,7 @@ replace_verified:
     call verify_path
     ret c
     ld hl,INSTALL_REPLACE_PATH
-    ld de,(current_path)
+    ld de,name_buffer
     ld ix,RENAME
     jp IXCALL
 target_fail:
@@ -519,21 +498,8 @@ read_loop:
     ld hl,READ
     call HLCALL
     ret c
-    ld a,b
-    or c
-    jr z,io_error
-    ld hl,(requested)
-    or a
-    sbc hl,bc
-    jr c,io_error
-    ld hl,(remaining)
-    or a
-    sbc hl,bc
-    jr c,io_error
-    ld (remaining),hl
-    ld hl,(io_ptr)
-    add hl,bc
-    ld (io_ptr),hl
+    call io_update
+    ret c
     jr read_loop
 
 write_exact:
@@ -549,6 +515,11 @@ write_loop:
     ld ix,WRITE
     call IXCALL
     ret c
+    call io_update
+    ret c
+    jr write_loop
+
+io_update:
     ld a,b
     or c
     jr z,io_error
@@ -564,7 +535,8 @@ write_loop:
     ld hl,(io_ptr)
     add hl,bc
     ld (io_ptr),hl
-    jr write_loop
+    or a
+    ret
 io_error:
     ld a,$FE
     scf

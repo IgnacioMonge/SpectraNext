@@ -8,7 +8,6 @@ entry_packed:     defw 0
 entry_offset:     defw 0
 entry_delta:      defw 0
 expected_crc:     defw 0
-current_path:     defw 0
 packed_source:    defw 0
 remaining:        defw 0
 requested:        defw 0
@@ -38,10 +37,10 @@ error_stage:      defb 0
 progress_step_no: defb 0
 bar_pixels:       defb 0
 bar_target:       defb 0
-bar_mask:         defb 0
 ui_nibble:        defb 0
 package_version:  defs 3
 name_buffer:      defs 16
 ; SPXI scratch: one 32-byte table record and one 7-byte SPXV marker.
 entry_scratch:    defs 32
-version_scratch:  defs 8
+; The marker is consumed before local_files_current starts using this buffer.
+defc version_scratch = entry_scratch

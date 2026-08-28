@@ -69,18 +69,18 @@ progress_mask_shift:
     rrca
     djnz progress_mask_shift
 progress_mask_ready:
-    ld (bar_mask),a
+    ld e,a
     ld a,c
     srl a
     srl a
     srl a
-    ld e,a
-    ld d,0
+    ld c,a
+    ld b,0
     ld hl,BAR_FILL_BASE
-    add hl,de
+    add hl,bc
     ld b,2
 progress_fill_rows:
-    ld a,(bar_mask)
+    ld a,e
     or (hl)
     ld (hl),a
     call pixel_down_hl
@@ -219,11 +219,19 @@ ui_status_next:
 
 ui_draw_char:
     push ix
-    cp 32
+    cp '0'
     jr c,ui_draw_char_advance
-    cp 91
+    cp '9'+1
+    jr c,ui_draw_char_digit
+    cp 'A'
+    jr c,ui_draw_char_advance
+    cp 'Z'+1
     jr nc,ui_draw_char_advance
-    sub 32
+    sub 'A'-10
+    jr ui_draw_char_glyph
+ui_draw_char_digit:
+    sub '0'
+ui_draw_char_glyph:
     ld l,a
     ld h,0
     ld e,a
@@ -359,10 +367,10 @@ ui_error:
 
 ui_error_nibble:
     and $0F
-    add a,'0'
-    cp '9'+1
-    ret c
-    add a,'A'-'9'-1
+    add a,$90
+    daa
+    adc a,$40
+    daa
     ret
 
 status_package:  defm "DOWNLOADING",0
@@ -383,15 +391,11 @@ bar_targets:
 ui_font_lut:
     defb $00,$22,$44,$55,$66,$88,$AA,$CC,$EE,$FF
 ui_font:
-    defb $00,$00,$00,$55,$55,$05,$06,$60,$00,$06,$86,$86,$28,$58,$18,$61
-    defb $47,$56,$26,$26,$74,$25,$00,$00,$25,$55,$52,$52,$22,$25,$06,$28
-    defb $26,$02,$28,$22,$00,$02,$25,$00,$08,$00,$00,$00,$77,$11,$22,$55
-    defb $26,$68,$62,$27,$22,$28,$26,$12,$58,$81,$21,$62,$56,$68,$11,$85
-    defb $71,$17,$45,$76,$62,$81,$12,$22,$26,$26,$62,$26,$64,$17,$00,$50
-    defb $05,$02,$02,$25,$01,$25,$21,$00,$80,$80,$05,$21,$25,$26,$12,$02
-    defb $26,$88,$52,$26,$68,$66,$76,$76,$67,$45,$55,$54,$76,$66,$67,$85
-    defb $75,$58,$85,$75,$55,$26,$58,$62,$66,$86,$66,$82,$22,$28,$41,$11
-    defb $62,$66,$87,$66,$55,$55,$58,$68,$88,$66,$86,$66,$66,$26,$66,$62
-    defb $76,$67,$55,$26,$66,$74,$76,$67,$66,$45,$21,$62,$82,$22,$22,$66
-    defb $66,$68,$66,$66,$62,$66,$88,$82,$66,$26,$66,$66,$62,$22,$81,$22
-    defb $58
+    ; Three packed rows per glyph, ordered 0-9 then A-Z. Spaces and other
+    ; unsupported status characters use the normal advance-only path above.
+    defb $26,$68,$62,$27,$22,$28,$26,$12,$58,$81,$21,$62,$56,$68,$11,$85,$71,$17
+    defb $45,$76,$62,$81,$12,$22,$26,$26,$62,$26,$64,$17,$26,$68,$66,$76,$76,$67
+    defb $45,$55,$54,$76,$66,$67,$85,$75,$58,$85,$75,$55,$26,$58,$62,$66,$86,$66
+    defb $82,$22,$28,$41,$11,$62,$66,$87,$66,$55,$55,$58,$68,$88,$66,$86,$66,$66
+    defb $26,$66,$62,$76,$67,$55,$26,$66,$74,$76,$67,$66,$45,$21,$62,$82,$22,$22
+    defb $66,$66,$68,$66,$66,$62,$66,$88,$82,$66,$26,$66,$66,$62,$22,$81,$22,$58
