@@ -252,7 +252,7 @@ install_entry_loop:
     ret c
     call install_current
     ret c
-    call progress_step
+    call progress_entry
     ld a,(entries_left)
     dec a
     ld (entries_left),a

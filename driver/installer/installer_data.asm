@@ -34,7 +34,6 @@ launcher_seen:    defb 0
 name_left:        defb 0
 error_code:       defb 0
 error_stage:      defb 0
-progress_step_no: defb 0
 bar_pixels:       defb 0
 bar_target:       defb 0
 ui_nibble:        defb 0

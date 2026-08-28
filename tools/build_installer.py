@@ -33,6 +33,7 @@ TOKEN_USR = 0xC0
 TOKEN_THEN = 0xCB
 TOKEN_STOP = 0xE2
 TOKEN_LOAD = 0xEF
+TOKEN_RANDOMIZE = 0xF9
 TOKEN_IF = 0xFA
 TOKEN_CLS = 0xFB
 TOKEN_CLEAR = 0xFD
@@ -50,6 +51,8 @@ class InstallerInputs:
     version_text: str
     version: tuple[int, int, int]
     tap_name: str
+    launch_name: str
+    launch_address: int | None
     placement: str
     row_offset: int
     palette: str
@@ -102,24 +105,54 @@ def _build_image(program: bytes, internal_name: str) -> bytes:
     )
 
 
-def build_local_launcher(stem: str, tap_name: str) -> bytes:
-    statements = (
+def _launch_statements(name: str, address: int | None) -> tuple[bytes, ...]:
+    black = (
         bytes((TOKEN_BORDER,)) + b" " + _zx_integer(0),
         bytes((TOKEN_PAPER,)) + b" " + _zx_integer(0),
         bytes((TOKEN_CLS,)),
-        b"%fs " + _zx_integer(0),
-        b'%tapein "' + tap_name.encode("ascii") + b'"',
-        bytes((TOKEN_LOAD,)) + b' ""',
     )
+    if address is None:
+        return black + (
+            b"%fs " + _zx_integer(0),
+            b'%tapein "' + name.encode("ascii") + b'"',
+            bytes((TOKEN_LOAD,)) + b' ""',
+        )
+    return black + (
+        bytes((TOKEN_CLEAR,)) + b" " + _zx_integer(address - 1),
+        b"%fs " + _zx_integer(0),
+        b'%aload "'
+        + name.encode("ascii")
+        + b'" '
+        + bytes((TOKEN_CODE,))
+        + b" "
+        + _zx_integer(address),
+        bytes((TOKEN_RANDOMIZE,))
+        + b" "
+        + bytes((TOKEN_USR,))
+        + b" "
+        + _zx_integer(address),
+    )
+
+
+def build_local_launcher(
+    stem: str, launch_name: str, launch_address: int | None = None
+) -> bytes:
+    statements = _launch_statements(launch_name, launch_address)
     program = b"".join(
         _basic_line(number, statement)
-        for number, statement in zip(range(10, 70, 10), statements)
+        for number, statement in zip(
+            range(10, 10 * (len(statements) + 1), 10), statements
+        )
     )
     return _build_image(program, stem)
 
 
 def build_remote_boot(
-    stem: str, code_name: str, screen_name: str, tap_name: str
+    stem: str,
+    code_name: str,
+    screen_name: str,
+    launch_name: str,
+    launch_address: int | None = None,
 ) -> bytes:
     statements = (
         bytes((TOKEN_BORDER,)) + b" " + _zx_integer(0),
@@ -146,18 +179,55 @@ def build_remote_boot(
         + bytes((TOKEN_THEN,))
         + b" "
         + bytes((TOKEN_STOP,)),
-        bytes((TOKEN_BORDER,)) + b" " + _zx_integer(0),
-        bytes((TOKEN_PAPER,)) + b" " + _zx_integer(0),
-        bytes((TOKEN_CLS,)),
-        b"%fs " + _zx_integer(0),
-        b'%tapein "' + tap_name.encode("ascii") + b'"',
-        bytes((TOKEN_LOAD,)) + b' ""',
-    )
+    ) + _launch_statements(launch_name, launch_address)
     program = b"".join(
         _basic_line(number, statement)
-        for number, statement in zip(range(10, 130, 10), statements)
+        for number, statement in zip(
+            range(10, 10 * (len(statements) + 1), 10), statements
+        )
     )
     return _build_image(program, "INSTALL")
+
+
+def extract_tap_code(tap: bytes) -> tuple[int, bytes]:
+    """Return the sole CODE block from a complete TAP image."""
+
+    blocks: list[tuple[int, bytes]] = []
+    offset = 0
+    while offset < len(tap):
+        if offset + 2 > len(tap):
+            raise BuildError("launch TAP has a truncated block length")
+        size = int.from_bytes(tap[offset : offset + 2], "little")
+        offset += 2
+        if size < 2 or offset + size > len(tap):
+            raise BuildError("launch TAP has an invalid block")
+        block = tap[offset : offset + size]
+        offset += size
+        checksum = 0
+        for value in block:
+            checksum ^= value
+        if checksum:
+            raise BuildError("launch TAP has an invalid checksum")
+        blocks.append((block[0], block[1:-1]))
+
+    matches: list[tuple[int, bytes]] = []
+    for index, (flag, header) in enumerate(blocks[:-1]):
+        if flag != 0 or len(header) != 17 or header[0] != 3:
+            continue
+        data_flag, payload = blocks[index + 1]
+        size = int.from_bytes(header[11:13], "little")
+        if data_flag != 0xFF or size != len(payload):
+            raise BuildError("launch TAP CODE header/data mismatch")
+        matches.append((int.from_bytes(header[13:15], "little"), payload))
+    if len(matches) != 1:
+        raise BuildError(
+            "direct-code launch needs exactly one CODE block, "
+            f"found {len(matches)}"
+        )
+    address, payload = matches[0]
+    if address == 0 or not payload or address + len(payload) > 0x10000:
+        raise BuildError("launch TAP CODE block is outside Spectrum RAM")
+    return address, payload
 
 
 def _read_version(
@@ -232,8 +302,14 @@ def validate_inputs(manifest_path: Path) -> InstallerInputs:
     version_text, version = _read_version(manifest["version"], manifest_path)
 
     launch = manifest["launch"]
-    if not isinstance(launch, dict) or set(launch) != {"tap"}:
-        raise BuildError("launch needs exactly one tap name")
+    if not isinstance(launch, dict) or set(launch) not in (
+        {"tap"},
+        {"tap", "mode"},
+    ):
+        raise BuildError("launch needs a tap name and optional mode")
+    launch_mode = launch.get("mode", "tape")
+    if launch_mode not in ("tape", "direct-code"):
+        raise BuildError("launch mode must be 'tape' or 'direct-code'")
     tap_name = launch["tap"]
     try:
         installer_package.validate_name(tap_name)
@@ -277,15 +353,10 @@ def validate_inputs(manifest_path: Path) -> InstallerInputs:
     except ValueError as error:
         raise BuildError(f"invalid loading screen: {error}") from error
 
-    entries: list[installer_package.InputEntry] = [
-        installer_package.InputEntry(
-            "LOAD",
-            f"{stem}.ZX",
-            build_local_launcher(stem, tap_name),
-            installer_package.FLAG_LAUNCHER,
-        )
-    ]
-    installed_names: set[str] = set()
+    entries: list[installer_package.InputEntry] = []
+    launch_name = tap_name
+    launch_address: int | None = None
+    launch_found = False
     for item in manifest["files"]:
         if not isinstance(item, dict) or set(item) != {"source", "name", "role"}:
             raise BuildError("each file needs exactly source, name and role")
@@ -296,14 +367,30 @@ def validate_inputs(manifest_path: Path) -> InstallerInputs:
             installer_package.validate_role(role)
         except (installer_package.PackageError, TypeError) as error:
             raise BuildError(str(error)) from error
-        entries.append(
-            installer_package.InputEntry(
-                role, name, _source(manifest_path, item["source"]).read_bytes()
-            )
-        )
-        installed_names.add(name.casefold())
-    if tap_name.casefold() not in installed_names:
+        data = _source(manifest_path, item["source"]).read_bytes()
+        if name.casefold() == tap_name.casefold():
+            launch_found = True
+            if launch_mode == "direct-code":
+                launch_address, data = extract_tap_code(data)
+                launch_name = f"{stem}.BIN"
+                role = "CODE"
+                name = launch_name
+                try:
+                    installer_package.validate_name(name)
+                except installer_package.PackageError as error:
+                    raise BuildError(f"invalid direct-code name: {error}") from error
+        entries.append(installer_package.InputEntry(role, name, data))
+    if not launch_found:
         raise BuildError("launch TAP must be one of the installed files")
+    entries.insert(
+        0,
+        installer_package.InputEntry(
+            "LOAD",
+            f"{stem}.ZX",
+            build_local_launcher(stem, launch_name, launch_address),
+            installer_package.FLAG_LAUNCHER,
+        ),
+    )
     entries.append(
         installer_package.InputEntry(
             "VERS",
@@ -317,6 +404,8 @@ def validate_inputs(manifest_path: Path) -> InstallerInputs:
         version_text=version_text,
         version=version,
         tap_name=tap_name,
+        launch_name=launch_name,
+        launch_address=launch_address,
         placement=placement,
         row_offset=row_offset,
         palette=palette,
@@ -326,6 +415,34 @@ def validate_inputs(manifest_path: Path) -> InstallerInputs:
         screen_notice=compilation.notice,
         entries=tuple(entries),
     )
+
+
+PROGRESS_INTERIOR = spectrum_screen.INSTALLER_PANEL_WIDTH * 8 - 10
+PROGRESS_PREPARED_TARGET = 8
+PROGRESS_CACHED_TARGET = 12
+PROGRESS_INSTALLED_TARGET = PROGRESS_INTERIOR - 4
+
+
+def entry_progress_targets(
+    entries: Iterable[installer_package.PackedEntry],
+) -> tuple[int, ...]:
+    """Map cumulative installed bytes into the user-visible install span."""
+
+    raw_sizes = [len(entry.raw) for entry in entries]
+    total = sum(raw_sizes)
+    if not total:
+        raise BuildError("progress needs at least one non-empty package entry")
+    span = PROGRESS_INSTALLED_TARGET - PROGRESS_CACHED_TARGET
+    cumulative = 0
+    result: list[int] = []
+    for size in raw_sizes:
+        cumulative += size
+        result.append(
+            PROGRESS_CACHED_TARGET
+            + (span * cumulative + total // 2) // total
+        )
+    result[-1] = PROGRESS_INSTALLED_TARGET
+    return tuple(result)
 
 
 def _config_text(
@@ -350,6 +467,8 @@ def _config_text(
             f"defc PROGRESS_X = {spectrum_screen.INSTALLER_PANEL_X}",
             f"defc PROGRESS_Y = {y}",
             f"defc PROGRESS_WIDTH = {spectrum_screen.INSTALLER_PANEL_WIDTH}",
+            f"defc PROGRESS_PREPARED_TARGET = {PROGRESS_PREPARED_TARGET}",
+            f"defc PROGRESS_CACHED_TARGET = {PROGRESS_CACHED_TARGET}",
             f"defc UI_ATTR = ${spectrum_screen.INSTALLER_PANEL_PALETTES[palette]:02X}",
             f"defc BAR_UI_ATTR = ${spectrum_screen.INSTALLER_PANEL_PALETTES[bar_palette]:02X}",
             f"defc STATUS_UI_ATTR = ${spectrum_screen.INSTALLER_PANEL_PALETTES[text_palette]:02X}",
@@ -358,7 +477,16 @@ def _config_text(
     )
 
 
-def _paths_text(package_name: str, temp_name: str) -> str:
+def _paths_text(
+    package_name: str,
+    temp_name: str,
+    progress_targets: Iterable[int] | None = None,
+) -> str:
+    targets = tuple(progress_targets) if progress_targets is not None else (
+        (PROGRESS_INSTALLED_TARGET,) * installer_package.MAX_ENTRIES
+    )
+    if not targets:
+        raise BuildError("installer needs entry progress targets")
     return "\n".join(
         (
             "; Generated by tools/build_installer.py; do not edit.",
@@ -366,6 +494,7 @@ def _paths_text(package_name: str, temp_name: str) -> str:
             'INSTALL_PACKAGE_PATH: defm "' + package_name + '", 0',
             'INSTALL_TEMP_PATH: defm "' + temp_name + '", 0',
             'INSTALL_REPLACE_PATH: defm "SPXI.TMP", 0',
+            "progress_entry_targets: defb " + ",".join(map(str, targets)),
             "",
         )
     )
@@ -484,7 +613,7 @@ def build(
     manifest = inputs.manifest
     stem = manifest["stem"]
     try:
-        package, _ = installer_package.build_package(
+        package, packed_entries = installer_package.build_package(
             inputs.entries, inputs.version, zx0=zx0
         )
     except installer_package.PackageError as error:
@@ -503,9 +632,17 @@ def build(
         text_palette=inputs.text_palette,
         force_install=force_install,
     )
-    paths = _paths_text(package_name, temp_name)
+    paths = _paths_text(
+        package_name, temp_name, entry_progress_targets(packed_entries)
+    )
     installer = assemble_installer(config, paths, assembler)
-    boot = build_remote_boot(stem, code_name, screen_name, inputs.tap_name)
+    boot = build_remote_boot(
+        stem,
+        code_name,
+        screen_name,
+        inputs.launch_name,
+        inputs.launch_address,
+    )
 
     with tempfile.TemporaryDirectory(prefix="spxi-resource-") as raw_temp:
         staging = Path(raw_temp)

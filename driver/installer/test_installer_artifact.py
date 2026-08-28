@@ -105,7 +105,8 @@ def target_validator_gate(assembler: str) -> None:
                 "SECTION data_user\n"
                 'INSTALL_PACKAGE_PATH: defm "DEMO.PKG", 0\n'
                 'INSTALL_TEMP_PATH: defm "DEMO.$$$", 0\n'
-                'INSTALL_REPLACE_PATH: defm "SPXI.TMP", 0\n',
+                'INSTALL_REPLACE_PATH: defm "SPXI.TMP", 0\n'
+                "progress_entry_targets: defb 20,40,50\n",
                 encoding="ascii",
             )
             (work / "package.bin").write_bytes(image)
@@ -196,43 +197,6 @@ HEADER_SECOND_FLAGS = installer_package.HEADER_SIZE + installer_package.ENTRY_SI
 HEADER_SECOND_OFFSET = installer_package.HEADER_SIZE + installer_package.ENTRY_SIZE + 8
 
 
-def progress_schedule(entry_count: int) -> list[int]:
-    """Return the rounded target for each real installer work unit."""
-
-    interior = 8 * 8 - 10
-    total = entry_count + 3
-    return [
-        interior
-        if completed == total
-        else (interior * completed + total // 2) // total
-        for completed in range(1, total + 1)
-    ]
-
-
-def progress_schedule_gate() -> None:
-    """Keep the host contract aligned with the runtime's dynamic schedule."""
-
-    expected_schedules = {
-        1: [14, 27, 41, 54],
-        3: [9, 18, 27, 36, 45, 54],
-        15: list(range(3, 55, 3)),
-    }
-    for entry_count in (1, 3, 15):
-        targets = progress_schedule(entry_count)
-        if len(targets) != entry_count + 3:
-            raise SystemExit(
-                f"progress schedule has filler/missing units for N={entry_count}"
-            )
-        if targets != expected_schedules[entry_count]:
-            raise SystemExit(
-                f"progress schedule is not proportional for N={entry_count}: {targets!r}"
-            )
-        if any(current <= previous for previous, current in zip(targets, targets[1:])):
-            raise SystemExit(f"progress schedule regresses for N={entry_count}: {targets!r}")
-        if targets[-1] != 8 * 8 - 10:
-            raise SystemExit(f"progress schedule does not finish full for N={entry_count}")
-
-
 def main() -> int:
     text = "\n".join(path.read_text(encoding="ascii") for path in (SOURCE,) + MODULES)
     for forbidden in ("DEMOAPP1", "SJPK", "SJVR", "CLEAR42", "boot.zx", "/CFG"):
@@ -320,7 +284,22 @@ def main() -> int:
                 "installer runtime staging geometry differs from host package geometry: "
                 f"{actual_geometry!r} != {expected_geometry!r}"
             )
-    progress_schedule_gate()
+    for required in (
+        "progress_prepared:",
+        "progress_cached:",
+        "progress_entry:",
+        "call progress_complete\n    ld hl,status_ready",
+        "call ui_status\n    call ready_hold",
+    ):
+        if required not in text:
+            raise SystemExit(f"installer user-visible progress contract missing: {required}")
+    for forbidden in (
+        "status_checking:",
+        "status_cleanup:",
+        "progress_step_no",
+    ):
+        if forbidden in text:
+            raise SystemExit(f"installer exposes internal progress state: {forbidden}")
     target_validator_gate(assembler)
     counts = ", ".join(
         f"{path.name}={len(path.read_text(encoding='ascii').splitlines())} lines"

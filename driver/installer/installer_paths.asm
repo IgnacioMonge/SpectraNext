@@ -3,3 +3,4 @@ SECTION data_user
 INSTALL_PACKAGE_PATH: defm "PACKAGE.BIN", 0
 INSTALL_TEMP_PATH:    defm "PACKAGE.TMP", 0
 INSTALL_REPLACE_PATH: defm "SPXI.TMP", 0
+progress_entry_targets: defb 50

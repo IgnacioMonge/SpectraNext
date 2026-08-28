@@ -107,7 +107,7 @@ installer_start:
     call ui_init
     ld a,'P'
     ld (error_stage),a
-    ld hl,status_package
+    ld hl,status_prepare
     call ui_status
 IF INSTALL_PACKAGE_SIZE > COPY_PRIMARY_SIZE
     call sram_reserve
@@ -115,9 +115,7 @@ IF INSTALL_PACKAGE_SIZE > COPY_PRIMARY_SIZE
 ENDIF
     call fetch_package
     jp c,installer_failed
-    call progress_step
-    ld hl,status_checking
-    call ui_status
+    call progress_prepared
 IF INSTALL_FORCE_INSTALL
     jr installer_update
 ELSE
@@ -131,19 +129,18 @@ ENDIF
     ld hl,status_current
     call ui_status
     call progress_complete
-    jp installer_ready
+    call ready_hold
+    jr installer_success
 ENDIF
 installer_update:
     ld a,'K'
     ld (error_stage),a
-    ld hl,status_cache
-    call ui_status
     call cache_package
     jp c,installer_failed
 IF INSTALL_PACKAGE_SIZE > COPY_PRIMARY_SIZE
     call sram_release
 ENDIF
-    call progress_step
+    call progress_cached
 installer_install:
     ld a,'I'
     ld (error_stage),a
@@ -153,14 +150,14 @@ installer_install:
     jp c,installer_failed
     ld a,'X'
     ld (error_stage),a
-    ld hl,status_cleanup
-    call ui_status
     call remove_temp_checked
     jp c,installer_failed
-    call progress_step
 installer_ready:
+    call progress_complete
     ld hl,status_ready
     call ui_status
+    call ready_hold
+installer_success:
     ld bc,0
     ld hl,0
     pop iy
@@ -263,4 +260,15 @@ error_hold_inner:
     jr nz,error_hold_inner
     dec d
     jr nz,error_hold_outer
+    ret
+
+; Keep the completed bar and READY receipt visible before BASIC resumes.
+; One 16-bit busy pass is bounded and lasts about 0.5 s at 3.5 MHz.
+ready_hold:
+    ld bc,0
+ready_hold_loop:
+    dec bc
+    ld a,b
+    or c
+    jr nz,ready_hold_loop
     ret

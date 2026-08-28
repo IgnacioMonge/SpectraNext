@@ -29,52 +29,32 @@ defc BAR_INTERIOR = PROGRESS_WIDTH * 8 - 10
 defc BAR_START_X = PROGRESS_X * 8 + 5
 defc PANEL_NIBBLE_X = PROGRESS_X * 2
 defc PANEL_NIBBLE_WIDTH = PROGRESS_WIDTH * 2
+IFNDEF PROGRESS_PREPARED_TARGET
+    defc PROGRESS_PREPARED_TARGET = 8
+ENDIF
+IFNDEF PROGRESS_CACHED_TARGET
+    defc PROGRESS_CACHED_TARGET = 12
+ENDIF
 
-; Progress units are download, cache, each package entry, and cleanup. The
-; package validator has populated entry_count before the first call here.
-progress_step:
-    ld a,(progress_step_no)
-    ld e,a
-    ld a,(entry_count)
-    add a,3
-    ld c,a
-    ld a,e
-    cp c
-    ret nc
-    inc a
-    ld (progress_step_no),a
-    ld e,a
-    cp c
-    jr z,progress_step_final
+progress_prepared:
+    ld a,PROGRESS_PREPARED_TARGET
+    jr progress_set_target
 
-    ; Rounded proportional target: BAR_INTERIOR * completed / total. The
-    ; bounded local arithmetic avoids a division-library pull (total <= 18).
-    ld b,a
-    ld de,BAR_INTERIOR
-    ld hl,0
-progress_target_product:
-    add hl,de
-    djnz progress_target_product
-    ld a,c
-    srl a
+progress_cached:
+    ld a,PROGRESS_CACHED_TARGET
+    jr progress_set_target
+
+; entry_index is one-based after load_entry_metadata. The generated table
+; weights each target by cumulative raw bytes, not internal operation count.
+progress_entry:
+    ld a,(entry_index)
+    dec a
     ld e,a
     ld d,0
+    ld hl,progress_entry_targets
     add hl,de
-    ld e,c
-    ld d,0
-    ld b,0
-progress_target_divide:
-    or a
-    sbc hl,de
-    jr c,progress_target_ready
-    inc b
-    jr progress_target_divide
-progress_target_ready:
-    ld a,b
-    ld (bar_target),a
-    jr progress_fill
-progress_step_final:
-    ld a,BAR_INTERIOR
+    ld a,(hl)
+progress_set_target:
     ld (bar_target),a
 progress_fill:
     ld a,(bar_pixels)
@@ -121,16 +101,12 @@ progress_fill_rows:
     ret
 
 progress_complete:
-    ; Verification may establish that no install work is needed. Complete in
-    ; one bounded draw instead of replaying a synthetic schedule.
     ld a,BAR_INTERIOR
-    ld (bar_target),a
-    jr progress_fill
+    jr progress_set_target
 
 ui_init:
     xor a
     out ($FE),a
-    ld (progress_step_no),a
     ld (bar_pixels),a
     call ui_clear_bar
     call ui_clear_status
@@ -406,12 +382,9 @@ ui_error_nibble:
     daa
     ret
 
-status_package:  defm "DOWNLOADING",0
-status_checking: defm "CHECKING VERSION",0
+status_prepare:  defm "PREPARING",0
 status_current:  defm "UP TO DATE",0
-status_cache:    defm "PREPARING",0
 status_install:  defm "INSTALLING",0
-status_cleanup:  defm "FINISHING",0
 status_ready:    defm "READY",0
 status_error:    defm "ERROR X XX",0
 

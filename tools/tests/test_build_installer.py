@@ -11,6 +11,22 @@ from tools import build_installer, installer_package, spectrum_screen
 
 class BuildInstallerTests(unittest.TestCase):
     @staticmethod
+    def tap_code(payload: bytes, address: int = 0x7000) -> bytes:
+        header = (
+            b"\0\x03"
+            + b"DEMO".ljust(10, b" ")
+            + len(payload).to_bytes(2, "little")
+            + address.to_bytes(2, "little")
+            + (0x8000).to_bytes(2, "little")
+        )
+        return b"".join(
+            (
+                build_installer._tap_block(header),
+                build_installer._tap_block(b"\xff" + payload),
+            )
+        )
+
+    @staticmethod
     def basic_lines(image: bytes) -> list[tuple[int, bytes]]:
         """Return tokenized BASIC lines from a generated single-program .ZX."""
         header_length = int.from_bytes(image[:2], "little")
@@ -268,6 +284,57 @@ class BuildInstallerTests(unittest.TestCase):
             bytes((build_installer.TOKEN_LOAD,)) + b' ""',
         )
         self.assertEqual(tuple(statements), expected)
+
+    def test_direct_code_launch_installs_raw_code_and_avoids_tape_rom(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest = self.fixture(root)
+            code = bytes(range(256)) * 4
+            (root / "DEMO.tap").write_bytes(self.tap_code(code))
+            data = json.loads(manifest.read_text())
+            data["launch"]["mode"] = "direct-code"
+            manifest.write_text(json.dumps(data), encoding="utf-8")
+
+            inputs = build_installer.validate_inputs(manifest)
+
+            self.assertEqual(inputs.launch_name, "DEMO.BIN")
+            self.assertEqual(inputs.launch_address, 0x7000)
+            installed = {entry.name: entry.data for entry in inputs.entries}
+            self.assertNotIn("DEMO.tap", installed)
+            self.assertEqual(installed["DEMO.BIN"], code)
+            statements = [
+                body
+                for _, body in self.basic_lines(installed["DEMO.ZX"])
+            ]
+            self.assertNotIn(b'%tapein "DEMO.tap"', statements)
+            self.assertIn(
+                b'%aload "DEMO.BIN" '
+                + bytes((build_installer.TOKEN_CODE,))
+                + b" "
+                + build_installer._zx_integer(0x7000),
+                statements,
+            )
+            self.assertEqual(
+                statements[-1],
+                bytes((build_installer.TOKEN_RANDOMIZE,))
+                + b" "
+                + bytes((build_installer.TOKEN_USR,))
+                + b" "
+                + build_installer._zx_integer(0x7000),
+            )
+
+    def test_progress_targets_weight_real_installed_bytes(self) -> None:
+        def entry(name: str, size: int) -> installer_package.PackedEntry:
+            return installer_package.PackedEntry(
+                b"DATA", name, bytes(size), b"x", 0, 0, 0, 0
+            )
+
+        targets = build_installer.entry_progress_targets(
+            (entry("LARGE", 70), entry("MEDIUM", 20), entry("SMALL", 10))
+        )
+
+        self.assertEqual(targets, (39, 46, 50))
+        self.assertEqual(targets[-1], build_installer.PROGRESS_INSTALLED_TARGET)
 
 
 if __name__ == "__main__":
