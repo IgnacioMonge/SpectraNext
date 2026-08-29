@@ -31,9 +31,17 @@ defc CTRLREG = $033B
 ; HL carries the entry point because that is what HLCALL jumps to, so no
 ; ROM call reached this way can take an argument in HL. The ones that do
 ; (GETHOSTBYNAME) go through IXCALL below.
+;
+; HLCALL/IXCALL page the cart over $0000-$3FFF, including the IM1 vector
+; at $0038. Blocking entries (ACCEPT, RECV, CONNECT) may spin while paged
+; in; an enabled interrupt then fetches cart flash instead of the ROM ISR.
+; Disable interrupts around the trampoline and restore the caller's IFF.
 _spxn_rom_hlcall:
     push iy
     push ix
+    ld   a, i
+    di
+    push af                 ; IFF2 in P/V
 
     ld   a, (_spxn_regs)
     ld   bc, (_spxn_regs + 1)
@@ -46,6 +54,9 @@ _spxn_rom_hlcall:
 _spxn_rom_ixcall:
     push iy
     push ix
+    ld   a, i
+    di
+    push af                 ; IFF2 in P/V
     ld   (target), hl
 
     ld   a, (_spxn_regs)
@@ -64,12 +75,20 @@ _spxn_rom_ixcall:
 ; Nothing between the call and the flag test may disturb F, and neither
 ; LD nor SET does.
 store:
-    push af                 ; keep flags and A across the stores
+    push af                 ; ROM A+F
     ld   (_spxn_regs + 1), bc
     ld   (_spxn_regs + 3), de
     ld   (_spxn_regs + 5), hl
     pop  af
     ld   (_spxn_regs), a
+    push af
+    pop  bc                 ; B=ROM A, C=ROM F
+    pop  af                 ; caller IFF2 in P/V
+    jp   po, no_ei
+    ei
+no_ei:
+    push bc
+    pop  af                 ; ROM flags for the tests below
     jr   nc, no_rom_error
     ld   (last_error), a
 no_rom_error:
