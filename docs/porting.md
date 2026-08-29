@@ -415,15 +415,16 @@ directly through RAM:
 %chmod "APP.OVL", 32768
 ```
 
-The installer exposes user work, not ROM calls. `PREPARING` covers package
-download, validation and caching; `INSTALLING` advances by cumulative raw bytes
-published and verified; `READY` is rendered only after cleanup, with a full bar
-held briefly before launch. Internal `OPEN`, `CHMOD`, `RENAME` and cleanup calls
-never create transient status messages. The product cannot launch unless all
-final entries pass their post-write size/integrity checks and the temporary has
-been removed. The generated SPXV marker remains the final entry, so a stale TAP,
-overlay atlas or data file stops the transaction before its completion receipt
-is written.
+The installer exposes user work, not ROM calls. Its initial status is the exact
+uppercase `<STEM> <VERSION>` identity generated from the manifest; it remains
+visible through package download, validation and caching instead of a generic
+`PREPARING` message. `INSTALLING` advances by cumulative raw bytes published and
+verified; `READY` is rendered only after cleanup, with a full bar held briefly
+before launch. Internal `OPEN`, `CHMOD`, `RENAME` and cleanup calls never create
+transient status messages. The product cannot launch unless all final entries
+pass their post-write size/integrity checks and the temporary has been removed.
+The generated SPXV marker remains the final entry, so a stale TAP, overlay atlas
+or data file stops the transaction before its completion receipt is written.
 
 ## Delivery
 
@@ -533,10 +534,14 @@ added to the resource.
 
 Before installer work starts, obtain the artwork, whether installer information
 belongs at `top` or `bottom`, any character-row offset, and the bar/text palettes.
-When placement is omitted, the panel defaults to `bottom`.
-The overlay remains centred and 64x16 pixels, with a 56x4 progress bar and the
-condensed Ikkle font embedded in the installer. `white-on-black` is the default
-for both elements. `bar_palette` and `text_palette` independently accept any
+When placement is omitted, the panel defaults to `bottom`. The two-row overlay
+remains centred and 16 pixels high. Its build-time width is the larger of the
+64-pixel minimum and the exact `<STEM> <VERSION>` identity plus at least four
+pixels of padding on each side; that width remains fixed for the whole installer
+run. The compiler rejects identities that exceed the 240-pixel maximum instead
+of truncating them. The progress bar fills the generated width and the condensed
+Ikkle font is embedded in the installer. `white-on-black` is the default for
+both elements. `bar_palette` and `text_palette` independently accept any
 `ink-on-paper` combination of the eight ZX colours; the legacy `palette` field
 still sets both. Panel attributes are always BRIGHT and never FLASH. Products
 do not choose horizontal coordinates, dimensions or a font.
@@ -554,11 +559,12 @@ byte-for-byte into the published resource: the compiler never clears its
 bitmap or changes colour, PAPER, INK, BRIGHT or FLASH attributes. The installer
 overlays its fixed panel only in live VRAM. Without an offset, `top` uses
 character rows 1-2 and `bottom` uses rows 21-22; `row_offset` moves both rows
-while rejecting any placement outside the screen. The panel occupies columns
-12-19; its first row uses `bar_palette` and its second uses `text_palette`.
-Runtime statuses are `PREPARING`, `INSTALLING`, `UP TO DATE`, `READY`, or
-`ERROR X XX`. The progress bar reserves its final pixels for successful cleanup
-and always reaches 100% before `READY` returns control to the launcher.
+while rejecting any placement outside the screen. The generated panel is
+horizontally centred; its first row uses `bar_palette` and its second uses
+`text_palette`. Runtime text is the generated package identity, `INSTALLING`,
+`UP TO DATE`, `READY`, or `ERROR X XX`. The progress bar reserves its final
+pixels for successful cleanup and always reaches 100% before `READY` returns
+control to the launcher.
 
 `launch.tap` keeps the compatible `%tapein` + `LOAD ""` route. Products whose
 TAP contains exactly one CODE block may opt into `"mode": "direct-code"` in the

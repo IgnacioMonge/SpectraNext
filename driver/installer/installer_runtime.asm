@@ -107,7 +107,7 @@ installer_start:
     call ui_init
     ld a,'P'
     ld (error_stage),a
-    ld hl,status_prepare
+    ld hl,install_identity
     call ui_status
 IF INSTALL_PACKAGE_SIZE > COPY_PRIMARY_SIZE
     call sram_reserve

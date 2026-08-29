@@ -27,6 +27,7 @@ INSTALLER_SOURCE = "spectranext_installer.asm"
 INSTALLER_ADDR = 0x6000
 SCREEN_ADDR = 0x4000
 STEM_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,7}$")
+DEFAULT_INSTALL_IDENTITY = "PACKAGE 0.0.0"
 
 TOKEN_CODE = 0xAF
 TOKEN_USR = 0xC0
@@ -50,6 +51,8 @@ class InstallerInputs:
     manifest: dict[str, Any]
     version_text: str
     version: tuple[int, int, int]
+    identity: str
+    panel_width: int
     tap_name: str
     launch_name: str
     launch_address: int | None
@@ -300,6 +303,11 @@ def validate_inputs(manifest_path: Path) -> InstallerInputs:
     manifest = load_manifest(manifest_path)
     stem = manifest["stem"]
     version_text, version = _read_version(manifest["version"], manifest_path)
+    identity = f"{stem} {version_text}".upper()
+    try:
+        _, panel_width = spectrum_screen.installer_panel_geometry(identity)
+    except ValueError as error:
+        raise BuildError(f"invalid installer identity: {error}") from error
 
     launch = manifest["launch"]
     if not isinstance(launch, dict) or set(launch) not in (
@@ -403,6 +411,8 @@ def validate_inputs(manifest_path: Path) -> InstallerInputs:
         manifest=manifest,
         version_text=version_text,
         version=version,
+        identity=identity,
+        panel_width=panel_width,
         tap_name=tap_name,
         launch_name=launch_name,
         launch_address=launch_address,
@@ -425,14 +435,17 @@ PROGRESS_INSTALLED_TARGET = PROGRESS_INTERIOR - 4
 
 def entry_progress_targets(
     entries: Iterable[installer_package.PackedEntry],
+    panel_width: int = spectrum_screen.INSTALLER_PANEL_WIDTH,
 ) -> tuple[int, ...]:
     """Map cumulative installed bytes into the user-visible install span."""
 
+    spectrum_screen.installer_panel_x(panel_width)
     raw_sizes = [len(entry.raw) for entry in entries]
     total = sum(raw_sizes)
     if not total:
         raise BuildError("progress needs at least one non-empty package entry")
-    span = PROGRESS_INSTALLED_TARGET - PROGRESS_CACHED_TARGET
+    installed_target = panel_width * 8 - 14
+    span = installed_target - PROGRESS_CACHED_TARGET
     cumulative = 0
     result: list[int] = []
     for size in raw_sizes:
@@ -441,7 +454,7 @@ def entry_progress_targets(
             PROGRESS_CACHED_TARGET
             + (span * cumulative + total // 2) // total
         )
-    result[-1] = PROGRESS_INSTALLED_TARGET
+    result[-1] = installed_target
     return tuple(result)
 
 
@@ -454,8 +467,10 @@ def _config_text(
     bar_palette: str | None = None,
     text_palette: str | None = None,
     force_install: bool = False,
+    panel_width: int = spectrum_screen.INSTALLER_PANEL_WIDTH,
 ) -> str:
     y = spectrum_screen.installer_panel_row(placement, row_offset)
+    x = spectrum_screen.installer_panel_x(panel_width)
     bar_palette = palette if bar_palette is None else bar_palette
     text_palette = palette if text_palette is None else text_palette
     return "\n".join(
@@ -464,9 +479,9 @@ def _config_text(
             f"defc INSTALL_PACKAGE_SIZE = {len(package)}",
             f"defc INSTALL_PACKAGE_CRC = ${installer_package.crc16_ccitt(package):04X}",
             f"defc INSTALL_FORCE_INSTALL = {int(force_install)}",
-            f"defc PROGRESS_X = {spectrum_screen.INSTALLER_PANEL_X}",
+            f"defc PROGRESS_X = {x}",
             f"defc PROGRESS_Y = {y}",
-            f"defc PROGRESS_WIDTH = {spectrum_screen.INSTALLER_PANEL_WIDTH}",
+            f"defc PROGRESS_WIDTH = {panel_width}",
             f"defc PROGRESS_PREPARED_TARGET = {PROGRESS_PREPARED_TARGET}",
             f"defc PROGRESS_CACHED_TARGET = {PROGRESS_CACHED_TARGET}",
             f"defc UI_ATTR = ${spectrum_screen.INSTALLER_PANEL_PALETTES[palette]:02X}",
@@ -481,7 +496,10 @@ def _paths_text(
     package_name: str,
     temp_name: str,
     progress_targets: Iterable[int] | None = None,
+    *,
+    identity: str = DEFAULT_INSTALL_IDENTITY,
 ) -> str:
+    spectrum_screen.installer_panel_geometry(identity)
     targets = tuple(progress_targets) if progress_targets is not None else (
         (PROGRESS_INSTALLED_TARGET,) * installer_package.MAX_ENTRIES
     )
@@ -494,6 +512,7 @@ def _paths_text(
             'INSTALL_PACKAGE_PATH: defm "' + package_name + '", 0',
             'INSTALL_TEMP_PATH: defm "' + temp_name + '", 0',
             'INSTALL_REPLACE_PATH: defm "SPXI.TMP", 0',
+            'install_identity: defm "' + identity.upper() + '", 0',
             "progress_entry_targets: defb " + ",".join(map(str, targets)),
             "",
         )
@@ -631,9 +650,13 @@ def build(
         bar_palette=inputs.bar_palette,
         text_palette=inputs.text_palette,
         force_install=force_install,
+        panel_width=inputs.panel_width,
     )
     paths = _paths_text(
-        package_name, temp_name, entry_progress_targets(packed_entries)
+        package_name,
+        temp_name,
+        entry_progress_targets(packed_entries, inputs.panel_width),
+        identity=inputs.identity,
     )
     installer = assemble_installer(config, paths, assembler)
     boot = build_remote_boot(
@@ -681,7 +704,9 @@ def build(
                     palette=inputs.palette,
                     bar_palette=inputs.bar_palette,
                     text_palette=inputs.text_palette,
-                    status="INSTALLING",
+                    status=inputs.identity,
+                    progress=0,
+                    panel_width=inputs.panel_width,
                 ),
                 preview,
             )

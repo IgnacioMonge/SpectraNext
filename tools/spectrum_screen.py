@@ -13,6 +13,8 @@ WIDTH, HEIGHT = 256, 192
 SCR_SIZE = 6912
 INSTALLER_PANEL_X = 12
 INSTALLER_PANEL_WIDTH = 8
+INSTALLER_PANEL_MAX_WIDTH = 30
+INSTALLER_IDENTITY_PADDING = 2
 INSTALLER_PANEL_ROWS = {"top": 1, "bottom": 21}
 ZX_COLOR_CODES = {
     "black": 0,
@@ -318,6 +320,45 @@ def _set_pixel(screen: bytearray, x: int, y: int) -> None:
     screen[_bitmap_offset(y, x // 8)] |= 0x80 >> (x & 7)
 
 
+def _installer_glyph(char: str) -> bytes:
+    char = char.upper()
+    if char == "_":
+        return b"\0\0\x09"
+    if char not in " -.0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+        raise ValueError(f"unsupported installer text character: {char!r}")
+    offset = (ord(char) - 32) * 3
+    return _IKKLE_FONT[offset : offset + 3]
+
+
+def installer_panel_x(panel_width: int) -> int:
+    if (
+        isinstance(panel_width, bool)
+        or not isinstance(panel_width, int)
+        or not INSTALLER_PANEL_WIDTH <= panel_width <= INSTALLER_PANEL_MAX_WIDTH
+    ):
+        raise ValueError(
+            "installer panel width must be "
+            f"{INSTALLER_PANEL_WIDTH}..{INSTALLER_PANEL_MAX_WIDTH} cells"
+        )
+    return (32 - panel_width) // 2
+
+
+def installer_panel_geometry(identity: str) -> tuple[int, int]:
+    identity = identity.upper()
+    if not identity:
+        raise ValueError("installer identity must not be empty")
+    for char in identity:
+        _installer_glyph(char)
+    panel_width = max(
+        INSTALLER_PANEL_WIDTH,
+        (len(identity) + INSTALLER_IDENTITY_PADDING + 1) // 2,
+    )
+    if panel_width > INSTALLER_PANEL_MAX_WIDTH:
+        maximum = INSTALLER_PANEL_MAX_WIDTH * 2 - INSTALLER_IDENTITY_PADDING
+        raise ValueError(f"installer identity must be at most {maximum} characters")
+    return installer_panel_x(panel_width), panel_width
+
+
 def installer_panel_row(placement: str, row_offset: int = 0) -> int:
     if placement not in INSTALLER_PANEL_ROWS:
         raise ValueError("installer placement must be 'top' or 'bottom'")
@@ -339,11 +380,13 @@ def installer_overlay(
     text_palette: str | None = None,
     status: str = "INSTALLING",
     progress: int = 5,
+    panel_width: int = INSTALLER_PANEL_WIDTH,
 ) -> bytes:
-    """Render the fixed runtime UI onto a copy of an otherwise immutable SCR."""
+    """Render one artifact's fixed runtime UI over an immutable SCR copy."""
     if len(scr) != SCR_SIZE:
         raise ValueError("SCR must be 6912 bytes")
     panel_row = installer_panel_row(placement, row_offset)
+    panel_x = installer_panel_x(panel_width)
     bar_palette = palette if bar_palette is None else bar_palette
     text_palette = palette if text_palette is None else text_palette
     for value in (bar_palette, text_palette):
@@ -352,30 +395,27 @@ def installer_overlay(
                 "installer palette must be '<ink>-on-<paper>' using a ZX colour"
             )
     status = status.upper()
-    if len(status) > INSTALLER_PANEL_WIDTH * 2 or any(
-        not 32 <= ord(char) < 91 for char in status
-    ):
-        raise ValueError("installer status must be at most 16 supported characters")
+    if len(status) > panel_width * 2:
+        raise ValueError("installer status does not fit its compiled panel width")
+    glyphs = tuple(_installer_glyph(char) for char in status)
     if not 0 <= progress <= 8:
         raise ValueError("installer progress must be between 0 and 8")
 
     result = bytearray(scr)
-    blank_pixels = bytes(INSTALLER_PANEL_WIDTH)
+    blank_pixels = bytes(panel_width)
     panel_attrs = (
         INSTALLER_PANEL_PALETTES[bar_palette],
         INSTALLER_PANEL_PALETTES[text_palette],
     )
     for row, attribute in zip((panel_row, panel_row + 1), panel_attrs):
-        start = 6144 + row * 32 + INSTALLER_PANEL_X
-        result[start : start + INSTALLER_PANEL_WIDTH] = bytes(
-            (attribute,)
-        ) * INSTALLER_PANEL_WIDTH
+        start = 6144 + row * 32 + panel_x
+        result[start : start + panel_width] = bytes((attribute,)) * panel_width
         for y in range(row * 8, row * 8 + 8):
-            offset = _bitmap_offset(y, INSTALLER_PANEL_X)
-            result[offset : offset + INSTALLER_PANEL_WIDTH] = blank_pixels
+            offset = _bitmap_offset(y, panel_x)
+            result[offset : offset + panel_width] = blank_pixels
 
-    left = INSTALLER_PANEL_X * 8 + 4
-    right = (INSTALLER_PANEL_X + INSTALLER_PANEL_WIDTH) * 8 - 5
+    left = panel_x * 8 + 4
+    right = (panel_x + panel_width) * 8 - 5
     top = panel_row * 8 + 2
     bottom = top + 3
     for x in range(left, right + 1):
@@ -389,13 +429,9 @@ def installer_overlay(
         for x in range(left + 1, left + 1 + fill):
             _set_pixel(result, x, y)
 
-    text_x = INSTALLER_PANEL_X * 8 + (
-        INSTALLER_PANEL_WIDTH * 8 - len(status) * 4
-    ) // 2
+    text_x = panel_x * 8 + (panel_width * 8 - len(status) * 4) // 2
     text_y = (panel_row + 1) * 8 + 1
-    for char in status:
-        offset = (ord(char) - 32) * 3
-        glyph = _IKKLE_FONT[offset : offset + 3]
+    for glyph in glyphs:
         rows = tuple(nibble for byte in glyph for nibble in (byte >> 4, byte & 15))
         for dy, nibble in enumerate(rows):
             bits = _IKKLE_LUT[nibble] >> 4

@@ -8,6 +8,7 @@ from pathlib import Path
 from tools.spectrum_screen import (
     INSTALLER_ATTR,
     INSTALLER_PANEL_PALETTES,
+    INSTALLER_PANEL_MAX_WIDTH,
     INSTALLER_PANEL_WIDTH,
     INSTALLER_PANEL_X,
     SCR_SIZE,
@@ -20,6 +21,8 @@ from tools.spectrum_screen import (
     decode_png,
     fit_pixels,
     installer_overlay,
+    installer_panel_geometry,
+    installer_panel_x,
     rcs_screen,
     write_preview,
 )
@@ -73,8 +76,8 @@ class SpectrumScreenTests(unittest.TestCase):
         )
         expected = b"".join(
             _IKKLE_FONT[(ord(char) - 32) * 3 : (ord(char) - 32) * 3 + 3]
-            for char in "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-        )
+            for char in "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-."
+        ) + b"\0\0\x09"
         self.assertEqual(expected, values)
 
     def test_scr_passthrough_and_size(self):
@@ -284,6 +287,30 @@ class SpectrumScreenTests(unittest.TestCase):
             installer_overlay(source, "top", palette="invalid")
         with self.assertRaisesRegex(ValueError, "outside"):
             installer_overlay(source, "bottom", row_offset=2)
+
+    def test_identity_sets_one_static_panel_geometry(self):
+        identity = "DEMO_APP 1.2.3-DEV.4"
+        panel_x, panel_width = installer_panel_geometry(identity)
+        self.assertEqual(panel_x, installer_panel_x(panel_width))
+        self.assertGreater(panel_width, INSTALLER_PANEL_WIDTH)
+
+        source = bytes(range(256)) * 27
+        out = installer_overlay(
+            source,
+            "bottom",
+            status=identity,
+            panel_width=panel_width,
+        )
+        for col in range(32):
+            actual = out[6144 + 22 * 32 + col]
+            if panel_x <= col < panel_x + panel_width:
+                self.assertEqual(actual, INSTALLER_ATTR)
+            else:
+                self.assertEqual(actual, source[6144 + 22 * 32 + col])
+
+        maximum = INSTALLER_PANEL_MAX_WIDTH * 2 - 2
+        with self.assertRaisesRegex(ValueError, f"at most {maximum}"):
+            installer_panel_geometry("X" * (maximum + 1))
 
 
 if __name__ == "__main__":

@@ -106,6 +106,7 @@ def target_validator_gate(assembler: str) -> None:
                 'INSTALL_PACKAGE_PATH: defm "DEMO.PKG", 0\n'
                 'INSTALL_TEMP_PATH: defm "DEMO.$$$", 0\n'
                 'INSTALL_REPLACE_PATH: defm "SPXI.TMP", 0\n'
+                'install_identity: defm "DEMO 1.2.3", 0\n'
                 "progress_entry_targets: defb 20,40,50\n",
                 encoding="ascii",
             )
@@ -285,6 +286,7 @@ def main() -> int:
                 f"{actual_geometry!r} != {expected_geometry!r}"
             )
     for required in (
+        "ld hl,install_identity\n    call ui_status",
         "progress_prepared:",
         "progress_cached:",
         "progress_entry:",
@@ -297,6 +299,7 @@ def main() -> int:
         "status_checking:",
         "status_cleanup:",
         "progress_step_no",
+        "status_prepare:",
     ):
         if forbidden in text:
             raise SystemExit(f"installer exposes internal progress state: {forbidden}")

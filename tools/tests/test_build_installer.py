@@ -100,6 +100,7 @@ class BuildInstallerTests(unittest.TestCase):
             self.assertEqual(len(records), 4)
             self.assertTrue((output / "boot.zx").read_bytes())
             self.assertGreater((output / "DEMO.INS").stat().st_size, 1700)
+            self.assertIn(b"DEMO 1.2.3\0", (output / "DEMO.INS").read_bytes())
             self.assertEqual((output / "DEMO.SCR").stat().st_size, 6912)
             self.assertEqual(
                 (output / "DEMO.SCR").read_bytes(),
@@ -220,6 +221,40 @@ class BuildInstallerTests(unittest.TestCase):
         self.assertIn("defc INSTALL_FORCE_INSTALL = 0", normal)
         self.assertIn("defc INSTALL_FORCE_INSTALL = 1", forced)
 
+    def test_exact_identity_sets_one_build_time_panel_width(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest = self.fixture(root)
+            (root / "VERSION").write_text(
+                "1.2.3-development.42\n", encoding="ascii"
+            )
+
+            inputs = build_installer.validate_inputs(manifest)
+            self.assertEqual(inputs.identity, "DEMO 1.2.3-DEVELOPMENT.42")
+            self.assertGreater(
+                inputs.panel_width, spectrum_screen.INSTALLER_PANEL_WIDTH
+            )
+            config = build_installer._config_text(
+                b"package", "bottom", panel_width=inputs.panel_width
+            )
+            paths = build_installer._paths_text(
+                "DEMO.PKG", "DEMO.$$$", identity=inputs.identity
+            )
+            self.assertIn(f"defc PROGRESS_WIDTH = {inputs.panel_width}", config)
+            self.assertIn(
+                f"defc PROGRESS_X = {spectrum_screen.installer_panel_x(inputs.panel_width)}",
+                config,
+            )
+            self.assertIn(
+                'install_identity: defm "DEMO 1.2.3-DEVELOPMENT.42", 0', paths
+            )
+
+            (root / "VERSION").write_text(
+                "1.2.3-" + "X" * 52 + "\n", encoding="ascii"
+            )
+            with self.assertRaisesRegex(build_installer.BuildError, "identity.*at most"):
+                build_installer.validate_inputs(manifest)
+
     def test_remote_boot_keeps_failure_stop_before_post_install_black_clear(
         self,
     ) -> None:
@@ -334,6 +369,13 @@ class BuildInstallerTests(unittest.TestCase):
 
         self.assertEqual(targets, (39, 46, 50))
         self.assertEqual(targets[-1], build_installer.PROGRESS_INSTALLED_TARGET)
+        self.assertEqual(
+            build_installer.entry_progress_targets(
+                (entry("LARGE", 70), entry("MEDIUM", 20), entry("SMALL", 10)),
+                panel_width=10,
+            ),
+            (50, 61, 66),
+        )
 
 
 if __name__ == "__main__":

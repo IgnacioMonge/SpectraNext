@@ -29,6 +29,8 @@ DATA_NAME = f"{STEM}.DAT"
 MARKER = f"{STEM}.VER"
 VERSION = (1, 2, 3)
 OLDER = (1, 2, 2)
+IDENTITY = "DEMO 1.2.3-DEV.4"
+_, IDENTITY_PANEL_WIDTH = spectrum_screen.installer_panel_geometry(IDENTITY)
 
 O_RDONLY = 0x0001
 O_WRONLY_TRUNC = 0x0202
@@ -61,10 +63,22 @@ def build_fixture(force_install: bool = False) -> tuple[bytes, bytes, bytes, byt
             installer_package.FLAG_VERSION,
         ),
     )
-    package, _ = installer_package.build_package(entries, VERSION)
+    package, packed_entries = installer_package.build_package(entries, VERSION)
     installer = build_installer.assemble_installer(
-        build_installer._config_text(package, "bottom", force_install=force_install),
-        build_installer._paths_text(PACKAGE_NAME, TEMP_NAME),
+        build_installer._config_text(
+            package,
+            "bottom",
+            force_install=force_install,
+            panel_width=IDENTITY_PANEL_WIDTH,
+        ),
+        build_installer._paths_text(
+            PACKAGE_NAME,
+            TEMP_NAME,
+            build_installer.entry_progress_targets(
+                packed_entries, IDENTITY_PANEL_WIDTH
+            ),
+            identity=IDENTITY,
+        ),
     )
     return installer, package, launcher, payload
 
@@ -375,9 +389,15 @@ def case_fresh_install(
         "the installer went back to the source slot after its first XFS write",
     )
     expected = spectrum_screen.installer_overlay(
-        bytes(6912), "bottom", status="READY", progress=8
+        bytes(6912),
+        "bottom",
+        status="READY",
+        progress=8,
+        panel_width=IDENTITY_PANEL_WIDTH,
     )
-    for address in installer_panel_addresses("bottom"):
+    for address in installer_panel_addresses(
+        "bottom", panel_width=IDENTITY_PANEL_WIDTH
+    ):
         check(
             result.memory[address] == expected[address - 0x4000],
             f"runtime READY panel differs from preview at ${address:04X}",
@@ -796,24 +816,24 @@ def case_wrong_current_slot(installer: bytes, package: bytes) -> None:
         )
 
 
-def installer_panel_addresses(placement):
+def installer_panel_addresses(
+    placement, panel_width=spectrum_screen.INSTALLER_PANEL_WIDTH
+):
     panel = set()
     panel_row = spectrum_screen.installer_panel_row(placement)
+    panel_x = spectrum_screen.installer_panel_x(panel_width)
     for row in (panel_row, panel_row + 1):
         panel.update(
             range(
-                0x5800 + row * 32 + spectrum_screen.INSTALLER_PANEL_X,
-                0x5800
-                + row * 32
-                + spectrum_screen.INSTALLER_PANEL_X
-                + spectrum_screen.INSTALLER_PANEL_WIDTH,
+                0x5800 + row * 32 + panel_x,
+                0x5800 + row * 32 + panel_x + panel_width,
             )
         )
         for y in range(row * 8, row * 8 + 8):
             first = 0x4000 + spectrum_screen._bitmap_offset(
-                y, spectrum_screen.INSTALLER_PANEL_X
+                y, panel_x
             )
-            panel.update(range(first, first + spectrum_screen.INSTALLER_PANEL_WIDTH))
+            panel.update(range(first, first + panel_width))
     return panel
 
 

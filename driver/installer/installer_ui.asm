@@ -228,6 +228,12 @@ ui_status_next:
 
 ui_draw_char:
     push ix
+    cp '-'
+    jr z,ui_draw_char_dash
+    cp '.'
+    jr z,ui_draw_char_dot
+    cp '_'
+    jr z,ui_draw_char_underscore
     cp '0'
     jr c,ui_draw_char_advance
     cp '9'+1
@@ -240,6 +246,15 @@ ui_draw_char:
     jr ui_draw_char_glyph
 ui_draw_char_digit:
     sub '0'
+    jr ui_draw_char_glyph
+ui_draw_char_dash:
+    ld a,36
+    jr ui_draw_char_glyph
+ui_draw_char_dot:
+    ld a,37
+    jr ui_draw_char_glyph
+ui_draw_char_underscore:
+    ld a,38
 ui_draw_char_glyph:
     ld l,a
     ld h,0
@@ -382,7 +397,6 @@ ui_error_nibble:
     daa
     ret
 
-status_prepare:  defm "PREPARING",0
 status_current:  defm "UP TO DATE",0
 status_install:  defm "INSTALLING",0
 status_ready:    defm "READY",0
@@ -391,11 +405,12 @@ status_error:    defm "ERROR X XX",0
 ui_font_lut:
     defb $00,$22,$44,$55,$66,$88,$AA,$CC,$EE,$FF
 ui_font:
-    ; Three packed rows per glyph, ordered 0-9 then A-Z. Spaces and other
-    ; unsupported status characters use the normal advance-only path above.
+    ; Three packed rows per glyph, ordered 0-9, A-Z, then -, . and _.
+    ; Spaces and unsupported status characters advance without drawing.
     defb $26,$68,$62,$27,$22,$28,$26,$12,$58,$81,$21,$62,$56,$68,$11,$85,$71,$17
     defb $45,$76,$62,$81,$12,$22,$26,$26,$62,$26,$64,$17,$26,$68,$66,$76,$76,$67
     defb $45,$55,$54,$76,$66,$67,$85,$75,$58,$85,$75,$55,$26,$58,$62,$66,$86,$66
     defb $82,$22,$28,$41,$11,$62,$66,$87,$66,$55,$55,$58,$68,$88,$66,$86,$66,$66
     defb $26,$66,$62,$76,$67,$55,$26,$66,$74,$76,$67,$66,$45,$21,$62,$82,$22,$22
     defb $66,$66,$68,$66,$66,$62,$66,$88,$82,$66,$26,$66,$66,$62,$22,$81,$22,$58
+    defb $00,$08,$00,$00,$00,$77,$00,$00,$09
