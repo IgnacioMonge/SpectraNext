@@ -392,7 +392,7 @@ usual SDCC `_name`.
 | IX | Preserved by every public function; also consumed temporarily by `IXCALL` |
 | IY | Preserved by every public function |
 | Alternate set | Not used by the driver |
-| Interrupts | Unchanged on return. `detect` masks them around the CTRLREG write/read/restore sequence; the proof-only probe and register dump do the same while touching cart state. All restore the caller's prior state with z88dk's NMOS-safe helper pair |
+| Interrupts | Unchanged on return. The trampolines, `detect`, proof-only probe and register dump mask them while cart state is exposed. All restore the caller's prior state with z88dk's NMOS-safe helper pair |
 
 ASM next to the jump table may use carry / `A` as the ROM does. The C
 wrapper is the only public convention.

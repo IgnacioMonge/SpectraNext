@@ -39,9 +39,7 @@ defc CTRLREG = $033B
 _spxn_rom_hlcall:
     push iy
     push ix
-    ld   a, i
-    di
-    push af                 ; IFF2 in P/V
+    call asm_z80_push_di
 
     ld   a, (_spxn_regs)
     ld   bc, (_spxn_regs + 1)
@@ -54,9 +52,7 @@ _spxn_rom_hlcall:
 _spxn_rom_ixcall:
     push iy
     push ix
-    ld   a, i
-    di
-    push af                 ; IFF2 in P/V
+    call asm_z80_push_di
     ld   (target), hl
 
     ld   a, (_spxn_regs)
@@ -83,10 +79,7 @@ store:
     ld   (_spxn_regs), a
     push af
     pop  bc                 ; B=ROM A, C=ROM F
-    pop  af                 ; caller IFF2 in P/V
-    jp   po, no_ei
-    ei
-no_ei:
+    call asm_z80_pop_ei
     push bc
     pop  af                 ; ROM flags for the tests below
     jr   nc, no_rom_error

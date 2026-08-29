@@ -34,6 +34,23 @@ def main():
     image = Path(args.bin).read_bytes()
     image_head = symbol(map_text, "__CODE_head")
 
+    push_di = symbol(map_text, "asm_z80_push_di")
+    pop_ei = symbol(map_text, "asm_z80_pop_ei")
+    require(symbol(map_text, "__Z80_NMOS") == 1,
+            "target must bind the NMOS Z80 interrupt path")
+
+    bridge_start = symbol(map_text, "_spxn_rom_hlcall") - image_head
+    bridge_end = symbol(map_text, "_spxn_rom_error") - image_head
+    require(0 <= bridge_start < bridge_end <= len(image),
+            "shared ROM bridge range invalid")
+    bridge = image[bridge_start:bridge_end]
+    require(bridge.count(call(push_di)) == 2,
+            "HLCALL/IXCALL must capture IFF with the NMOS-safe helper")
+    require(bridge.count(call(pop_ei)) == 1,
+            "HLCALL/IXCALL must restore IFF with the NMOS-safe helper")
+    require(b"\xed\x57" not in bridge,
+            "shared ROM bridge must not capture IFF with LD A,I")
+
     probe_start = symbol(map_text, "spxn_ctrlreg_probe_locked") - image_head
     probe_end = symbol(map_text, "_spxn_rom_detect") - image_head
     require(0 <= probe_start < probe_end <= len(image), "CTRLREG probe range invalid")
@@ -67,7 +84,7 @@ def main():
     require(bridge.endswith(b"\xDD\xE1\xFD\xE1\xC9"),
             "MOUNT bridge must restore IX/IY and return")
 
-    print("mount artifact invariants hold")
+    print("ROM/mount artifact invariants hold")
     return 0
 
 
