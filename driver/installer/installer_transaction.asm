@@ -458,7 +458,28 @@ replace_verified:
     ld hl,INSTALL_REPLACE_PATH
     ld de,name_buffer
     ld ix,RENAME
-    jp IXCALL
+    call IXCALL
+    ret c
+    ; XFS is overlayed. RENAME publishes the name, but what it publishes is
+    ; the RAM temporary, so without this the install survives a reset and dies
+    ; on a power cut. Commit the published name.
+    ;
+    ; EIO here means the name is already backed by flash, which is what an
+    ; update over an existing install looks like; the entry is durable either
+    ; way, so only that byte is benign. Any other failure leaves a published
+    ; entry that a power cut would lose, so it fails the transaction.
+    ld hl,name_buffer
+    ld de,XFS_COMMIT
+    ld ix,CHMOD
+    call IXCALL
+    ret nc
+    cp $03                      ; errno.inc EIO: already flash-backed
+    jr z,publish_already_durable
+    scf
+    ret
+publish_already_durable:
+    or a
+    ret
 target_fail:
     push af
     call close_dest_checked

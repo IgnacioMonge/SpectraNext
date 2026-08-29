@@ -337,9 +337,12 @@ def case_fresh_install(
             f"{name} was opened for truncate/create; replace must use {REPLACE_NAME}",
         )
 
+    # XFS is overlayed: RENAME publishes the name but can leave the entry
+    # RAM-only, which survives a reset and dies on a power cut. Every
+    # published entry is committed, not just the replace temporary.
     committed = {c.path for c in result.named("CHMOD") if c.de == XFS_COMMIT}
     check(
-        committed == {REPLACE_NAME},
+        committed == {REPLACE_NAME, LAUNCHER, DATA_NAME, MARKER},
         f"committed set is {sorted(committed)}",
     )
     renamed = [c for c in result.named("RENAME") if not c.failed]
@@ -590,8 +593,9 @@ def case_update_in_place(
             f"{name} was truncated in place; Q13 replace must not open it for write",
         )
     check(
-        {c.path for c in result.named("CHMOD") if c.de == XFS_COMMIT} == {REPLACE_NAME},
-        "an update must commit only the replace temporary, not the final path",
+        {c.path for c in result.named("CHMOD") if c.de == XFS_COMMIT}
+        == {REPLACE_NAME, LAUNCHER, DATA_NAME, MARKER},
+        "an update must commit the replace temporary and every published path",
     )
     check(
         len([c for c in result.named("RENAME") if not c.failed]) == 3,
