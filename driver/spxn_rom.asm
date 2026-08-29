@@ -123,9 +123,21 @@ _spxn_rom_error_set:
 
 ; CTRLREG readback primitive shared with the proof-only diagnostics.
 ; Interrupts must already be disabled. Returns the two readbacks, masked to
-; bit 7, in L then H. The Spectranext path mirrors the fixed SDK detector:
-; preserve only bit 3 while probing and leave the final bit-7 write in place.
-; Restoring the original CTRLREG byte on that path pages the cartridge in.
+; bit 7, in L then H. The Spectranext path mirrors the fixed SDK detector and
+; leaves the final bit-7 write in place; restoring the original CTRLREG byte
+; on that path pages the cartridge in.
+;
+; That final write also clears bit 3, the cart's programmable-trap enable.
+; The ROM's virtual tape (%tapein) arms that trap on a 48K ROM address and
+; leaves it armed for the whole session, and the trap fires on the address
+; alone without checking paging. HLCALL pages cart flash over $0000-$3FFF, so
+; an M1 fetch at the armed address inside the cart's own ROM takes an NMI
+; whose return address does not match the one the trap handler expects, and
+; the Spectranet menu appears instead of the call returning. Whether the
+; collision happens depends only on where the firmware puts an instruction
+; boundary, so it moves between firmware builds: 0.8-f15fefb8 is safe and
+; 0.9-9b043466 is not. Detect gates every driver entry point, so clearing the
+; bit here disarms the trap before the first paged call and keeps it clear.
 spxn_ctrlreg_probe_locked:
     ld   bc, CTRLREG
     in   a, (c)
@@ -137,9 +149,8 @@ spxn_ctrlreg_probe_locked:
     and  $80
     ld   e, a
 
-    ld   a, d
-    and  $08
-    or   $80                ; fixed SDK's final Spectranext state
+    ld   a, $80             ; fixed SDK's final Spectranext state, and
+                            ; bit 3 clear: see the trap note above
     out  (c), a
     in   a, (c)
     and  $80

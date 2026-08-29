@@ -55,6 +55,43 @@ Spectrum ROM while the cart is in:
     defw $1601
 ```
 
+## The programmable trap
+
+The cart raises **NMI** on an M1 fetch at one programmable address. Three
+jump-table entries own it:
+
+| Call | Addr | Effect |
+| --- | --- | --- |
+| `SETTRAP` | `$3F78` | `HL` → 7 bytes: 5 copied to `$3F09–$3F0D`, then 2 written to port `$023B` as the trap address. Also sets `CTRLREG` bit 3. |
+| `TRAPOFF` | `$3F7B` | `in a,($033B)` / `res 3,a` / `out` — disarm |
+| `TRAPON` | `$3F7E` | `in a,($033B)` / `or $08` / `out` — arm |
+
+`$3F09` is a flag, `$3F0A/$3F0B` the handler, and `$3F0C/$3F0D` the return
+address the NMI handler expects to find on the interrupted stack.
+
+The trap fires **on the address alone**. It does not check whether the cart is
+paged in. `HLCALL`/`IXCALL` page cart flash over `$0000–$3FFF`, so an M1 fetch
+at the armed address inside the cart's *own* ROM takes an NMI. `$0066` then
+runs the cart handler, the return address does not match `$3F0C/$3F0D`, and
+the Spectranet menu appears instead of the call returning.
+
+The ROM's virtual tape arms the trap at `$0562` — inside 48K `LD-BYTES` —
+with expected return `$0564`, and leaves it armed for the whole session. A
+program launched with `%tapein` plus `LOAD ""` therefore runs with a live
+trap. Whether it collides depends only on where the firmware happens to put an
+instruction boundary in its own flash:
+
+| Firmware | `$0562` | Result |
+| --- | --- | --- |
+| `0.8-f15fefb8` | inside a `jr c`, never an M1 boundary | safe |
+| `0.9-9b043466` | `ld e,l`, one byte, so the NMI returns to `$0563` | menu |
+
+It moves between firmware builds for no reason a program can observe, so the
+driver does not rely on the layout: `spxn_rom_detect()` clears bit 3 in the
+`CTRLREG` write it already performs (`cart.md`). Nothing here arms the trap
+again. A consumer that needs the ROM's virtual tape after driver init must
+call `TRAPON` itself and accept the hazard.
+
 ## Page selection
 
 Use ROM helpers. Do not `OUT` to `$003B` / `$013B` to change pages.

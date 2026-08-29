@@ -8,13 +8,18 @@ additions a comms layer actually uses.
 Not a `$3EF0` operation. Probe `CTRLREG` `$033B` bit 7 using the fixed SDK
 sequence:
 
-1. Read `$033B`, save it, and retain only bit 3 in probe writes.
+1. Read `$033B`, save it, and retain only bit 3 in the first probe write.
 2. Write bit 7 = 0. On Spectranext, a following read has bit 7 = 1.
 3. Write bit 7 = 1. On Spectranext, a following read has bit 7 = 0.
-4. If that inverted pair matched, leave the final bit-7 write in place. The
-   SDK's `spectranext_detect` fix deliberately does not restore the original
-   byte on this path; doing so can page the cartridge in. On other hardware,
-   restore the saved byte before continuing with the classic detection path.
+4. If that inverted pair matched, leave the final write in place. The SDK's
+   `spectranext_detect` fix deliberately does not restore the original byte on
+   this path; doing so can page the cartridge in. On other hardware, restore
+   the saved byte before continuing with the classic detection path.
+
+Write `$80` on that final Spectranext path, not `(saved & $08) | $80`: bit 3
+is the programmable-trap enable and must end up **clear** (`memory.md`, "The
+programmable trap"). Detect gates every driver entry point, so this is what
+disarms the trap before the first paged call.
 
 C: `spectranext_detect()` in `spectranext.h` (`__FASTCALL__`).
 
