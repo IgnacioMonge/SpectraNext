@@ -187,6 +187,11 @@ The Spectrum uses the address printed by `tnfs`:
 %cat
 ```
 
+Slot 3 is the deliberate default for ordinary development mounts. SPXI
+installer resources are published in slot 2; their generated hardware
+checklist therefore invokes `tnfs --root <resource> --slot 2` explicitly.
+Do not omit that option when serving an installer resource.
+
 TNFS is not supported by FuseX; it is the real-cart development transport.
 
 ## HTTP fallback
@@ -279,6 +284,25 @@ records `PRE` and `LIVE` without slow screen output. The TAP writes those two
 snapshots to the TNFS-served `spxn-regdump.bin`, then stops without calling ROM
 `CLOSE` or `ACCEPT`. This binds the register observation; the separate
 accepted-fd proof below binds the data path.
+
+### Installer update persistence and two-page staging proof
+
+Build the two deterministic resources after the installer host gates:
+
+```
+make -C driver installer-persistence-proof
+```
+
+Serve `driver/build/installer-persistence-proof/base` with `tools/dev tnfs
+--root ... --slot 2` and load `boot.zx`. When the installer returns to BASIC,
+select slot 0, `%tapein "UPDP.tap"`, then `LOAD ""`; require `BASE PASS`.
+Power off normally, then repeat with the `update` resource and require
+`UPDATE PASS` from the same direct local load. Power off once more, stop TNFS,
+and repeat only that slot-0 TAP load; `UPDATE PASS` proves the renamed update
+survived in flash. Both generated packages are statically required to exceed
+the one-page SRAM staging boundary while remaining within the declared
+two-page limit. Never pull the cartridge or connect USB-C while the Spectrum
+is powered.
 
 ### Closed `ACCEPT` proofs
 

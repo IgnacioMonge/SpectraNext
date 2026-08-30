@@ -10,6 +10,7 @@
 #   make seek-proof gates plus the LSEEK contract proof TAP
 #   make rename-proof gates plus the firmware-sensitive RENAME proof TAP
 #   make commit-proof gates plus the two-run XFS directory commit proof TAP
+#   make installer-persistence-proof  build the two-resource hardware proof
 #   make run        emulator diagnostic only: build it and launch FuseX.
 #                   The binding ROM proof still runs on hardware
 #                   (docs/driver.md).
@@ -40,6 +41,7 @@ Z80_ATOMIC_CHECK_BASE := $(BUILD)/z80-atomic-check
 Z80_ATOMIC_CHECK := $(Z80_ATOMIC_CHECK_BASE)_CODE.bin
 Z80_ATOMIC_BASELINE_BASE := $(BUILD)/z80-atomic-baseline
 Z80_ATOMIC_BASELINE := $(Z80_ATOMIC_BASELINE_BASE)_CODE.bin
+INSTALLER_PERSISTENCE_INDEX := $(BUILD)/installer-persistence-proof/update/index.txt
 
 ifeq ($(OS),Windows_NT)
 PYTHON   ?= python
@@ -94,7 +96,7 @@ TEST_STREAM := $(BUILD)/test_spxn_stream.exe
 TEST_ACCEPT := $(BUILD)/test_accept_proof.exe
 TEST_ACCEPT_DATA := $(BUILD)/test_accept_data_proof.exe
 
-.PHONY: all check proof mount-proof info-proof tls-proof engine-proof vfs-proof seek-proof rename-proof atomic-replace-proof commit-proof xfs-adapter-proof adapter-check z80-check installer-check accept-proof accept-check accept-data-proof accept-data-check run test test-tools check-collector FORCE clean
+.PHONY: all check proof mount-proof info-proof tls-proof engine-proof vfs-proof seek-proof rename-proof atomic-replace-proof commit-proof installer-persistence-proof xfs-adapter-proof adapter-check z80-check installer-check accept-proof accept-check accept-data-proof accept-data-check run test test-tools check-collector FORCE clean
 
 all: check
 
@@ -130,6 +132,11 @@ installer-check:
 	@cd .. && $(PYTHON) -m unittest tools.tests.test_installer_package tools.tests.test_spectrum_screen tools.tests.test_build_installer
 	@$(PYTHON) installer/test_installer_artifact.py
 	@$(PYTHON) installer/test_installer_harness.py
+
+installer-persistence-proof: installer-check $(INSTALLER_PERSISTENCE_INDEX)
+
+$(INSTALLER_PERSISTENCE_INDEX): ../tools/build_installer_persistence_proof.py ../tools/build_installer.py ../tools/installer_package.py ../docs/assets/installer-screen-template.scr | $(BUILD)
+	@cd .. && $(PYTHON) -m tools.build_installer_persistence_proof
 
 accept-proof: proof $(ACCEPT_TAP) accept-check
 

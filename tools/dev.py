@@ -1118,7 +1118,13 @@ def parser() -> argparse.ArgumentParser:
     tnfs.add_argument("--port", type=int, default=16384)
     tnfs.add_argument("--ip")
     tnfs.add_argument("--exe")
-    tnfs.add_argument("--slot", type=int, choices=range(4), default=3)
+    tnfs.add_argument(
+        "--slot",
+        type=int,
+        choices=range(4),
+        default=3,
+        help="printed mount slot; installer resources require --slot 2",
+    )
 
     probe = commands.add_parser("probe", help="verify TNFS read-write locally")
     probe.add_argument("host", nargs="?", default="127.0.0.1")
