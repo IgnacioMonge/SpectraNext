@@ -464,16 +464,16 @@ replace_verified:
     ; the RAM temporary, so without this the install survives a reset and dies
     ; on a power cut. Commit the published name.
     ;
-    ; EIO here means the name is already backed by flash, which is what an
-    ; update over an existing install looks like; the entry is durable either
-    ; way, so only that byte is benign. Any other failure leaves a published
-    ; entry that a power cut would lose, so it fails the transaction.
+    ; Accepted firmware returns EIO here when RENAME replaced a flash-backed
+    ; name and the published entry is already durable. That byte is ambiguous
+    ; with an unrelated I/O failure; hardware binds this firmware-specific
+    ; assumption. Any other byte fails the transaction.
     ld hl,name_buffer
     ld de,XFS_COMMIT
     ld ix,CHMOD
     call IXCALL
     ret nc
-    cp $03                      ; errno.inc EIO: already flash-backed
+    cp XFS_EIO                  ; accepted firmware: already flash-backed
     jr z,publish_already_durable
     scf
     ret

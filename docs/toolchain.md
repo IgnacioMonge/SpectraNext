@@ -334,6 +334,14 @@ ignored `tools/fusex/` tree. It does not run the installer or use the global
 FuseX installation. On macOS or Linux, supply a platform-native build through
 `FUSEX_EXE` until a local bootstrap is available.
 
+The pinned Windows 1.8 build is not valid for installer
+update-over-existing acceptance: its CRT `rename()` cannot replace an existing
+destination and reports installer `I03`. For that discriminator, use the
+patched FuseX `1.9.1-fusex-0.1` built by ZXESPEmu commit `14ef10e` and pass its
+absolute `vendor/fusex/1.9.1-fusex-0.1/win32/fuse.exe` path through
+`fusex-test --exe`. Other FuseX tests may continue to use the repo-private 1.8
+bootstrap; physical cartridge behavior remains binding.
+
 On Windows, every normal launch resets the repo-private mutable
 `spectranet.rom`, disables
 the Launcher's direct jump into Resource Index on that disposable copy, forces
