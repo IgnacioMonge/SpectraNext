@@ -363,8 +363,20 @@ out.
 Foreground only. Not from an ISR. Not from NMI. Not reentrant.
 
 `HLCALL` / `IXCALL` page the cart in and `PAGEOUT` on return. The driver
-does **not** `PAGEIN` around each public call. After every public
-function the cart is out.
+does **not** `PAGEIN` around each public call. In the default build, after
+every public function the cart is out.
+
+Consumers that already own a mapped-page window may assemble
+`spxn_rom.asm` with `SPXN_ROM_HELD`, call `PAGEIN`, set the exported
+`spxn_rom_held` byte non-zero, and use the existing `spxn_rom_hlcall` /
+`spxn_rom_ixcall` APIs for a burst. The bridges then push their own return
+address and jump directly to the selected ROM entry; they do not call
+`HLCALL`, `IXCALL`, or `PAGEOUT`. Clear the byte and call `PAGEOUT` after the
+burst. The held path preserves the same register block, IX/IY, carry/zero
+reporting, error byte, stack depth, and caller interrupt state as the default
+path; the caller owns the outer paging lifetime and must keep the cart mapped
+for the whole burst. Define `SPXN_ROM_HELD_EXTERNAL` as well when the consumer
+provides the byte, avoiding any driver BSS cost.
 
 Hostname, IPv4 buffer, and send/recv buffers must:
 
@@ -490,7 +502,10 @@ driver/
 The network and ordinary VFS surfaces share the two trampolines. Which one a ROM call
 uses is decided by whether it wants a pointer in HL: `HLCALL` needs HL for the
 entry point, so `OPEN`, `WRITE`, `STAT`, `CHMOD`, `UNLINK` and
-`GETHOSTBYNAME` go through `IXCALL`, and the rest through `HLCALL`.
+`GETHOSTBYNAME` go through `IXCALL`, and the rest through `HLCALL`. With the
+`SPXN_ROM_HELD` opt-in, the same two functions select direct `JP (HL)` or
+`JP (IX)` dispatch when `spxn_rom_held` is non-zero; no consumer call sites
+change.
 `MOUNT` alone wants its descriptor in IX, so optional `spxmount_rom.asm` pages
 the cart explicitly, calls the raw entry and pages out while preserving IX,
 IY, carry and zero. `tests/check_mount_artifact.py` binds that sequence in the

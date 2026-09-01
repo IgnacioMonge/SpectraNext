@@ -4,6 +4,11 @@
 ; The cart is paged in by HLCALL/IXCALL and paged out on return, so no
 ; PAGEIN/PAGEOUT appears here.
 ;
+; Define SPXN_ROM_HELD for a consumer that owns a PAGEIN/PAGEOUT window.  The
+; define exports _spxn_rom_held; while it is non-zero the two bridges jump to
+; the ROM entries directly and leave the cart mapped.  The default build keeps
+; the original HLCALL/IXCALL paths and has no extra data or instructions.
+;
 ; With z88dk's sdcc_iy library IX is SDCC's frame pointer and IY is reserved.
 ; The ROM promises neither, and IXCALL also consumes IX, so preserve both.
 
@@ -18,6 +23,13 @@ PUBLIC _spxn_rom_error_set
 PUBLIC _spxn_rom_last_error
 PUBLIC _spxn_regs
 PUBLIC spxn_ctrlreg_probe_locked
+IFDEF SPXN_ROM_HELD
+IFDEF SPXN_ROM_HELD_EXTERNAL
+EXTERN _spxn_rom_held
+ELSE
+PUBLIC _spxn_rom_held
+ENDIF
+ENDIF
 
 EXTERN asm_z80_push_di
 EXTERN asm_z80_pop_ei
@@ -40,6 +52,11 @@ _spxn_rom_hlcall:
     push iy
     push ix
     call asm_z80_push_di
+IFDEF SPXN_ROM_HELD
+    ld   a, (_spxn_rom_held)
+    or   a
+    jr   nz, rom_hlcall_held
+ENDIF
 
     ld   a, (_spxn_regs)
     ld   bc, (_spxn_regs + 1)
@@ -48,12 +65,29 @@ _spxn_rom_hlcall:
     call HLCALL
     jr   store
 
+IFDEF SPXN_ROM_HELD
+; The ROM is already mapped.  Push the common return address, restore DE
+; after using it as the temporary pair, and jump to the HL-selected entry.
+rom_hlcall_held:
+    ld   a, (_spxn_regs)
+    ld   bc, (_spxn_regs + 1)
+    ld   de, store
+    push de
+    ld   de, (_spxn_regs + 3)
+    jp   (hl)
+ENDIF
+
 ; uint8_t spxn_rom_ixcall(uint16_t addr) __z88dk_fastcall   ; HL = entry
 _spxn_rom_ixcall:
     push iy
     push ix
     call asm_z80_push_di
     ld   (target), hl
+IFDEF SPXN_ROM_HELD
+    ld   a, (_spxn_rom_held)
+    or   a
+    jr   nz, rom_ixcall_held
+ENDIF
 
     ld   a, (_spxn_regs)
     ld   bc, (_spxn_regs + 1)
@@ -66,6 +100,23 @@ _spxn_rom_ixcall:
     pop  ix                 ; IX = entry point
     pop  hl                 ; HL = the argument again
     call IXCALL
+IFDEF SPXN_ROM_HELD
+    jr   store
+ENDIF
+
+IFDEF SPXN_ROM_HELD
+; The ROM is already mapped.  IX holds the selected entry and HL remains the
+; ROM argument; push a return address without losing the register-block DE.
+rom_ixcall_held:
+    ld   ix, (target)
+    ld   a, (_spxn_regs)
+    ld   bc, (_spxn_regs + 1)
+    ld   hl, (_spxn_regs + 5)
+    ld   de, store
+    push de
+    ld   de, (_spxn_regs + 3)
+    jp   (ix)
+ENDIF
 
 ; Common tail: save what the ROM returned, then report its flags.
 ; Nothing between the call and the flag test may disturb F, and neither
@@ -205,6 +256,12 @@ _spxn_regs:
     defs 7                  ; a, bc, de, hl
 target:
     defs 2
+IFDEF SPXN_ROM_HELD
+IFNDEF SPXN_ROM_HELD_EXTERNAL
+_spxn_rom_held:
+    defs 1
+ENDIF
+ENDIF
 _spxn_rom_last_error:
 last_error:
     defs 1

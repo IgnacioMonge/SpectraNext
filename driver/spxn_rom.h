@@ -84,6 +84,14 @@ typedef char spxn_regs_hl_must_start_at_5[
 
 extern struct spxn_regs spxn_regs;
 
+/* Pass SPXN_ROM_HELD to the assembler (and C compiler when this declaration
+   is needed).  A non-zero flag means the caller already used PAGEIN; the
+   bridges then call the mapped jump-table entries directly and leave paging
+   ownership with that caller. */
+#ifdef SPXN_ROM_HELD
+extern uint8_t spxn_rom_held;
+#endif
+
 /* Both page the cart in, call, and return with it paged out. IX and IY
    are preserved. A, BC, DE and HL are written back into spxn_regs. */
 uint8_t spxn_rom_hlcall(uint16_t addr) SPXN_FASTCALL;

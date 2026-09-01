@@ -100,7 +100,7 @@ TEST_ACCEPT_DATA := $(BUILD)/test_accept_data_proof.exe
 
 all: check
 
-check: test adapter-check z80-check installer-check
+check: test adapter-check z80-check installer-check rom-dispatch-check
 
 proof: check $(TAP)
 
@@ -125,6 +125,9 @@ commit-proof: check $(COMMIT_TAP)
 xfs-adapter-proof: check $(XFS_ADAPTER_TAP)
 
 adapter-check: $(ADAPTER_CHECK)
+
+rom-dispatch-check:
+	@$(PYTHON) tests/test_rom_dispatch.py
 
 z80-check: $(Z80_CHECK) $(Z80_TIME_CHECK) $(Z80_ATOMIC_CHECK)
 
