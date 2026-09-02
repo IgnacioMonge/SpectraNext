@@ -255,12 +255,10 @@ class BuildInstallerTests(unittest.TestCase):
             with self.assertRaisesRegex(build_installer.BuildError, "identity.*at most"):
                 build_installer.validate_inputs(manifest)
 
-    def test_remote_boot_keeps_failure_stop_before_post_install_black_clear(
-        self,
-    ) -> None:
+    def test_remote_boot_stops_on_failure_then_loads_local_launcher(self) -> None:
         lines = self.basic_lines(
             build_installer.build_remote_boot(
-                "DEMO", "DEMO.INS", "DEMO.SCR", "DEMO.tap"
+                "DEMO", "DEMO.INS", "DEMO.SCR"
             )
         )
         statements = [body for _, body in lines]
@@ -275,27 +273,13 @@ class BuildInstallerTests(unittest.TestCase):
             + b" "
             + bytes((build_installer.TOKEN_STOP,))
         )
-        black = (
-            bytes((build_installer.TOKEN_BORDER,))
-            + b" "
-            + build_installer._zx_integer(0),
-            bytes((build_installer.TOKEN_PAPER,))
-            + b" "
-            + build_installer._zx_integer(0),
-            bytes((build_installer.TOKEN_CLS,)),
-        )
         launch = (
             b"%fs " + build_installer._zx_integer(0),
-            b'%tapein "DEMO.tap"',
-            bytes((build_installer.TOKEN_LOAD,)) + b' ""',
+            b'%load "DEMO.ZX"',
         )
 
         success_index = statements.index(success)
-        black_index = statements.index(black[0], success_index + 1)
-        self.assertLess(success_index, black_index)
-        self.assertEqual(tuple(statements[black_index : black_index + 3]), black)
-        launch_index = black_index + len(black)
-        self.assertEqual(tuple(statements[launch_index : launch_index + 3]), launch)
+        self.assertEqual(tuple(statements[success_index + 1 :]), launch)
         self.assertEqual(
             sum(build_installer.TOKEN_CLEAR in statement for statement in statements),
             1,

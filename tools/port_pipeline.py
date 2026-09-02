@@ -598,8 +598,6 @@ def validate_resource_identity(spec: PortSpec, output: Path | None = None) -> No
         stem,
         f"{stem}.INS",
         f"{stem}.SCR",
-        inputs.launch_name,
-        inputs.launch_address,
     )
     if (output / "boot.zx").read_bytes() != expected_boot:
         raise PortError("generated boot.zx is stale")

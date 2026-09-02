@@ -154,8 +154,6 @@ def build_remote_boot(
     stem: str,
     code_name: str,
     screen_name: str,
-    launch_name: str,
-    launch_address: int | None = None,
 ) -> bytes:
     statements = (
         bytes((TOKEN_BORDER,)) + b" " + _zx_integer(0),
@@ -182,7 +180,10 @@ def build_remote_boot(
         + bytes((TOKEN_THEN,))
         + b" "
         + bytes((TOKEN_STOP,)),
-    ) + _launch_statements(launch_name, launch_address)
+    ) + (
+        b"%fs " + _zx_integer(0),
+        b'%load "' + f"{stem}.ZX".encode("ascii") + b'"',
+    )
     program = b"".join(
         _basic_line(number, statement)
         for number, statement in zip(
@@ -663,8 +664,6 @@ def build(
         stem,
         code_name,
         screen_name,
-        inputs.launch_name,
-        inputs.launch_address,
     )
 
     with tempfile.TemporaryDirectory(prefix="spxi-resource-") as raw_temp:
