@@ -122,7 +122,6 @@ def _launch_statements(name: str, address: int | None) -> tuple[bytes, ...]:
         )
     return black + (
         bytes((TOKEN_CLEAR,)) + b" " + _zx_integer(address - 1),
-        b"%fs " + _zx_integer(0),
         b'%aload "'
         + name.encode("ascii")
         + b'" '

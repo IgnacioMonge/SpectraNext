@@ -326,6 +326,13 @@ class BuildInstallerTests(unittest.TestCase):
             self.assertEqual(installed["DEMO.BIN"], code)
             statements = [body for _, body in self.basic_lines(installed["DEMO.ZX"])]
             self.assertNotIn(b'%tapein "DEMO.tap"', statements)
+            self.assertEqual(
+                statements[3],
+                bytes((build_installer.TOKEN_CLEAR,))
+                + b" "
+                + build_installer._zx_integer(0x6FFF),
+            )
+            self.assertNotIn(b"%fs " + build_installer._zx_integer(0), statements)
             self.assertIn(
                 b'%aload "DEMO.BIN" '
                 + bytes((build_installer.TOKEN_CODE,))
