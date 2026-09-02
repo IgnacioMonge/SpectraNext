@@ -274,6 +274,7 @@ class BuildInstallerTests(unittest.TestCase):
             + bytes((build_installer.TOKEN_STOP,))
         )
         launch = (
+            bytes((build_installer.TOKEN_CLEAR,)),
             b"%fs " + build_installer._zx_integer(0),
             b'%load "DEMO.ZX"',
         )
@@ -282,7 +283,7 @@ class BuildInstallerTests(unittest.TestCase):
         self.assertEqual(tuple(statements[success_index + 1 :]), launch)
         self.assertEqual(
             sum(build_installer.TOKEN_CLEAR in statement for statement in statements),
-            1,
+            2,
         )
 
     def test_local_launcher_starts_black_then_selects_slot_and_launches_tape(
@@ -340,6 +341,23 @@ class BuildInstallerTests(unittest.TestCase):
                 + b" "
                 + build_installer._zx_integer(0x7000),
             )
+
+    def test_compact_tape_launch_reuses_stem_in_all_headers(self) -> None:
+        tap = self.tap_code(bytes(range(32)))
+
+        compact = build_installer.compact_tap_headers(tap, "DEMO")
+
+        self.assertEqual(compact[4:14], b"DEMO".ljust(10))
+        self.assertEqual(
+            (0x7000, bytes(range(32))), build_installer.extract_tap_code(compact)
+        )
+
+    def test_compact_tape_launcher_is_one_unspaced_line(self) -> None:
+        launcher = build_installer.build_compact_tape_launcher("S")
+
+        self.assertEqual(44, len(launcher))
+        self.assertIn(b'%tapein"S":\xef""\r', launcher)
+        self.assertNotIn(b"%fs", launcher)
 
     def test_progress_targets_weight_real_installed_bytes(self) -> None:
         def entry(name: str, size: int) -> installer_package.PackedEntry:

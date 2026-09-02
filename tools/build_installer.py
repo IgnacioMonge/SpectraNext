@@ -150,6 +150,18 @@ def build_local_launcher(
     return _build_image(program, stem)
 
 
+def build_compact_tape_launcher(launch_name: str) -> bytes:
+    statement = (
+        b'%tapein"'
+        + launch_name.encode("ascii")
+        + b'":'
+        + bytes((TOKEN_LOAD,))
+        + b'""\r'
+    )
+    program = (10).to_bytes(2, "big") + len(statement).to_bytes(2, "little") + statement
+    return _build_image(program, launch_name)
+
+
 def build_remote_boot(
     stem: str,
     code_name: str,
@@ -181,6 +193,7 @@ def build_remote_boot(
         + b" "
         + bytes((TOKEN_STOP,)),
     ) + (
+        bytes((TOKEN_CLEAR,)),
         b"%fs " + _zx_integer(0),
         b'%load "' + f"{stem}.ZX".encode("ascii") + b'"',
     )
@@ -232,6 +245,39 @@ def extract_tap_code(tap: bytes) -> tuple[int, bytes]:
     if address == 0 or not payload or address + len(payload) > 0x10000:
         raise BuildError("launch TAP CODE block is outside Spectrum RAM")
     return address, payload
+
+
+def compact_tap_headers(tap: bytes, stem: str) -> bytes:
+    """Give every TAP header one repeated name; safe for empty-name LOADs."""
+
+    result = bytearray(tap)
+    name = stem.encode("ascii").ljust(10)
+    offset = 0
+    headers = 0
+    while offset < len(result):
+        if offset + 2 > len(result):
+            raise BuildError("launch TAP has a truncated block length")
+        size = int.from_bytes(result[offset : offset + 2], "little")
+        end = offset + 2 + size
+        if size < 2 or end > len(result):
+            raise BuildError("launch TAP has an invalid block")
+        block = result[offset + 2 : end]
+        checksum = 0
+        for byte in block:
+            checksum ^= byte
+        if checksum:
+            raise BuildError("launch TAP has an invalid checksum")
+        if size == 19 and block[0] == 0:
+            block[2:12] = name
+            block[-1] = 0
+            for byte in block[:-1]:
+                block[-1] ^= byte
+            result[offset + 2 : end] = block
+            headers += 1
+        offset = end
+    if not headers:
+        raise BuildError("launch TAP has no header blocks")
+    return bytes(result)
 
 
 def _read_version(
@@ -317,8 +363,10 @@ def validate_inputs(manifest_path: Path) -> InstallerInputs:
     ):
         raise BuildError("launch needs a tap name and optional mode")
     launch_mode = launch.get("mode", "tape")
-    if launch_mode not in ("tape", "direct-code"):
-        raise BuildError("launch mode must be 'tape' or 'direct-code'")
+    if launch_mode not in ("tape", "tape-compact", "direct-code"):
+        raise BuildError(
+            "launch mode must be 'tape', 'tape-compact' or 'direct-code'"
+        )
     tap_name = launch["tap"]
     try:
         installer_package.validate_name(tap_name)
@@ -388,6 +436,8 @@ def validate_inputs(manifest_path: Path) -> InstallerInputs:
                     installer_package.validate_name(name)
                 except installer_package.PackageError as error:
                     raise BuildError(f"invalid direct-code name: {error}") from error
+            elif launch_mode == "tape-compact":
+                data = compact_tap_headers(data, stem)
         entries.append(installer_package.InputEntry(role, name, data))
     if not launch_found:
         raise BuildError("launch TAP must be one of the installed files")
@@ -396,7 +446,9 @@ def validate_inputs(manifest_path: Path) -> InstallerInputs:
         installer_package.InputEntry(
             "LOAD",
             f"{stem}.ZX",
-            build_local_launcher(stem, launch_name, launch_address),
+            build_compact_tape_launcher(launch_name)
+            if launch_mode == "tape-compact"
+            else build_local_launcher(stem, launch_name, launch_address),
             installer_package.FLAG_LAUNCHER,
         ),
     )
