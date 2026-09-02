@@ -62,6 +62,8 @@ def main():
             "compatibility state does not match the explicit fixture binding")
     require(symbol(map_text, "_spxn_xfs_state_end") == args.state_base + 20,
             "compatibility state has an unexpected size")
+    require(symbol(map_text, "_spxn_xfs_init") == symbol(map_text, "xfs_clear_state"),
+            "XFS initializer must use the common state clear")
     require(symbol(map_text, "_spxn_xfs_dir_scratch") == args.dir_scratch,
             "directory scratch does not match the explicit fixture binding")
 

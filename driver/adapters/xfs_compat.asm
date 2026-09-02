@@ -18,6 +18,7 @@ PUBLIC _esx_readdir
 PUBLIC _esx_mkdir
 PUBLIC _esx_commit
 PUBLIC _spxn_xfs_fseek
+PUBLIC _spxn_xfs_init
 PUBLIC _spxn_xfs_dir_scratch
 PUBLIC _spxn_xfs_state_end
 
@@ -706,6 +707,7 @@ defc _spxn_xfs_scratch_preserve_base = SPXN_XFS_SCRATCH_PRESERVE_BASE
 defc _spxn_xfs_scratch_preserve_size = SPXN_XFS_SCRATCH_PRESERVE_SIZE
 defc _spxn_xfs_scratch_preserve_backup = SPXN_XFS_SCRATCH_PRESERVE_BACKUP
 
+_spxn_xfs_init:
 xfs_clear_state:
     xor a
     ld (_esx_handle), a
