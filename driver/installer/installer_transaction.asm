@@ -629,7 +629,7 @@ sram_release_next:
     ret
 
 ; Read the remote tail through COPY_BUFFER, checksum it and retain it after
-; the displaced prefix in two short-lived ROM-reserved SRAM pages.
+; the displaced prefix in short-lived ROM-reserved SRAM pages.
 read_sram_tail:
 read_sram_tail_loop:
     ld hl,(remaining)

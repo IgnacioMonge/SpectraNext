@@ -16,7 +16,7 @@
 ; writes into the allocation table exactly like the cartridge ROM (a zero tag
 ; leaves the slot free), PUSHPAGEA/POPPAGEA keep the displaced page on the Z80
 ; stack, and each reserved page owns distinct storage, so a candidate that
-; mis-uses the ABI or aliases two pages fails here instead of on hardware.
+; mis-uses the ABI or aliases reserved pages fails here instead of on hardware.
 ;
 ; Python injects the file table and installer image directly into the 64K test
 ; image before execution; no generated assembly fixture is involved.
@@ -36,15 +36,16 @@ defc LOG_PAGED_BASE = $0900
 defc LOG_PAGED_END  = $0F00
 defc LOG_STRIDE   = 48
 
-; $1000..$1FFF is the real Page A window and $2000..$2FFF backs the second
-; mapped page, so neither the journal nor the file table may live there.
+; $1000..$1FFF is the real Page A window; $2000..$2FFF and $4000..$4FFF
+; back two more mapped pages, so paging preloads must live outside them.
 defc PAGE_WINDOW  = $1000
 defc PAGE_SIZE    = $1000
 defc PAGE_SHADOW  = $2000
+defc PAGE_SHADOW2 = $4000
 defc PAGE_FIRST   = $C1
 defc PAGE_COUNT   = 25
 
-defc FILE_TABLE   = $5C00
+defc FILE_TABLE   = $5D00
 defc FILE_STRIDE  = 32
 defc FILE_MAX     = 8
 defc HEAP_BASE    = $2C00
@@ -634,6 +635,7 @@ do_read_go:
     or a
     sbc hl,de
     jr c,do_read_split_primary
+split_tail_load:
     ld de,$3000
     add hl,de
     jr do_read_source_ready
@@ -1272,8 +1274,8 @@ stub_poppagea:
     ld hl,(page_hl)
     ret
 
-; A = page to map at $1000, 0 = none. Two live pages are modelled: the window
-; holds page_live and the shadow bank holds page_shadow.
+; A = page to map at $1000, 0 = none. The window holds page_live and two
+; shadow banks retain the other mapped pages.
 page_setpagea:
     push bc
     push de
@@ -1297,25 +1299,22 @@ page_reserved:
     jr z,page_record
     ld a,(page_shadow)
     cp (hl)
-    jr z,page_swap_in
+    jp z,page_swap_in
+    ld a,(page_shadow2)
+    cp (hl)
+    jp z,page_swap_in2
     ld a,(page_live)
     or a
     jr z,page_claim
     ld a,(page_shadow)
     or a
-    jr nz,page_too_many
+    jp nz,page_claim_shadow2
+    ld de,PAGE_SHADOW
     call page_stash
     ld a,(page_live)
     ld (page_shadow),a
 page_claim:
     call page_poison
-    ld a,(page_want)
-    ld (page_live),a
-    jr page_record
-page_swap_in:
-    call page_exchange
-    ld a,(page_live)
-    ld (page_shadow),a
     ld a,(page_want)
     ld (page_live),a
     jr page_record
@@ -1371,6 +1370,7 @@ page_a:        defb 0
 page_b:        defb 0
 page_live:     defb 0
 page_shadow:   defb 0
+page_shadow2:  defb 0
 page_fault:    defb 0
 page_hl:       defw 0
 page_want:     defb 0
@@ -1405,6 +1405,7 @@ defc harness_paging_mode = paging_mode
 defc harness_phase_fault = phase_fault
 defc harness_page_live = page_live
 defc harness_page_shadow = page_shadow
+defc harness_page_shadow2 = page_shadow2
 defc harness_page_table = page_table
 defc harness_file_crc = file_crc
 defc harness_file_written = file_written
@@ -1502,7 +1503,6 @@ do_write_count_finish:
 ; occupy $3000..$3E5C, and both journals plus Page A occupy $0900..$23FF.
 page_stash:
     ld hl,PAGE_WINDOW
-    ld de,PAGE_SHADOW
     ld bc,PAGE_SIZE
     ldir
     ret
@@ -1518,7 +1518,6 @@ page_poison:
 
 page_exchange:
     ld hl,PAGE_WINDOW
-    ld de,PAGE_SHADOW
     ld bc,PAGE_SIZE
 page_exchange_byte:
     ld a,(de)
@@ -1548,6 +1547,32 @@ stub_unsupported:
     ld a,(log_id_store)
     call log_enter
     jp do_unsupported
+
+page_swap_in:
+    ld hl,page_shadow
+    ld de,PAGE_SHADOW
+    jr page_swap_common
+page_swap_in2:
+    ld hl,page_shadow2
+    ld de,PAGE_SHADOW2
+page_swap_common:
+    push hl
+    call page_exchange
+    pop hl
+    ld a,(page_live)
+    ld (hl),a
+    ld a,(page_want)
+    ld (page_live),a
+    jp page_record
+page_claim_shadow2:
+    ld a,(page_shadow2)
+    or a
+    jp nz,page_too_many
+    ld de,PAGE_SHADOW2
+    call page_stash
+    ld a,(page_live)
+    ld (page_shadow2),a
+    jp page_claim
 
     defs $3FF9 - ASMPC
     ret                           ; $3FF9 PAGEIN

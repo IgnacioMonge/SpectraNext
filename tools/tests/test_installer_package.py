@@ -134,12 +134,13 @@ class InstallerPackageTests(unittest.TestCase):
         )
         self.assertEqual(
             package.SRAM_STAGING_SIZE,
-            0x19A0,
+            0x29A0,
         )
         self.assertEqual(
             package.MAX_PACKAGE_SIZE,
             package.SPLIT_PRIMARY_PACKAGE_SIZE + package.SRAM_STAGING_SIZE,
         )
+        self.assertEqual(package.MAX_PACKAGE_SIZE, 0xBC00)
 
     def test_sram_tail_reports_only_bytes_above_primary_ram(self) -> None:
         self.assertEqual(package.sram_tail_size(package.PRIMARY_PACKAGE_SIZE), 0)

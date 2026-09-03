@@ -14,10 +14,10 @@ ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "driver" / "build" / "installer-persistence-proof"
 SCREEN = ROOT / "docs" / "assets" / "installer-screen-template.scr"
 STEM = "UPDP"
-FILLER_SIZE = 20_500
-TWO_PAGE_MIN = (
+FILLER_SIZE = 22_500
+THREE_PAGE_MIN = (
     installer_package.SPLIT_PRIMARY_PACKAGE_SIZE
-    + installer_package.SRAM_WINDOW
+    + 2 * installer_package.SRAM_WINDOW
     - 1024
 )
 
@@ -64,9 +64,9 @@ def manifest(root: Path, version: str, message: str) -> Path:
 def check_resource(root: Path, message: str) -> tuple[int, str]:
     package_path = root / f"{STEM}.PKG"
     package = package_path.read_bytes()
-    if not TWO_PAGE_MIN < len(package) <= installer_package.MAX_PACKAGE_SIZE:
+    if not THREE_PAGE_MIN < len(package) <= installer_package.MAX_PACKAGE_SIZE:
         raise RuntimeError(
-            f"{root.name} package {len(package)} does not require exactly two SRAM pages"
+            f"{root.name} package {len(package)} does not require exactly three SRAM pages"
         )
     entries = {entry.name: entry.data for entry in installer_package.decode_package(package)}
     if entries[f"{STEM}.tap"] != proof_tap(message):

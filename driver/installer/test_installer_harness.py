@@ -107,8 +107,11 @@ PAGED_MARKER = f"{PAGED_STEM}.VER"
 # The shipped Demoapp1 package. Its 1 KiB displaced prefix plus 3,420 byte tail
 # span 4,444 bytes of cartridge SRAM, so staging crosses one page boundary.
 PAGED_PACKAGE_SIZE = 41148
-# Preloaded metadata for a paging run must sit outside $1000..$2FFF.
-PAGED_SPARE = 0x5C00
+# One byte beyond the two-page staging boundary forces a third page. Its
+# alternate mock tail is consumed before Page A shadows it at $4000.
+THREE_PAGE_PACKAGE_SIZE = 44641
+# Preloaded metadata for a paging run must sit outside the three page banks.
+PAGED_SPARE = 0x5C20
 
 
 def paged_entries(launcher, payload_a, payload_b):
@@ -127,25 +130,25 @@ def paged_entries(launcher, payload_a, payload_b):
     )
 
 
-def build_paged_fixture():
+def build_paged_fixture(package_size=PAGED_PACKAGE_SIZE):
     """A real-size package whose SRAM staging crosses a cartridge page."""
 
     launcher = build_installer.build_local_launcher(PAGED_STEM, "DEMOAPP1.tap")
-    random_bytes = random.Random(0x53485452).randbytes
-    payload_a = random_bytes(19000)
+    payload_a = random.Random(0x53485452).randbytes(19000)
     size_b = 19000
     entries = ()
     package = b""
     for _ in range(8):
-        entries = paged_entries(launcher, payload_a, random_bytes(size_b))
+        payload_b = random.Random(0x53485453).randbytes(size_b)
+        entries = paged_entries(launcher, payload_a, payload_b)
         package, _ = installer_package.build_package(entries, VERSION)
-        delta = PAGED_PACKAGE_SIZE - len(package)
+        delta = package_size - len(package)
         if not delta:
             break
         size_b += delta
     check(
-        len(package) == PAGED_PACKAGE_SIZE,
-        f"paged fixture is {len(package)} bytes, wanted {PAGED_PACKAGE_SIZE}",
+        len(package) == package_size,
+        f"paged fixture is {len(package)} bytes, wanted {package_size}",
     )
     staged = 1024 + len(package) - installer_package.SPLIT_PRIMARY_PACKAGE_SIZE
     check(
@@ -172,7 +175,7 @@ def crc16(data):
     return crc
 
 
-def paged_files(package, marker):
+def paged_files(package, marker, tail_address=0x3000):
     """Source, temp and destinations for a paging run.
 
     The 64K test image cannot hold a second copy of a 41 KiB package, so the
@@ -190,6 +193,7 @@ def paged_files(package, marker):
             package,
             address=installer_package.COPY_BUFFER,
             split_at=split_at,
+            tail_address=tail_address,
         ),
         MockFile(
             PAGED_TEMP,
@@ -879,6 +883,38 @@ def case_paged_staging_round_trip():
     return len(package)
 
 
+def case_three_page_staging_round_trip():
+    """A package beyond two-page capacity maps and releases a third page."""
+
+    installer, package, _entries, screen = build_paged_fixture(
+        THREE_PAGE_PACKAGE_SIZE
+    )
+    result = run_installer(
+        installer,
+        paged_files(package, VERSION, tail_address=0x4000),
+        start_slot=SOURCE_SLOT,
+        initial_screen=screen,
+        faults={"write": 1},
+        paging=True,
+    )
+    check(result.result_bc == 1, "missing three-page payload was accepted as current")
+    assert_pages_released(result, "three-page staging")
+    check(
+        result.phase_fault == 0,
+        "three-page staging returned to the source slot after its first XFS write",
+    )
+    check(
+        len(result.mapped_pages) == 3 and len(set(result.mapped_pages)) == 3,
+        f"staging did not use three distinct cartridge pages: {result.mapped_pages}",
+    )
+    buffer = installer_package.COPY_BUFFER
+    check(
+        result.memory[buffer : buffer + 1024] == package[:1024],
+        "three-page staging prefix was not restored byte for byte",
+    )
+    return len(package)
+
+
 def case_paged_cache_writes_exact_temp():
     """The cached temp must be the package, byte for byte, through SRAM.
 
@@ -1047,12 +1083,13 @@ def main() -> int:
     case_runtime_reserves_only_exact_boot_name(package)
     case_primary_boundary_does_not_enter_screen_staging()
     paged_size = case_paged_staging_round_trip()
+    three_page_size = case_three_page_staging_round_trip()
     case_paged_cache_writes_exact_temp()
     case_paged_failure_releases_pages()
     print(
         "SPXI installer emulated-ROM gate: PASS "
         f"({len(installer)} byte runtime, {len(package)} byte package, "
-        f"{paged_size} byte paged package)"
+        f"{paged_size}/{three_page_size} byte paged packages)"
     )
     return 0
 

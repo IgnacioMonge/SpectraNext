@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parent
 
 MOCK_SOURCE = ROOT / "harness_rom.asm"
 
-FILE_TABLE = 0x5C00
+FILE_TABLE = 0x5D00
 FILE_STRIDE = 32
 FILE_MAX = 8
 PRELOAD_BASE = 0x2400
@@ -40,11 +40,11 @@ LOG_END = 0x2400
 LOG_PAGED_BASE = 0x0900
 LOG_PAGED_END = 0x0F00
 LOG_STRIDE = 48
-# The mock owns $1000..$1FFF as the live Page A window and $2000..$2FFF as the
-# backing store for a second mapped page. Files a paging test preloads must use
-# an explicit address outside that span.
+# The mock owns $1000..$1FFF as the live Page A window; $2000..$2FFF and
+# $4000..$4FFF back two more mapped pages. Paging preloads live outside them.
 PAGE_WINDOW = 0x1000
 PAGE_SHADOW = 0x2000
+PAGE_SHADOW2 = 0x4000
 PAGE_SIZE = 0x1000
 PAGE_FIRST = 0xC1
 PAGE_COUNT = 25
@@ -331,6 +331,15 @@ def run_installer(
             raise HarnessError("installer image does not fit in RAM")
         image[INSTALLER_ADDR:end] = installer
         _pack_files(image, files)
+        split_tail_addresses = {
+            entry.tail_address for entry in files if entry.split_at is not None
+        }
+        if len(split_tail_addresses) > 1:
+            raise HarnessError("split mock files must share one tail address")
+        if split_tail_addresses:
+            split_tail = split_tail_addresses.pop()
+            operand = symbols["split_tail_load"] + 1
+            image[operand : operand + 2] = split_tail.to_bytes(2, "little")
         crc_base = symbols["harness_file_crc"]
         for index in range(len(files)):
             image[crc_base + index * 2] = 0xFF
@@ -341,10 +350,13 @@ def run_installer(
             image[symbols["harness_paging_mode"]] = 1
             for entry in files:
                 where = entry.address
-                if where is None or PAGE_WINDOW <= where < PAGE_SHADOW + PAGE_SIZE:
+                if where is None or (
+                    PAGE_WINDOW <= where < PAGE_SHADOW + PAGE_SIZE
+                    or PAGE_SHADOW2 <= where < PAGE_SHADOW2 + PAGE_SIZE
+                ):
                     raise HarnessError(
                         "a paging run must place every file outside "
-                        "the Page A window and its shadow bank"
+                        "the Page A window and its shadow banks"
                     )
         for name, code in (faults or {}).items():
             symbol = f"harness_fault_{name}"
@@ -398,6 +410,7 @@ def run_installer(
                 for page in (
                     memory[symbols["harness_page_live"]],
                     memory[symbols["harness_page_shadow"]],
+                    memory[symbols["harness_page_shadow2"]],
                 )
                 if page
             ),

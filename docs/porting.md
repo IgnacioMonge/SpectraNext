@@ -623,7 +623,7 @@ minimum firmware, loading screen, panel placement/style, launch TAP and the
 immutable files installed beside it. Installed names are flat ASCII names of
 at most 15 bytes. The compiler rejects duplicate names, `boot.zx`, paths,
 missing launch payloads, `/CFG` targets by construction, oversized 16-bit
-entries, unsafe in-place ZX0 deltas and packages larger than the 44,032-byte
+entries, unsafe in-place ZX0 deltas and packages larger than the 48,128-byte
 RAM-plus-cartridge-SRAM staging window. It generates the local product-named `.ZX` launcher and
 standardized seven-byte `SPXV` version marker automatically and places it last.
 The runtime rejects any package where that marker is not the final entry, so a
