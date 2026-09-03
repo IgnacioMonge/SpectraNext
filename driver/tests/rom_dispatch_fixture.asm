@@ -38,8 +38,10 @@ dispatch_boot:
     jp   nz, dispatch_fail
 
 IFDEF SPXN_ROM_HELD
-    ; PAGEIN is intentionally the documented one-byte ROM entry.  The mark
-    ; keeps this fixture's paging counters observable without changing it.
+    ; The caller owns one DI-protected PAGEIN/PAGEOUT lifetime.  The mark keeps
+    ; this fixture's paging counters observable without changing PAGEIN.
+    ei
+    call asm_z80_push_di
     call PAGEIN
     call mock_pagein_mark
     ld   a, 1
@@ -53,6 +55,9 @@ IFDEF SPXN_ROM_HELD
     xor  a
     ld   (_spxn_rom_held), a
     call PAGEOUT
+    call asm_z80_pop_ei
+    call check_iff_enabled
+    jp   nz, dispatch_fail
     ld   a, (cart_mapped)
     or   a
     jp   nz, dispatch_fail
@@ -218,12 +223,11 @@ dispatch_held_hl:
     ld   ix, $1357
     ld   iy, $2468
     ld   (sp_before), sp
-    ei
     ld   hl, $3E00
     call _spxn_rom_hlcall
     ld   (result_hl), hl
     ld   (sp_after), sp
-    call check_iff_enabled
+    call check_iff_disabled
     ret  nz
     call check_held_common
     ret  nz
@@ -253,7 +257,6 @@ dispatch_held_ix:
     ld   ix, $1357
     ld   iy, $2468
     ld   (sp_before), sp
-    di
     ld   hl, $3E27
     call _spxn_rom_ixcall
     ld   (result_hl), hl

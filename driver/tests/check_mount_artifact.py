@@ -89,17 +89,21 @@ def main():
     last_error = symbol(map_text, "_spxn_rom_last_error")
     sequence = (
         b"\xfd\xe5\xdd\xe5"  # push iy / push ix
-        b"\xe5\xdd\xe1"  # caller HL -> IX descriptor
+        + call(push_di)
+        + b"\xe5\xdd\xe1"  # caller HL -> IX descriptor
         + bytes((0x3A, regs & 0xFF, regs >> 8))
         + call(0x3FF9)  # PAGEIN
         + call(0x3EA8)  # raw MOUNT, IX preserved
         + b"\xf5"
         + call(0x007C)
         + b"\xf1"  # preserve flags, PAGEOUT
+        + b"\xf5\xc1"  # ROM AF -> BC while pop_ei consumes saved IFF
+        + call(pop_ei)
+        + b"\xc5\xf1"
     )
     require(
         bridge.startswith(sequence),
-        "MOUNT must preserve IX/IY, page in, call raw MOUNT and page out",
+        "MOUNT must preserve IX/IY/IFF, page in, call raw MOUNT and page out",
     )
     require(
         bytes((0x32, last_error & 0xFF, last_error >> 8)) in bridge,

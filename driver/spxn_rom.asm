@@ -6,8 +6,9 @@
 ;
 ; Define SPXN_ROM_HELD for a consumer that owns a PAGEIN/PAGEOUT window.  The
 ; define exports _spxn_rom_held; while it is non-zero the two bridges jump to
-; the ROM entries directly and leave the cart mapped.  The default build keeps
-; the original HLCALL/IXCALL paths and has no extra data or instructions.
+; the ROM entries directly and leave the cart mapped.  The caller must keep
+; interrupts disabled from before PAGEIN until after PAGEOUT.  The default
+; build keeps the original HLCALL/IXCALL paths and has no extra data or code.
 ;
 ; With z88dk's sdcc_iy library IX is SDCC's frame pointer and IY is reserved.
 ; The ROM promises neither, and IXCALL also consumes IX, so preserve both.

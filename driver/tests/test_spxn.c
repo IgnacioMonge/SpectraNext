@@ -117,6 +117,14 @@ static void test_connect_and_stream(void)
     expect(ROM_SEND, 0, 0, 3);
     assert(spxn_send("hello", 5) == 3);
 
+    expect(ROM_SEND, 0, 0, 6);
+    assert(spxn_send("hello", 5) == SPXN_EPROTO);
+
+    expect(ROM_POLLFD, 0, 0, SPXN_POLLIN);
+    assert(spxn_poll() == SPXN_POLLIN);
+    expect(ROM_RECV, 0, 0, sizeof buf + 1u);
+    assert(spxn_recv(buf, sizeof buf) == SPXN_EPROTO);
+
     expect(ROM_CLOSE, 0, 0, 0);
     spxn_close();
     assert(fake_rom_drained());

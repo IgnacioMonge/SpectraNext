@@ -39,13 +39,18 @@ burst of direct jump-table calls.
 Burst (cart stays in; do not call Spectrum ROM in the loop):
 
 ```asm
+    call asm_z80_push_di
     call PAGEIN
 .poll
     ld   a, (sockfd)
     call POLLFD
     jr   z, .poll
     call $007C
+    call asm_z80_pop_ei
 ```
+
+Keep interrupts disabled for the complete outer window: from before `PAGEIN`
+until after `PAGEOUT`. The helper pair restores the caller's prior IFF state.
 
 Spectrum ROM while the cart is in:
 

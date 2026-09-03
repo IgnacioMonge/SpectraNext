@@ -10,6 +10,8 @@ PUBLIC _spxmount_rom_mount
 
 EXTERN _spxn_regs
 EXTERN _spxn_rom_last_error
+EXTERN asm_z80_push_di
+EXTERN asm_z80_pop_ei
 
 defc PAGEIN    = $3FF9
 defc PAGEOUT   = $007C
@@ -20,6 +22,7 @@ defc ROM_MOUNT = $3EA8
 _spxmount_rom_mount:
     push iy
     push ix
+    call asm_z80_push_di
 
     push hl
     pop  ix
@@ -29,6 +32,12 @@ _spxmount_rom_mount:
     call ROM_MOUNT
     push af
     call PAGEOUT
+    pop  af
+
+    push af
+    pop  bc                 ; B=ROM A, C=ROM F
+    call asm_z80_pop_ei
+    push bc
     pop  af
 
     jr   nc, no_rom_error

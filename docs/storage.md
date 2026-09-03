@@ -291,7 +291,8 @@ XFS unless they explicitly own a different layout.
 `MOUNT` is the exception to the normal ROM bridge: it requires the descriptor
 in IX, while `IXCALL` itself consumes IX as the entry address. The separately
 linked `spxmount_rom.asm` therefore uses `PAGEIN`, calls raw `MOUNT`, preserves
-carry/zero, then calls `PAGEOUT`. It adds no bytes unless `spxmount.c` is linked.
+carry/zero and caller IFF, then calls `PAGEOUT`. It adds no bytes unless
+`spxmount.c` is linked.
 Carry becomes `SPXN_EROM`; zero without carry means an unknown protocol and
 becomes `SPXN_ENOTSUP`. Mounting never changes the current slot implicitly.
 

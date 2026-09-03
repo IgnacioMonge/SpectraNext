@@ -331,8 +331,9 @@ without entering another network overlay or calling `spxn_send_all()` again.
 
 The signed public count result makes `SPXN_MAX_IO_SIZE` (32767) a precondition
 for TCP `send`/`recv` and `spxn_send_all`. The fixed ROM contract guarantees
-the returned count is no greater than the request; `spxn_send_all` relies on
-that bound when advancing its pointer.
+the returned count is no greater than the request; the TCP wrappers reject an
+out-of-contract count with `SPXN_EPROTO`, and `spxn_send_all` relies on that
+checked bound when advancing its pointer.
 
 `recv` is called only when `poll` has `POLLIN`. Otherwise the driver
 returns `SPXN_EPOLLIN` and does **not** call `RECV` (which blocks).
@@ -367,16 +368,18 @@ does **not** `PAGEIN` around each public call. In the default build, after
 every public function the cart is out.
 
 Consumers that already own a mapped-page window may assemble
-`spxn_rom.asm` with `SPXN_ROM_HELD`, call `PAGEIN`, set the exported
+`spxn_rom.asm` with `SPXN_ROM_HELD`, save IFF and disable interrupts, call
+`PAGEIN`, set the exported
 `spxn_rom_held` byte non-zero, and use the existing `spxn_rom_hlcall` /
 `spxn_rom_ixcall` APIs for a burst. The bridges then push their own return
 address and jump directly to the selected ROM entry; they do not call
-`HLCALL`, `IXCALL`, or `PAGEOUT`. Clear the byte and call `PAGEOUT` after the
-burst. The held path preserves the same register block, IX/IY, carry/zero
-reporting, error byte, stack depth, and caller interrupt state as the default
-path; the caller owns the outer paging lifetime and must keep the cart mapped
-for the whole burst. Define `SPXN_ROM_HELD_EXTERNAL` as well when the consumer
-provides the byte, avoiding any driver BSS cost.
+`HLCALL`, `IXCALL`, or `PAGEOUT`. Clear the byte, call `PAGEOUT`, then restore
+the saved IFF after the burst. The caller owns this outer DI and paging
+lifetime; interrupts must remain disabled while the cart is mapped. Each held
+bridge preserves that disabled state plus the same register block, IX/IY,
+carry/zero reporting, error byte and stack depth as the default path. Define
+`SPXN_ROM_HELD_EXTERNAL` as well when the consumer provides the byte, avoiding
+any driver BSS cost.
 
 Hostname, IPv4 buffer, and send/recv buffers must:
 
@@ -404,7 +407,7 @@ usual SDCC `_name`.
 | IX | Preserved by every public function; also consumed temporarily by `IXCALL` |
 | IY | Preserved by every public function |
 | Alternate set | Not used by the driver |
-| Interrupts | Unchanged on return. The trampolines, `detect`, proof-only probe and register dump mask them while cart state is exposed. All restore the caller's prior state with z88dk's NMOS-safe helper pair |
+| Interrupts | Unchanged on return. The trampolines, MOUNT bridge, `detect`, proof-only probe and register dump mask them while cart state is exposed. All restore the caller's prior state with z88dk's NMOS-safe helper pair |
 
 ASM next to the jump table may use carry / `A` as the ROM does. The C
 wrapper is the only public convention.

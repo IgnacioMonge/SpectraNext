@@ -206,6 +206,7 @@ int16_t spxn_send(const void *buf, uint16_t len) SPXN_CALLEE
     spxn_regs.de = (uint16_t)(uintptr_t)buf;
     spxn_regs.bc = len;
     if (rom_failed(spxn_rom_hlcall(ROM_SEND))) return SPXN_EROM;
+    if (spxn_regs.bc > len) return SPXN_EPROTO;
 
     /* Short send is success. The caller sends the rest. */
     return (int16_t)spxn_regs.bc;
@@ -223,6 +224,7 @@ int16_t spxn_recv(void *buf, uint16_t max) SPXN_CALLEE
     spxn_regs.de = (uint16_t)(uintptr_t)buf;
     spxn_regs.bc = max;
     if (rom_failed(spxn_rom_hlcall(ROM_RECV))) return SPXN_EROM;
+    if (spxn_regs.bc > max) return SPXN_EPROTO;
 
     return (int16_t)spxn_regs.bc;
 }

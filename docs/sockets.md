@@ -53,7 +53,8 @@ The ROM rejects UDP payload lengths of 2048 bytes or more. `RECVFROM`, like
 The portable C TCP API is narrower than the 16-bit ROM word: its signed
 `int16_t` result makes `len/max <= 32767` a caller precondition. UDP is already
 bounded to 2047. The fixed ROM contract guarantees returned byte counts do not
-exceed the request; stream helpers rely on that bound.
+exceed the request; the C wrappers also reject an over-count with `SPXN_EPROTO`
+before stream helpers advance a buffer.
 
 C names for the same ROM: `sockclose` (not `close`), `poll_fd`.
 

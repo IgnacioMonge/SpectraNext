@@ -85,9 +85,9 @@ typedef char spxn_regs_hl_must_start_at_5[
 extern struct spxn_regs spxn_regs;
 
 /* Pass SPXN_ROM_HELD to the assembler (and C compiler when this declaration
-   is needed).  A non-zero flag means the caller already used PAGEIN; the
-   bridges then call the mapped jump-table entries directly and leave paging
-   ownership with that caller. */
+   is needed). The caller must disable interrupts before PAGEIN and restore
+   them only after PAGEOUT. A non-zero flag makes the bridges call mapped
+   jump-table entries directly and leave paging ownership with that caller. */
 #ifdef SPXN_ROM_HELD
 extern uint8_t spxn_rom_held;
 #endif
