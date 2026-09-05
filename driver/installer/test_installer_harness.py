@@ -175,7 +175,7 @@ def crc16(data):
     return crc
 
 
-def paged_files(package, marker, tail_address=0x3000):
+def paged_files(package, marker, tail_address=0x3000, source_slot=SOURCE_SLOT):
     """Source, temp and destinations for a paging run.
 
     The 64K test image cannot hold a second copy of a 41 KiB package, so the
@@ -189,7 +189,7 @@ def paged_files(package, marker, tail_address=0x3000):
     return [
         MockFile(
             PAGED_PACKAGE,
-            SOURCE_SLOT,
+            source_slot,
             package,
             address=installer_package.COPY_BUFFER,
             split_at=split_at,
@@ -807,21 +807,28 @@ def case_late_commit_failure_has_no_current_marker(
     )
 
 
-def case_wrong_current_slot(installer: bytes, package: bytes) -> None:
-    """The launcher's global mount point must not decide where the source is."""
-    for stale in (0, 1, 3, 7):
+def case_resource_mount(installer: bytes, package: bytes) -> None:
+    """Load Resource URL may select a source other than the Index's slot 2."""
+    for slot in (1, 2, 3):
         result = run_installer(
-            installer, [source(package)], start_slot=stale, mounted=(0, 1, 2, 3)
+            installer, [MockFile(PACKAGE_NAME, slot, package)],
+            start_slot=slot, mounted=(0, slot),
         )
         check(
             result.result_bc == 0,
-            f"installer failed when the current slot was {stale}",
+            f"installer failed when the resource slot was {slot}",
         )
         opened = result.first("OPEN")
         check(
-            opened is not None and opened.slot == SOURCE_SLOT,
+            opened is not None and opened.slot == slot and not opened.failed,
             f"package OPEN ran on slot {opened.slot if opened else None}",
         )
+        check(
+            all(call.slot == 0 for call in result.calls
+                if call.name in ("WRITE", "CHMOD", "RENAME", "UNLINK")),
+            "installer mutated the resource mount",
+        )
+        check(result.file(DATA_NAME) is not None, "local payload missing")
 
 
 def installer_panel_addresses(
@@ -846,13 +853,14 @@ def installer_panel_addresses(
 
 
 def case_paged_staging_round_trip():
-    """A current marker cannot hide a missing large payload."""
+    """SRAM reservation preserves a non-Index mount; missing payload needs repair."""
 
     installer, package, _entries, screen = build_paged_fixture()
     result = run_installer(
         installer,
-        paged_files(package, VERSION),
-        start_slot=SOURCE_SLOT,
+        paged_files(package, VERSION, source_slot=3),
+        start_slot=3,
+        mounted=(0, 3),
         initial_screen=screen,
         faults={"write": 1},
         paging=True,
@@ -1078,7 +1086,7 @@ def main() -> int:
     case_rollback_unlink_failure(installer, package)
     case_commit_failure(installer, package)
     case_late_commit_failure_has_no_current_marker(installer, package)
-    case_wrong_current_slot(installer, package)
+    case_resource_mount(installer, package)
     case_runtime_rejects_launcher_cardinality(package)
     case_runtime_reserves_only_exact_boot_name(package)
     case_primary_boundary_does_not_enter_screen_staging()

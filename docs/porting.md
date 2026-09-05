@@ -603,8 +603,8 @@ On the Spectrum, use `%umount 2` to replace any stale binding, then `%mount 2`,
 `%fs 2`, and `%load "boot.zx"`. The remote
 entry is tokenized BASIC (`.zx`), not tape media: `%tapein` is wrong here. The
 two `%aload` commands inside `boot.zx` execute before the installer runtime can
-pin its source, so they inherit the current slot and make the preceding `%fs 2`
-mandatory. The installer then captures slot 2 as its source, writes the product-owned files to XFS
+read its package, so they inherit the current slot and make the preceding `%fs 2`
+mandatory for this manual slot-2 procedure. The installer inherits that source, writes the product-owned files to XFS
 slot 0, selects slot 0 and launches the installed TAP. Slot 3 remains the
 normal network mount for development assets; it is not the Resource Index
 installation context.
@@ -641,21 +641,18 @@ validates the whole package and table before the first XFS mutation, then
 follows the two-phase installation rule above. No product name or file count is
 compiled into its logic.
 
-The Index mounts that resource on slot 2 and leaves it selected (`$B420` in
-the Index module, `$D1E7` in the Launcher: `ld a,2 / MOUNT`, `ld a,2 /
-SETMOUNTPOINT`). Slot 2 is therefore the installer's source namespace by
-contract, and the generic runtime selects it explicitly
-(`INSTALL_SOURCE_SLOT`, default 2). It does not read the global current mount
-point at `$3F6F` and does not page the cart in: BASIC, the launcher or the
-player can leave any value there, and a source lookup aimed at the wrong slot
-fails locally without ever reaching the server. The remote `boot.zx` acts as an
+The Index uses slot 2, but `Load Resource URL` can use another mount. The
+generic runtime inherits the current mount used by `boot.zx` to load `.INS`
+and `.SCR`. It reads and closes the complete package before selecting local
+slot 0. UI initialization and SRAM reservation do not change the mount. No
+paged ROM variable read or additional mount is needed. Fixed-slot hosts may
+still define `INSTALL_SOURCE_SLOT` explicitly. The remote `boot.zx` acts as an
 installer/launcher:
 
 1. Detect whether the same or a newer local package is already installed.
-2. For installation or update, select slot 2 for each source lookup and slot
-   0 for each destination lookup. The current mount point is global; never
-   inherit the Index's selection accidentally.
-3. Copy the product-named loader and read-only assets from slot 2 to slot 0.
+2. Read the package from the inherited resource mount before selecting slot
+   0 for local lookups and writes.
+3. Copy the product-named loader and read-only assets from that package to slot 0.
    Commit every newly created local path before reporting success.
 4. Preserve `/CFG/APP.CFG` and other mutable state during an update.
 5. Select slot 0 and launch the product-named local loader. Runtime overlay,

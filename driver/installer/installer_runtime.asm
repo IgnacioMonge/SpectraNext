@@ -72,13 +72,9 @@ IF INSTALL_PACKAGE_SIZE > COPY_PRIMARY_SIZE
     defc SRAM_PAGES = (SRAM_STAGED_SIZE + SRAM_PAGE_SIZE - 1) / SRAM_PAGE_SIZE
 ENDIF
 
-; The Resource Index mounts the published resource on slot 2 and leaves it
-; selected (docs/porting.md). Source lookups select that slot explicitly
-; instead of inheriting whatever the launcher, BASIC or the player left in the
-; global current mount point; destination lookups always select slot 0.
-IFNDEF INSTALL_SOURCE_SLOT
-    defc INSTALL_SOURCE_SLOT = 2
-ENDIF
+; Inherit the mount used by the bootstrap to load the installer and screen. Load
+; Resource URL need not use the Index's slot 2. An explicit source override
+; remains available to fixed-slot hosts; destination lookups select slot 0.
 
 ; Production installers use the final SPXV entry as a transaction marker and
 ; verify every immutable target before accepting it. Development builds may
@@ -185,9 +181,11 @@ ENDIF
 fetch_package:
     xor a
     ld (source_open),a
+IFDEF INSTALL_SOURCE_SLOT
     ld a,INSTALL_SOURCE_SLOT
     call select_slot
     ret c
+ENDIF
     ld hl,INSTALL_PACKAGE_PATH
     ld de,O_RDONLY
     ld bc,0

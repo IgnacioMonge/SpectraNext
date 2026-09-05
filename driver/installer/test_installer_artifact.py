@@ -205,7 +205,7 @@ def main() -> int:
             raise SystemExit(f"product/full-screen/reserved string leaked: {forbidden}")
     if "$3F6F" in text or "CURRENT_MOUNTPOINT" in text:
         raise SystemExit(
-            "installer must select its source slot, not inherit the global one"
+            "installer must inherit the source without reading paged ROM state"
         )
     for contract in (
         "defc RESERVEPAGE = $3E9F",
