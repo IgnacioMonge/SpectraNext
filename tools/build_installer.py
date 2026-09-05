@@ -149,7 +149,7 @@ def build_local_launcher(
     return _build_image(program, stem)
 
 
-def build_compact_tape_launcher(launch_name: str) -> bytes:
+def build_compact_tape_launcher(launch_name: str, stem: str) -> bytes:
     statement = (
         b'%tapein"'
         + launch_name.encode("ascii")
@@ -158,7 +158,7 @@ def build_compact_tape_launcher(launch_name: str) -> bytes:
         + b'""\r'
     )
     program = (10).to_bytes(2, "big") + len(statement).to_bytes(2, "little") + statement
-    return _build_image(program, launch_name)
+    return _build_image(program, stem)
 
 
 def build_remote_boot(
@@ -445,7 +445,7 @@ def validate_inputs(manifest_path: Path) -> InstallerInputs:
         installer_package.InputEntry(
             "LOAD",
             f"{stem}.ZX",
-            build_compact_tape_launcher(launch_name)
+            build_compact_tape_launcher(launch_name, stem)
             if launch_mode == "tape-compact"
             else build_local_launcher(stem, launch_name, launch_address),
             installer_package.FLAG_LAUNCHER,

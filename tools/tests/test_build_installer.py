@@ -360,10 +360,10 @@ class BuildInstallerTests(unittest.TestCase):
         )
 
     def test_compact_tape_launcher_is_one_unspaced_line(self) -> None:
-        launcher = build_installer.build_compact_tape_launcher("S")
+        launcher = build_installer.build_compact_tape_launcher("APP_CHAT.TAP", "APP01")
 
-        self.assertEqual(44, len(launcher))
-        self.assertIn(b'%tapein"S":\xef""\r', launcher)
+        self.assertEqual(b"APP01".ljust(10), launcher[4:14])
+        self.assertIn(b'%tapein"APP_CHAT.TAP":\xef""\r', launcher)
         self.assertNotIn(b"%fs", launcher)
 
     def test_progress_targets_weight_real_installed_bytes(self) -> None:
