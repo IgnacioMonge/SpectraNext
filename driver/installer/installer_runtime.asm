@@ -46,6 +46,8 @@ ENDIF
 defc COPY_SPILL_SIZE = $29A0
 defc COPY_STAGING_SIZE = COPY_PRIMARY_SIZE + COPY_SPILL_SIZE
 defc COPY_CHUNK = 1024
+; ZX printer buffer: 256 bytes outside the loading screen and package staging.
+defc VERIFY_BUFFER = $5B00
 defc SRAM_WINDOW = $1000
 defc SRAM_WINDOW_END = $2000
 defc SRAM_PAGE_SIZE = SRAM_WINDOW_END - SRAM_WINDOW

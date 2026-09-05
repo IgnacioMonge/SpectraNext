@@ -91,17 +91,15 @@ local_file_read_loop:
     ld a,h
     or l
     jr z,local_file_read_done
-    ld bc,32
+    ld bc,256
     ld a,h
     or a
     jr nz,local_file_read
-    ld a,l
-    cp c
-    jr nc,local_file_read
-    ld c,a
+    ld c,l
+    ld b,a
 local_file_read:
     ld a,(source_fd)
-    ld de,entry_scratch
+    ld de,VERIFY_BUFFER
     ld hl,READ
     call HLCALL
     jr c,local_file_close_mismatch
@@ -109,7 +107,7 @@ local_file_read:
     or c
     jr z,local_file_close_mismatch
     push bc
-    ld hl,entry_scratch
+    ld hl,VERIFY_BUFFER
     ld de,(expected_offset)
     call crc16_ccitt_continue
     ld (expected_offset),de

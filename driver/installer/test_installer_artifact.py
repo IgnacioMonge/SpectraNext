@@ -211,6 +211,10 @@ def main() -> int:
         "defc RESERVEPAGE = $3E9F",
         "defc FREEPAGE = $3EA2",
         "defc SRAM_WINDOW = $1000",
+        "defc VERIFY_BUFFER = $5B00",
+        "ld bc,256",
+        "ld de,VERIFY_BUFFER",
+        "ld hl,VERIFY_BUFFER",
         "call sram_reserve",
         "call sram_release",
         # RESERVEPAGE consumes A as the owner tag it writes into the ROM
