@@ -76,6 +76,25 @@ class BuildInstallerTests(unittest.TestCase):
         )
         return manifest
 
+    def test_firmware_minimum_and_beta_identity(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            manifest = self.fixture(Path(temporary))
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+            for firmware in ("0.8", "0.8-c66d0eaf", "0.9-0881254b", "0.9-deadbeef", "0.9", "0.10-beta"):
+                with self.subTest(firmware=firmware):
+                    data["minimum_firmware"] = firmware
+                    manifest.write_text(json.dumps(data), encoding="utf-8")
+                    with self.assertRaises(build_installer.BuildError):
+                        build_installer.load_manifest(manifest)
+            for firmware in ("0.9-6fc153a3", "0.9-9cca51b2", "0.10", "1.0.0"):
+                data["minimum_firmware"] = firmware
+                manifest.write_text(json.dumps(data), encoding="utf-8")
+                self.assertEqual(build_installer.load_manifest(manifest)["minimum_firmware"], firmware)
+        self.assertLess(
+            build_installer.firmware_version("0.9-6fc153a3", "minimum"),
+            build_installer.firmware_version("0.9-9cca51b2", "actual"),
+        )
+
     def test_builds_complete_publishable_resource(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

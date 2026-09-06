@@ -28,6 +28,10 @@ INSTALLER_ADDR = 0x6000
 SCREEN_ADDR = 0x4000
 STEM_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,7}$")
 DEFAULT_INSTALL_IDENTITY = "PACKAGE 0.0.0"
+MINIMUM_FIRMWARE = "0.9-6fc153a3"
+# Chronological evidence in docs/status.md, not lexical ordering of hashes.
+KNOWN_BETA_FIRMWARE = (MINIMUM_FIRMWARE, "0.9-9cca51b2")
+FIRMWARE_RE = re.compile(r"^(\d+)\.(\d+)(?:\.(\d+))?([-+][0-9A-Za-z.-]+)?$")
 
 TOKEN_CODE = 0xAF
 TOKEN_USR = 0xC0
@@ -44,6 +48,21 @@ TOKEN_BORDER = 0xE7
 
 class BuildError(RuntimeError):
     """Invalid installer manifest or failed host/target build step."""
+
+
+def firmware_version(value: object, name: str) -> tuple[int, int, int, int]:
+    match = FIRMWARE_RE.fullmatch(value) if isinstance(value, str) else None
+    if match is None:
+        raise BuildError(f"{name} must be a firmware version MAJOR.MINOR[.PATCH][-BUILD]")
+    version = tuple(int(part or 0) for part in match.groups()[:3])
+    if value in KNOWN_BETA_FIRMWARE:
+        return (*version, KNOWN_BETA_FIRMWARE.index(value) + 1)
+    if version == (0, 9, 0) or (version > (0, 9, 0) and match[4]):
+        raise BuildError(
+            f"{name} has an unverified firmware build: {value}; "
+            "record compatibility and build ordering in docs/status.md before admission"
+        )
+    return (*version, 0)
 
 
 @dataclass(frozen=True)
@@ -321,11 +340,10 @@ def load_manifest(path: Path) -> dict[str, Any]:
         raise BuildError(f"manifest is missing {sorted(missing)!r}")
     if not isinstance(result["resource"], str) or not result["resource"]:
         raise BuildError("resource must be a non-empty string")
-    if (
-        not isinstance(result["minimum_firmware"], str)
-        or not result["minimum_firmware"]
+    if firmware_version(result["minimum_firmware"], "minimum_firmware") < firmware_version(
+        MINIMUM_FIRMWARE, "platform minimum"
     ):
-        raise BuildError("minimum_firmware must be a non-empty string")
+        raise BuildError(f"minimum_firmware is older than platform minimum {MINIMUM_FIRMWARE}")
     stem = result["stem"]
     if not isinstance(stem, str) or STEM_RE.fullmatch(stem) is None:
         raise BuildError("stem must be 1..8 uppercase filesystem characters")

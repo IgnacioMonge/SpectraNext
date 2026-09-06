@@ -507,6 +507,21 @@ def case_already_current(
     check(result.named("LSEEK"), "up-to-date verify must use LSEEK_END")
 
 
+def case_newer_install_is_preserved(installer: bytes, package: bytes) -> None:
+    for version in ((2, 0, 0), (1, 3, 0), (1, 2, 4)):
+        local = [
+            MockFile(MARKER, 0, b"SPXV" + bytes(version)),
+            MockFile(LAUNCHER, 0, b"newer launcher"),
+            MockFile(DATA_NAME, 0, b"newer payload"),
+        ]
+        result = run_installer(installer, [source(package), *local], start_slot=SOURCE_SLOT)
+        check(result.result_bc == 0, "newer installation reported failure")
+        for operation in ("WRITE", "CHMOD", "UNLINK", "RENAME"):
+            check(not result.named(operation), f"newer installation invoked {operation}")
+        for entry in local:
+            check(result.file(entry.name).data == entry.data, "newer file was changed")
+
+
 def case_single_entry_current() -> None:
     """A marker carrying the sole launcher flag has no immutable entries."""
     package, _ = installer_package.build_package(
@@ -1071,6 +1086,7 @@ def main() -> int:
     case_fresh_install(installer, package, launcher, payload)
     case_leftover_committed_replace_temp(installer, package, launcher, payload)
     case_already_current(installer, package, launcher, payload)
+    case_newer_install_is_preserved(installer, package)
     case_single_entry_current()
     case_current_marker_repairs_payload(installer, package, launcher, payload)
     case_force_install(package, launcher, payload)

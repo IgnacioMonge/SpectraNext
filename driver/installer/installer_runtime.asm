@@ -118,9 +118,11 @@ IF INSTALL_FORCE_INSTALL
     jr installer_update
 ELSE
     call local_version_current
+    jr c,installer_current      ; a newer install is never checked against old CRCs
     jr nz,installer_update
     call local_files_current
     jr nz,installer_update
+installer_current:
 IF INSTALL_PACKAGE_SIZE > COPY_PRIMARY_SIZE
     call sram_release
 ENDIF

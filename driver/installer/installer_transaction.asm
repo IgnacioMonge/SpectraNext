@@ -151,13 +151,14 @@ local_file_mismatch:
     scf
     ret
 
+; Z = equal, carry = newer, NZ without carry = older/missing.
 version_ge:
     ld a,(de)
     ld c,a
     ld a,(hl)
     cp c
     jr c,version_less
-    jr nz,version_current
+    jr nz,version_newer
     inc hl
     inc de
     ld a,(de)
@@ -165,7 +166,7 @@ version_ge:
     ld a,(hl)
     cp c
     jr c,version_less
-    jr nz,version_current
+    jr nz,version_newer
     inc hl
     inc de
     ld a,(de)
@@ -173,8 +174,12 @@ version_ge:
     ld a,(hl)
     cp c
     jr c,version_less
+    jr nz,version_newer
 version_current:
     xor a
+    ret
+version_newer:
+    scf
     ret
 version_less:
     ld a,1

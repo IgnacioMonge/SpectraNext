@@ -52,7 +52,7 @@ class PortPipelineTests(unittest.TestCase):
                     "resource": "Sample application",
                     "stem": "SAMPLE",
                     "version": "1.0.0",
-                    "minimum_firmware": "0.9-test",
+                    "minimum_firmware": "0.9-6fc153a3",
                     "screen": {
                         "source": "../../assets/screen.scr",
                         "placement": "bottom",
@@ -185,6 +185,36 @@ class PortPipelineTests(unittest.TestCase):
         spec = port_pipeline.load_manifest(self.manifest)
         with self.assertRaisesRegex(port_pipeline.PortError, "direct FuseX runner"):
             port_pipeline.validate_seam(spec)
+
+    def test_consumer_comments_and_messages_are_not_runners(self) -> None:
+        runner = self.repo / "platform/check.py"
+        runner.write_text(
+            '# FuseX is delegated to SpectraNext\n'
+            'print("FuseX --auto-load --tape is handled externally")\n',
+            encoding="utf-8",
+        )
+        spec = port_pipeline.load_manifest(self.manifest)
+        self.assertEqual(port_pipeline.validate_seam(spec), ["platform/check.py"])
+
+    def test_unchanged_classic_runner_does_not_block_makefile_edit(self) -> None:
+        runner = self.repo / "platform/Makefile"
+        git(self.repo, "switch", "main")
+        runner.write_text("classic:\n\tfuse game.tap\n", encoding="utf-8")
+        git(self.repo, "add", "platform/Makefile")
+        git(self.repo, "commit", "-m", "existing Classic runner")
+        git(self.repo, "switch", "port/sample-app-spectranext")
+        git(self.repo, "merge", "--ff-only", "main")
+        with runner.open("a", encoding="utf-8") as output:
+            output.write("# FuseX runs through shared tooling for the port\nspectranext:\n\techo build\n")
+        spec = port_pipeline.load_manifest(self.manifest)
+        self.assertEqual(port_pipeline.validate_seam(spec), ["platform/Makefile"])
+
+    def test_installer_cannot_lower_platform_firmware_floor(self) -> None:
+        installer = json.loads(self.installer.read_text(encoding="utf-8"))
+        installer["minimum_firmware"] = "0.8-c66d0eaf"
+        self.installer.write_text(json.dumps(installer), encoding="utf-8")
+        with self.assertRaisesRegex(port_pipeline.PortError, "older than platform minimum"):
+            port_pipeline.load_manifest(self.manifest)
 
     def test_port_manifest_policy_is_pinned_to_integration_base(self) -> None:
         self.raw["protected_changes"] = ["nothing/**"]
@@ -419,7 +449,7 @@ class PortPipelineTests(unittest.TestCase):
         port_pipeline.write_hardware_template(spec, gate_path, hardware_path)
         hardware = json.loads(hardware_path.read_text(encoding="utf-8"))
         self.assertEqual(hardware["authority_commit"], gate["authority_commit"])
-        self.assertEqual(hardware["minimum_firmware"], "0.9-test")
+        self.assertEqual(hardware["minimum_firmware"], "0.9-6fc153a3")
         self.assertEqual(hardware["resource_install"]["source_slot"], 2)
         self.assertEqual(hardware["resource_install"]["destination_slot"], 0)
         self.assertIn("--slot 2", hardware["resource_install"]["serve"])
@@ -504,7 +534,7 @@ class PortPipelineTests(unittest.TestCase):
         port_pipeline.write_gate_report(spec, gate_path, commands)
         port_pipeline.write_hardware_template(spec, gate_path, hardware_path)
         hardware = json.loads(hardware_path.read_text(encoding="utf-8"))
-        hardware["firmware"] = "0.9-test"
+        hardware["firmware"] = "0.9-9cca51b2"
         hardware["results"] = {case: "PASS" for case in hardware["results"]}
         hardware_path.write_text(json.dumps(hardware), encoding="utf-8")
         remote = self.root / "remote.git"
@@ -534,7 +564,7 @@ class PortPipelineTests(unittest.TestCase):
         port_pipeline.write_gate_report(spec, gate_path, run)
         port_pipeline.write_hardware_template(spec, gate_path, hardware_path)
         hardware = json.loads(hardware_path.read_text(encoding="utf-8"))
-        hardware["firmware"] = "0.9-test"
+        hardware["firmware"] = "0.9-6fc153a3"
         hardware["results"] = {case: "PASS" for case in hardware["results"]}
         hardware_path.write_text(json.dumps(hardware), encoding="utf-8")
         remote = self.root / "remote.git"
@@ -568,16 +598,56 @@ class PortPipelineTests(unittest.TestCase):
         port_pipeline.write_gate_report(spec, gate_path, commands)
         port_pipeline.write_hardware_template(spec, gate_path, hardware_path)
         hardware = json.loads(hardware_path.read_text(encoding="utf-8"))
-        hardware["firmware"] = "0.8-test"
         hardware["results"] = {case: "PASS" for case in hardware["results"]}
-        hardware_path.write_text(json.dumps(hardware), encoding="utf-8")
-        with self.assertRaisesRegex(port_pipeline.PortError, "older than"):
-            port_pipeline.write_handoff(spec, gate_path, hardware_path, handoff_path)
+        for firmware, error in (
+            ("0.8-c66d0eaf", "older than"),
+            ("0.9-0881254b", "unverified firmware build"),
+            ("0.9-deadbeef", "unverified firmware build"),
+            ("0.9", "unverified firmware build"),
+        ):
+            with self.subTest(firmware=firmware):
+                hardware["firmware"] = firmware
+                hardware_path.write_text(json.dumps(hardware), encoding="utf-8")
+                with self.assertRaisesRegex(port_pipeline.PortError, error):
+                    port_pipeline.write_handoff(spec, gate_path, hardware_path, handoff_path)
 
     def test_reports_must_stay_in_consumer_repository(self) -> None:
         spec = port_pipeline.load_manifest(self.manifest)
         with self.assertRaisesRegex(port_pipeline.PortError, "consumer repository"):
             port_pipeline.write_gate_report(spec, self.root / "gate.json", [])
+
+
+class FusexInvocationTests(unittest.TestCase):
+    def test_commands_and_scripts_distinguish_calls_from_prose(self) -> None:
+        for script in (
+            "fuse game.tap", "@fuse.exe game.tap", "exec fusex game.tap",
+            "Start-Process 'FuseX.exe' -ArgumentList '--auto-load','--tape'",
+            '& "C:/Program Files/FuseX/fuse.exe" game.tap',
+            "echo build; fusex game.tap",
+        ):
+            with self.subTest(script=script):
+                self.assertTrue(port_pipeline._fusex_calls(script))
+        for script in (
+            "# FuseX is external", 'echo "FuseX --auto-load --tape"',
+            'echo "example; fusex game.tap"', "REM fuse game.tap",
+            "python tools/dev.py fusex-test game.tap --expect PASS",
+        ):
+            with self.subTest(script=script):
+                self.assertFalse(port_pipeline._fusex_calls(script))
+        self.assertFalse(port_pipeline._launches_fusex(["echo", "FuseX"]))
+        self.assertTrue(port_pipeline._launches_fusex(["pwsh", "-Command", "Start-Process fuse.exe"]))
+        for script in (
+            'subprocess.run(["fusex", "game.tap"])',
+            'subprocess.Popen(\n    ["fuse.exe", "game.tap"]\n)',
+            'subprocess.run(args=["fuse", "game.tap"])',
+            'os.system("fuse game.tap")',
+        ):
+            with self.subTest(script=script):
+                self.assertTrue(port_pipeline._fusex_calls(script, python=True))
+        self.assertFalse(port_pipeline._fusex_calls(
+            '# subprocess.run(["fuse"])\nprint("FuseX")\n'
+            'subprocess.run(["echo", "FuseX"])', python=True,
+        ))
 
 
 if __name__ == "__main__":

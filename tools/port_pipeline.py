@@ -3,9 +3,11 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -24,7 +26,6 @@ except ImportError:  # Direct execution from tools/.
 
 SCHEMA = 2
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-FIRMWARE_RE = re.compile(r"^(\d+)\.(\d+)(?:\.(\d+))?(?:[-+][0-9A-Za-z.-]+)?$")
 COMMAND_TIMEOUT_SECONDS = 600
 ARTIFACT_ROLES = {
     "TAPE",
@@ -54,10 +55,6 @@ CAPABILITY_HARDWARE_CASES = {
 CAPABILITY_CHECK_STAGES = tuple(CAPABILITY_HARDWARE_CASES)
 SCRIPT_SUFFIXES = {".bat", ".cmd", ".mk", ".ps1", ".py", ".sh"}
 SCRIPT_NAMES = {"makefile", "gnumakefile"}
-DIRECT_FUSEX_RE = re.compile(
-    r"(?<![0-9a-z_.-])(?:fuse|fusex)(?:\.exe)?(?![0-9a-z_.-])",
-    re.IGNORECASE,
-)
 AUTHORITY_ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -91,6 +88,75 @@ class GateRun:
 
 
 _GATE_RUN_TOKEN = object()
+
+
+def _launches_fusex(argv: list[str]) -> bool:
+    if not argv:
+        return False
+    executable = argv[0].strip("\"'").replace("\\", "/").rsplit("/", 1)[-1].lower()
+    executable = executable.removesuffix(".exe").lstrip("@-")
+    if executable in {"fuse", "fusex"}:
+        return True
+    if executable in {"call", "exec", "start-process"}:
+        rest = argv[1:]
+        if rest and rest[0].lower() == "-filepath":
+            rest = rest[1:]
+        return _launches_fusex(rest)
+    if executable in {"sh", "bash", "cmd", "pwsh", "powershell", "python", "python3"}:
+        for index, arg in enumerate(argv[1:], 1):
+            if arg.lower() in {"-c", "/c", "-command"} and index + 1 < len(argv):
+                script = argv[index + 1].strip("\"'")
+                return bool(_fusex_calls(script, python=executable.startswith("python")))
+    return False
+
+
+def _fusex_calls(text: str, *, python: bool = False) -> set[str]:
+    """Find literal process invocations; comments and ordinary strings are not calls."""
+    calls: set[str] = set()
+    if python:
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            return calls  # Syntax validation belongs to the consumer's host gate.
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+            if name not in {"run", "Popen", "call", "check_call", "check_output", "system", "popen"}:
+                continue
+            argument = node.args[0] if node.args else next(
+                (kw.value for kw in node.keywords if kw.arg == "args"), None
+            )
+            try:
+                value = ast.literal_eval(argument)
+            except (ValueError, TypeError):
+                continue
+            if isinstance(value, str):
+                detected = bool(_fusex_calls(value))
+            else:
+                detected = isinstance(value, (list, tuple)) and all(
+                    isinstance(arg, str) for arg in value
+                ) and _launches_fusex(list(value))
+            if detected:
+                calls.add(ast.dump(node))
+        return calls
+    text = re.sub(r"[\\`^]\r?\n", " ", text)
+    for line in text.splitlines():
+        lexer = shlex.shlex(line, posix=False, punctuation_chars=";&|")
+        lexer.whitespace_split = True
+        command: list[str] = []
+        try:
+            tokens = list(lexer)
+        except ValueError:
+            continue
+        for token in [*tokens, ";"]:
+            if set(token) <= set(";&|"):
+                if _launches_fusex(command):
+                    calls.add(repr(command))
+                command = []
+            else:
+                command.append(token)
+    return calls
 
 
 def _object(value: object, name: str, keys: set[str]) -> dict[str, Any]:
@@ -148,15 +214,6 @@ def _consumer_path(repo: Path, value: str, name: str) -> tuple[str, Path]:
         raise PortError(f"{name} must be relative to the consumer repository")
     normalized = _normalize_git_path(value, name)
     return normalized, _inside(repo, (repo / normalized).resolve(), name)
-
-
-def _firmware_version(value: object, name: str) -> tuple[int, int, int]:
-    if not isinstance(value, str):
-        raise PortError(f"{name} must be a firmware version")
-    match = FIRMWARE_RE.fullmatch(value)
-    if match is None:
-        raise PortError(f"{name} must start with MAJOR.MINOR[.PATCH]")
-    return tuple(int(part or 0) for part in match.groups())
 
 
 def load_manifest(path: Path) -> PortSpec:
@@ -248,10 +305,6 @@ def load_manifest(path: Path) -> PortSpec:
         raise PortError(str(error)) from error
     if installer_inputs.manifest["stem"] != product["stem"]:
         raise PortError("port and installer stems differ")
-    _firmware_version(
-        installer_inputs.manifest["minimum_firmware"],
-        "installer.minimum_firmware",
-    )
     allowed = _strings(raw["allowed_changes"], "allowed_changes", nonempty=True)
     protected = _strings(raw["protected_changes"], "protected_changes", nonempty=True)
     normalized_allowed = [pattern.replace("\\", "/") for pattern in allowed]
@@ -278,11 +331,7 @@ def load_manifest(path: Path) -> PortSpec:
                 or not all(isinstance(arg, str) and arg for arg in command)
             ):
                 raise PortError(f"checks.{stage} commands must be non-empty argv lists")
-            command_text = " ".join(command)
-            lowered = command_text.casefold()
-            if DIRECT_FUSEX_RE.search(command_text) or (
-                "--auto-load" in lowered and "--tape" in lowered
-            ):
+            if _launches_fusex(command):
                 raise PortError(
                     "consumer checks may not launch FuseX directly; use "
                     "{spectranext}/tools/dev.py fusex-test"
@@ -495,11 +544,13 @@ def validate_seam(spec: PortSpec) -> list[str]:
             and candidate.name.casefold() not in SCRIPT_NAMES
         ) or not candidate.is_file():
             continue
-        text = candidate.read_text(encoding="utf-8", errors="replace").casefold()
-        direct_fusex = DIRECT_FUSEX_RE.search(text) is not None or (
-            "--auto-load" in text and "--tape" in text
-        )
-        if direct_fusex:
+        text = candidate.read_text(encoding="utf-8", errors="replace")
+        try:
+            previous = _git(spec, "show", f"{spec.repository['base']}:{path}")
+        except PortError:  # New file, including an untracked intake script.
+            previous = ""
+        python = candidate.suffix.casefold() == ".py"
+        if _fusex_calls(text, python=python) - _fusex_calls(previous, python=python):
             raise PortError(
                 "consumer port contains a direct FuseX runner: "
                 f"{path}; delegate emulator execution to SpectraNext tools/dev.py"
@@ -898,12 +949,15 @@ def write_handoff(
             raise PortError(f"hardware report {key} does not match the gate report")
     if hardware.get("minimum_firmware") != spec.minimum_firmware:
         raise PortError("hardware report minimum_firmware does not match the installer")
-    actual_firmware = _firmware_version(
-        hardware.get("firmware"), "hardware report firmware"
-    )
-    minimum_firmware = _firmware_version(
-        spec.minimum_firmware, "installer.minimum_firmware"
-    )
+    try:
+        actual_firmware = build_installer.firmware_version(
+            hardware.get("firmware"), "hardware report firmware"
+        )
+        minimum_firmware = build_installer.firmware_version(
+            spec.minimum_firmware, "installer.minimum_firmware"
+        )
+    except build_installer.BuildError as error:
+        raise PortError(str(error)) from error
     if actual_firmware < minimum_firmware:
         raise PortError(
             "hardware firmware is older than installer.minimum_firmware: "

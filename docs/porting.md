@@ -18,6 +18,13 @@ The target firmware is **`0.9-6fc153a3` or later**. Do not weaken the backend
 or add fallbacks for stable 0.8; package metadata and release notes state this
 minimum once for the whole platform.
 
+Installer compilation enforces that floor. The port handoff compares complete
+beta identities using the evidence-backed order in `tools/build_installer.py`:
+`0.9-6fc153a3`, then `0.9-9cca51b2` (`status.md`). Unknown beta hashes and an
+unqualified `0.9` fail closed; record compatibility and ordering before adding
+a build. Higher numbered final releases compare numerically. A hash's lexical
+order never establishes firmware age.
+
 ## Canonical port pipeline
 
 The **consumer repository is always the active project and working directory**.
@@ -186,6 +193,11 @@ or injects UI input. `fusex-test` uses the pinned repo-local distribution and a
 fresh menu-state profile. Physical hardware remains binding where required.
 `port check` rejects consumer scripts or manifest commands that launch FuseX
 directly.
+
+The static check recognizes literal process invocations, not comments or
+diagnostic strings. In modified scripts it rejects invocations added or changed
+relative to the integration base; unchanged Classic runners remain valid.
+Dynamic command construction still requires review and the declared host gate.
 
 When the configured installer output already exists, `port check` also verifies
 its exact file set, hashes, boot program, loading screen, version and index. It
@@ -578,6 +590,11 @@ immutable installed entry to have the raw size and CRC-16 recorded in the SPXI
 package. A missing, truncated, extended or corrupt file therefore triggers a
 repair installation even when `.VER` matches. The marker is the transaction
 receipt and version identity; it is not sufficient evidence by itself.
+
+A strictly newer local `SPXV` version skips the old package's CRC comparison
+and performs no installation writes. An older resource cannot repair or
+downgrade a newer release; use that release's resource to verify its payload.
+The explicit development `--force-install` override still runs the transaction.
 
 During development, rebuild the resource with `--force-install` to exercise the
 complete installation transaction without changing the product version:
