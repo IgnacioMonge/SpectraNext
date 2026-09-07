@@ -86,13 +86,23 @@ class BuildInstallerTests(unittest.TestCase):
                     manifest.write_text(json.dumps(data), encoding="utf-8")
                     with self.assertRaises(build_installer.BuildError):
                         build_installer.load_manifest(manifest)
-            for firmware in ("0.9-6fc153a3", "0.9-9cca51b2", "0.10", "1.0.0"):
+            for firmware in (
+                "0.9-6fc153a3",
+                "0.9-9cca51b2",
+                "0.9-a08ce27e",
+                "0.10",
+                "1.0.0",
+            ):
                 data["minimum_firmware"] = firmware
                 manifest.write_text(json.dumps(data), encoding="utf-8")
                 self.assertEqual(build_installer.load_manifest(manifest)["minimum_firmware"], firmware)
         self.assertLess(
             build_installer.firmware_version("0.9-6fc153a3", "minimum"),
             build_installer.firmware_version("0.9-9cca51b2", "actual"),
+        )
+        self.assertLess(
+            build_installer.firmware_version("0.9-9cca51b2", "previous"),
+            build_installer.firmware_version("0.9-a08ce27e", "actual"),
         )
 
     def test_builds_complete_publishable_resource(self) -> None:

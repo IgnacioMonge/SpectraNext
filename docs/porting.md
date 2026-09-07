@@ -20,10 +20,11 @@ minimum once for the whole platform.
 
 Installer compilation enforces that floor. The port handoff compares complete
 beta identities using the evidence-backed order in `tools/build_installer.py`:
-`0.9-6fc153a3`, then `0.9-9cca51b2` (`status.md`). Unknown beta hashes and an
-unqualified `0.9` fail closed; record compatibility and ordering before adding
-a build. Higher numbered final releases compare numerically. A hash's lexical
-order never establishes firmware age.
+`0.9-6fc153a3`, then `0.9-9cca51b2`, then stable `0.9-a08ce27e`
+(`status.md`). Unknown beta hashes and an unqualified `0.9` fail closed; record
+compatibility and ordering before adding a build. Higher numbered final
+releases compare numerically. A hash's lexical order never establishes
+firmware age.
 
 ## Canonical port pipeline
 

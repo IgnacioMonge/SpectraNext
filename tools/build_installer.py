@@ -30,7 +30,11 @@ STEM_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,7}$")
 DEFAULT_INSTALL_IDENTITY = "PACKAGE 0.0.0"
 MINIMUM_FIRMWARE = "0.9-6fc153a3"
 # Chronological evidence in docs/status.md, not lexical ordering of hashes.
-KNOWN_BETA_FIRMWARE = (MINIMUM_FIRMWARE, "0.9-9cca51b2")
+KNOWN_BETA_FIRMWARE = (
+    MINIMUM_FIRMWARE,
+    "0.9-9cca51b2",
+    "0.9-a08ce27e",
+)
 FIRMWARE_RE = re.compile(r"^(\d+)\.(\d+)(?:\.(\d+))?([-+][0-9A-Za-z.-]+)?$")
 
 TOKEN_CODE = 0xAF
