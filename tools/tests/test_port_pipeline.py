@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import io
 import os
 import subprocess
 import sys
@@ -147,6 +148,158 @@ class PortPipelineTests(unittest.TestCase):
                 "two-instance-session",
             ],
         )
+
+    def local_spec(self):
+        git(self.repo, "switch", "main")
+        return port_pipeline.load_manifest(self.manifest)
+
+    def run_local_test(self, spec, *, mutate=None):
+        evidence = self.run_gate_evidence(spec)
+        report = self.repo / "build/local-test.json"
+        with (
+            patch.object(port_pipeline, "authority_commit", return_value="a" * 40),
+            patch.object(port_pipeline, "_execute_gate_commands", return_value=evidence) as gates,
+            patch.object(port_pipeline, "_build_resource", side_effect=mutate) as builder,
+            patch.object(port_pipeline, "validate_resource_identity") as identity,
+        ):
+            port_pipeline.local_test(spec, report, zx0="zx0", assembler="asm")
+        gates.assert_called_once_with(spec)
+        builder.assert_called_once_with(spec, zx0="zx0", assembler="asm")
+        identity.assert_called_once_with(spec)
+        return json.loads(report.read_text())
+
+    def test_local_request_on_main_routes_without_validating_stale_outputs(self):
+        self.local_spec()
+        with (
+            patch.object(dev, "require_clean_port_authority", return_value="a" * 40),
+            patch.object(port_pipeline, "validate_resource_identity") as resource,
+            patch("sys.stdout", new_callable=io.StringIO) as output,
+        ):
+            dev.port_request(str(self.manifest))
+        self.assertIn("LOCAL_TEST_AVAILABLE", output.getvalue())
+        self.assertIn("port local-test", output.getvalue())
+        resource.assert_not_called()  # The next command rebuilds and validates it.
+
+    def test_local_test_accepts_dirty_product_and_binds_all_sources_and_artifacts(self):
+        spec = self.local_spec()
+        (self.repo / "ui/menu.c").write_text("int changed_menu;\n")
+        (self.repo / "new.c").write_text("int untracked;\n")
+        (self.repo / "platform/backend.c").unlink()
+        head = git(self.repo, "rev-parse", "HEAD")
+        status = git(self.repo, "status", "--porcelain")
+        report = self.run_local_test(spec)
+        self.assertEqual(report["schema"], "spectranext-local-test-1")
+        sources = {item["path"]: item for item in report["source_files"]}
+        self.assertIn("new.c", sources)
+        self.assertIsNone(sources["platform/backend.c"]["sha256"])
+        self.assertNotIn("release/SAMPLE.tap", sources)
+        self.assertEqual(report["artifacts"], port_pipeline.artifact_records(spec))
+        self.assertEqual(report["commands"], port_pipeline._expected_gate_commands(spec))
+        self.assertEqual(set(report["results"].values()), {"PENDING"})
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), head)
+        self.assertEqual(git(self.repo, "status", "--porcelain"), status)
+        self.assertEqual(self.run_local_test(spec)["source_sha256"], report["source_sha256"])
+
+    def test_local_test_rejects_wrong_branch_and_changed_manifest(self):
+        spec = port_pipeline.load_manifest(self.manifest)
+        with self.assertRaisesRegex(port_pipeline.PortError, "integration branch"):
+            port_pipeline.validate_local_checkout(spec)
+        spec = self.local_spec()
+        self.raw["checks"]["host"] = [["tool", "weaker"]]
+        self.write_manifest()
+        with self.assertRaisesRegex(port_pipeline.PortError, "integration-base authority"):
+            port_pipeline.validate_local_checkout(port_pipeline.load_manifest(self.manifest))
+
+    def test_local_test_rejects_mutations_during_build(self):
+        spec = self.local_spec()
+        for name in ("ui/menu.c", "new.c"):
+            with self.subTest(name=name):
+                def mutate(*args, **kwargs):
+                    (self.repo / name).write_text("changed during build")
+                with self.assertRaisesRegex(port_pipeline.PortError, "inputs changed"):
+                    self.run_local_test(spec, mutate=mutate)
+                self.assertFalse((self.repo / "build/local-test.json").exists())
+
+    def test_local_test_runs_real_gate_commands_without_git_changes(self):
+        self.local_spec()
+        command = ["{python}", "-c", "print('local gate passed')"]
+        for stage in self.raw["checks"]:
+            self.raw["checks"][stage] = [command]
+        self.write_manifest()
+        git(self.repo, "add", ".")
+        git(self.repo, "commit", "-m", "declare executable gates")
+        spec = port_pipeline.load_manifest(self.manifest)
+        (self.repo / "ui/menu.c").write_text("dirty product change")
+        with (
+            patch.object(port_pipeline, "authority_commit", return_value="a" * 40),
+            patch.object(port_pipeline, "_build_resource"),
+            patch.object(port_pipeline, "validate_resource_identity"),
+        ):
+            report_path = self.repo / "build/local.json"
+            port_pipeline.local_test(spec, report_path, zx0="zx0", assembler="asm")
+        report = json.loads(report_path.read_text())
+        self.assertTrue(all(item["exit_code"] == 0 for item in report["commands"]))
+        self.assertEqual(len(report["commands"]), len(self.raw["checks"]))
+
+    def test_local_test_rejects_new_direct_emulator_runner(self):
+        spec = self.local_spec()
+        (self.repo / "run.sh").write_text("fuse --tape game.tap\n")
+        with self.assertRaisesRegex(port_pipeline.PortError, "direct FuseX runner"):
+            port_pipeline.validate_local_checkout(spec)
+
+    def test_local_test_rejects_authority_change_before_report(self):
+        spec = self.local_spec()
+        evidence = self.run_gate_evidence(spec)
+        with (
+            patch.object(port_pipeline, "authority_commit", side_effect=["a" * 40, "b" * 40]),
+            patch.object(port_pipeline, "_execute_gate_commands", return_value=evidence),
+            patch.object(port_pipeline, "_build_resource"),
+        ):
+            with self.assertRaisesRegex(port_pipeline.PortError, "inputs changed"):
+                port_pipeline.local_test(spec, self.repo / "build/local.json", zx0="zx0", assembler="asm")
+
+    def test_local_test_tracks_artifact_changes_separately_from_sources(self):
+        spec = self.local_spec()
+        before = self.run_local_test(spec)
+        def rebuild(*args, **kwargs):
+            (self.repo / "release/SAMPLE.tap").write_bytes(b"NEW TAP")
+        after = self.run_local_test(spec, mutate=rebuild)
+        self.assertEqual(before["source_sha256"], after["source_sha256"])
+        self.assertNotEqual(before["artifact_bundle_sha256"], after["artifact_bundle_sha256"])
+
+    def test_local_report_cannot_be_used_by_release_hardware_or_handoff(self):
+        spec = self.local_spec()
+        report = self.run_local_test(spec)
+        git(self.repo, "switch", "port/sample-app-spectranext")
+        report_path = self.repo / "build/local-test.json"
+        output = self.repo / "build/hardware.json"
+        with self.assertRaisesRegex(port_pipeline.PortError, "schema"):
+            port_pipeline.write_hardware_template(spec, report_path, output)
+        with self.assertRaisesRegex(port_pipeline.PortError, "schema"):
+            port_pipeline.write_handoff(spec, report_path, report_path, output)
+        self.assertFalse(output.exists())
+
+    def test_local_test_rejects_unsafe_report_paths_before_running_gates(self):
+        spec = self.local_spec()
+        for path in (self.root / "outside.json", self.repo / "ui/menu.c",
+                     self.repo / "report.json", spec.installer_output / "package.json",
+                     spec.installer_preview):
+            with self.subTest(path=path), patch.object(port_pipeline, "_execute_gate_commands") as gates:
+                with self.assertRaises(port_pipeline.PortError):
+                    port_pipeline.local_test(spec, path, zx0="zx0", assembler="asm")
+                gates.assert_not_called()
+
+    def test_local_test_failure_keeps_report_absent(self):
+        spec = self.local_spec()
+        with (
+            patch.object(port_pipeline, "authority_commit", return_value="a" * 40),
+            patch.object(port_pipeline, "_execute_gate_commands", side_effect=port_pipeline.PortError("gate failed")),
+            patch.object(port_pipeline, "_build_resource") as builder,
+        ):
+            with self.assertRaisesRegex(port_pipeline.PortError, "gate failed"):
+                port_pipeline.local_test(spec, self.repo / "build/local-test.json", zx0="zx0", assembler="asm")
+            builder.assert_not_called()
+            self.assertFalse((self.repo / "build/local-test.json").exists())
 
     def test_protected_product_code_fails_even_if_allowed(self) -> None:
         (self.repo / "ui/menu.c").write_text("int menu = 1;\n", encoding="utf-8")

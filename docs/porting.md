@@ -81,6 +81,10 @@ Every free-form request to start or continue a port enters through one command:
 SPXN_DEV port request
 ```
 
+On the declared integration branch, an existing committed manifest now routes
+to `LOCAL_TEST_AVAILABLE`, not to creation of another port branch. This is the
+maintenance path described below; a new port still uses the isolated lifecycle.
+
 This request gate is read-only with respect to product state. It rejects the
 SpectraNext checkout and consumer subdirectories as execution context. From the
 consumer root it reports the binding authority and expected manifest. If the
@@ -260,8 +264,9 @@ the project accepts and independently verifies that fast-forward.
   generic compiler below; never fork or copy its runtime into a consumer.
 - A diff touching protected product code is not a port. Split an independently
   authorized product bug into another branch/commit or repair the seam.
-- No hardware cycle begins before `port run` succeeds and the preview is
-  approved. One candidate has one version and one immutable artifact digest.
+- No port-acceptance hardware cycle begins before `port run` succeeds and the
+  preview is approved. Local maintenance testing instead requires `local-test`
+  success and preview approval. One candidate has one version and artifact digest.
 - Exercise persistence before higher-level network/gameplay behavior: install,
   configuration save, power-cycle load, update preservation, mutable files,
   then the real session.
@@ -282,6 +287,48 @@ the project accepts and independently verifies that fast-forward.
 - The XFS harness models path ancestry, directory entries and the documented
   ROM error bytes, but it is not a model of the cartridge's RAM/flash layers.
   Hardware remains the causal check for firmware storage behaviour.
+
+### Local testing of an integrated target
+
+The isolated lifecycle has a purpose: introduced by `17e86e7`, it limits a new
+port to its approved seam; `07ca32c` additionally requires the integration base
+to remain an ancestor and binds the exact command list, authority and artifact
+bytes. `8be8735` pins the manifest on that base and rejects dirty platform
+authority. Removing those checks from `run` or `handoff` would certify different
+sources or a stale parallel product branch. They remain unchanged.
+
+After integration, an authorized product fix is not a new port. From the
+consumer root on `repository.base`, use:
+
+```text
+SPXN_DEV port local-test packaging/spectranext/port.json build/local-test.json
+```
+
+This command needs no consumer branch, worktree, commit or push. It accepts
+dirty product sources (including protected product paths), but the manifest
+must still match its committed integration-base copy. It preserves manifest
+validation, required host/Classic/Spectranext and capability gates, command
+deduplication/timeouts, the generic staged installer, resource validation,
+firmware floor and artifact hashing. New direct consumer FuseX runners remain
+forbidden. Platform authority must remain committed and clean.
+
+The report must be an ignored path inside the consumer, not a tracked file or
+declared artifact. The command fingerprints tracked and nonignored untracked
+files, deletions and explicit installer inputs before and after the gates;
+generated artifact paths, the installer output and preview are excluded from
+the source fingerprint and checked as build outputs. Changed source fingerprints,
+HEAD or platform authority abort report generation. Symlink/submodule inputs
+are unsupported and fail closed. Other ignored files and undeclared external
+dependencies are not source evidence; the fingerprint is not a reproducible
+source archive or a guarantee against edits reverted during execution.
+
+The distinct `spectranext-local-test-1` report contains command results, source
+and artifact hashes, TNFS instructions and hardware cases initially `PENDING`.
+Approve the preview, exercise those bytes and record only observed results;
+rebuilds invalidate prior observations. `hardware-template` and `handoff`
+reject this report. A local success cannot replace the committed/pushed
+evidence required for initial port acceptance. Do not promote a local report by
+editing its schema. No Git mutation or publication is performed by `local-test`.
 
 ## What does not survive
 

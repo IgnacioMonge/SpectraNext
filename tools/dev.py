@@ -934,6 +934,15 @@ def port_request(manifest: str) -> None:
         return
 
     spec = _port_pipeline.load_manifest(manifest_path)
+    if _port_pipeline._git(spec, "branch", "--show-current") == spec.repository["base"]:
+        _port_pipeline.validate_local_checkout(spec)
+        dev_entry = ROOT / "tools" / ("dev.cmd" if os.name == "nt" else "dev")
+        relative_manifest = manifest_path.relative_to(consumer)
+        print("state     : LOCAL_TEST_AVAILABLE (not a port handoff)")
+        print("next      : test the integrated target without a branch or commit:")
+        print(f"            {dev_entry} port local-test {relative_manifest} build/local-test.json")
+        print("            For a new port, use the declared port branch/worktree instead.")
+        return
     paths = _port_pipeline.validate_seam(spec)
     _port_pipeline.validate_resource_identity(spec)
     relative_manifest = manifest_path.relative_to(consumer)
@@ -982,6 +991,13 @@ def port_hardware_template(manifest: str, gate_report: str, output: str) -> None
     for command in install["spectrum"]:
         print(f"  {command}")
     print(f"  {install['warning']}")
+
+
+def port_local_test(manifest: str, report: str, zx0: str, assembler: str) -> None:
+    require_clean_port_authority()
+    spec = _port_pipeline.load_manifest(Path(manifest))
+    _port_pipeline.local_test(spec, Path(report), zx0=zx0, assembler=assembler)
+    print(f"local test report (not a handoff): {Path(report).resolve()}")
 
 
 def port_handoff(
@@ -1075,6 +1091,13 @@ def parser() -> argparse.ArgumentParser:
     port_run_parser.add_argument("report")
     port_run_parser.add_argument("--zx0", default="z88dk-zx0")
     port_run_parser.add_argument("--assembler", default="z88dk-z80asm")
+    port_local_parser = port_commands.add_parser(
+        "local-test", help="test an integrated target without a port branch or commit; not a handoff"
+    )
+    port_local_parser.add_argument("manifest")
+    port_local_parser.add_argument("report")
+    port_local_parser.add_argument("--zx0", default="z88dk-zx0")
+    port_local_parser.add_argument("--assembler", default="z88dk-z80asm")
     port_hw_parser = port_commands.add_parser(
         "hardware-template", help="create the exact hardware checklist"
     )
@@ -1205,6 +1228,8 @@ def main(argv: Optional[list[str]] = None) -> int:
                 port_check(args.manifest)
             elif args.port_command == "run":
                 port_run(args.manifest, args.report, args.zx0, args.assembler)
+            elif args.port_command == "local-test":
+                port_local_test(args.manifest, args.report, args.zx0, args.assembler)
             elif args.port_command == "hardware-template":
                 port_hardware_template(args.manifest, args.gate_report, args.output)
             elif args.port_command == "handoff":

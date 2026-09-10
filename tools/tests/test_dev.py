@@ -349,6 +349,8 @@ class PlatformTests(unittest.TestCase):
         self.assertEqual(check.port_command, "check")
         run = dev.parser().parse_args(["port", "run", "port.json", "gate.json"])
         self.assertEqual(run.report, "gate.json")
+        local = dev.parser().parse_args(["port", "local-test", "port.json", "local.json"])
+        self.assertEqual(local.report, "local.json")
         hardware = dev.parser().parse_args(
             ["port", "hardware-template", "port.json", "gate.json", "hardware.json"]
         )
@@ -396,6 +398,7 @@ class PlatformTests(unittest.TestCase):
         calls = (
             lambda: dev.port_check("missing.json"),
             lambda: dev.port_run("missing.json", "gate.json", "zx0", "z80asm"),
+            lambda: dev.port_local_test("missing.json", "local.json", "zx0", "z80asm"),
             lambda: dev.port_hardware_template(
                 "missing.json", "gate.json", "hardware.json"
             ),

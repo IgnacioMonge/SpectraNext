@@ -537,6 +537,11 @@ def validate_seam(spec: PortSpec) -> list[str]:
         raise PortError(
             "port changes paths outside the declared seam: " + ", ".join(outside)
         )
+    _validate_consumer_runners(spec, paths)
+    return paths
+
+
+def _validate_consumer_runners(spec: PortSpec, paths: list[str]) -> None:
     for path in paths:
         candidate = spec.repo / path
         if (
@@ -555,7 +560,6 @@ def validate_seam(spec: PortSpec) -> list[str]:
                 "consumer port contains a direct FuseX runner: "
                 f"{path}; delegate emulator execution to SpectraNext tools/dev.py"
             )
-    return paths
 
 
 def _require_clean_seam(spec: PortSpec, error: str) -> None:
@@ -757,6 +761,10 @@ def _validate_gate_commands(
 
 def run_gates(spec: PortSpec) -> GateRun:
     _require_clean_seam(spec, "port run requires a committed, clean product worktree")
+    return _execute_gate_commands(spec)
+
+
+def _execute_gate_commands(spec: PortSpec) -> GateRun:
     results = _expected_gate_commands(spec)
     for record in results:
         if "reused_from" in record:
@@ -786,6 +794,10 @@ def run_gates(spec: PortSpec) -> GateRun:
 
 def build_resource(spec: PortSpec, *, zx0: str, assembler: str) -> list[Path]:
     validate_seam(spec)
+    return _build_resource(spec, zx0=zx0, assembler=assembler)
+
+
+def _build_resource(spec: PortSpec, *, zx0: str, assembler: str) -> list[Path]:
     output = spec.installer_output
     output.parent.mkdir(parents=True, exist_ok=True)
     backup = output.parent / f".{output.name}.previous"
@@ -854,6 +866,85 @@ def artifact_bundle_sha256(records: list[dict[str, object]]) -> str:
 def _write_json(path: Path, value: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
+
+
+def validate_local_checkout(spec: PortSpec) -> None:
+    """Maintenance testing is not a new port or a publishable handoff."""
+    if _git(spec, "branch", "--show-current") != spec.repository["base"]:
+        raise PortError("local-test requires the declared integration branch")
+    validate_integration_base(spec)
+    validate_manifest_authority(spec)
+    _validate_consumer_runners(spec, changed_paths(spec))
+
+
+def _local_sources(spec: PortSpec) -> list[dict[str, object]]:
+    # Build outputs are bound separately after the gates; never hash them as input.
+    outputs = {spec.installer_preview}
+    outputs.update(_consumer_path(spec.repo, item["path"], "artifact path")[1]
+                   for item in spec.raw["artifacts"])
+    names = _git(spec, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    names = set(filter(None, names.split("\0")))
+    installer = build_installer.load_manifest(spec.installer_manifest)
+    names.update(path.relative_to(spec.repo).as_posix()
+                 for path in _installer_source_paths(spec.installer_manifest, installer))
+    records = []
+    for name in sorted(names):
+        path = spec.repo / name
+        resolved = _inside(spec.repo, path.resolve(), "local-test input")
+        if path.is_symlink():
+            raise PortError(f"local-test does not support symlink inputs: {name}")
+        if resolved in outputs or resolved.is_relative_to(spec.installer_output):
+            continue
+        if path.exists() and not path.is_file():
+            raise PortError(f"local-test requires ordinary file inputs: {name}")
+        records.append({
+            "path": name,
+            "sha256": (hashlib.sha256(path.read_bytes()).hexdigest()
+                       if path.exists() else None),
+            "executable": bool(path.stat().st_mode & 0o111) if path.exists() else False,
+        })
+    return records
+
+
+def local_test(spec: PortSpec, output: Path, *, zx0: str, assembler: str) -> None:
+    """Run all technical gates on dirty integration sources, without Git mutation."""
+    validate_local_checkout(spec)
+    output = _inside(spec.repo, output.resolve(), "local-test report output")
+    relative = output.relative_to(spec.repo).as_posix()
+    # An ignored report cannot enter its own source fingerprint on the next run.
+    if _git(spec, "ls-files", "--", relative):
+        raise PortError("local-test report must not overwrite a tracked file")
+    _git(spec, "check-ignore", "--", relative)
+    if (output == spec.installer_preview or output.is_relative_to(spec.installer_output)
+            or any(output == spec.repo / item["path"] for item in spec.raw["artifacts"])):
+        raise PortError("local-test report must not overwrite an artifact")
+    authority = authority_commit(require_clean=True)
+    head = _git(spec, "rev-parse", "HEAD")
+    sources = _local_sources(spec)
+    run = _execute_gate_commands(spec)
+    _build_resource(spec, zx0=zx0, assembler=assembler)
+    validate_local_checkout(spec)
+    if (authority_commit(require_clean=True) != authority
+            or _git(spec, "rev-parse", "HEAD") != head or _local_sources(spec) != sources):
+        raise PortError("local-test inputs changed during validation; rerun the test")
+    validate_resource_identity(spec)
+    records = artifact_records(spec)
+    _write_json(output, {
+        "schema": "spectranext-local-test-1",
+        "purpose": "local hardware testing only; not valid for port handoff",
+        "product": spec.product["name"],
+        "authority_commit": authority,
+        "commit": head,
+        "source_files": sources,
+        "source_sha256": hashlib.sha256(json.dumps(sources, sort_keys=True).encode()).hexdigest(),
+        "artifacts": records,
+        "artifact_bundle_sha256": artifact_bundle_sha256(records),
+        "commands": _validate_gate_commands(spec, run.commands),
+        "minimum_firmware": spec.minimum_firmware,
+        "firmware": "",
+        "resource_install": resource_install(spec),
+        "results": {case: "PENDING" for case in required_hardware_cases(spec)},
+    })
 
 
 def write_gate_report(spec: PortSpec, output: Path, run: GateRun) -> None:
