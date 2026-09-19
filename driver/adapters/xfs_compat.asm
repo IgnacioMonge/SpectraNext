@@ -43,6 +43,7 @@ defc ROM_LSEEK    = $3ECF
 defc ROM_VCLOSE   = $3ED2
 defc ROM_READDIR  = $3ED8
 defc ROM_CLOSEDIR = $3EDB
+defc ROM_GETCWD   = $3EE1
 defc ROM_RENAME   = $3EE4
 defc ROM_SETMOUNTPOINT = $3EE7
 ; Hardware proof binds OPEN to the complete 16-bit flag word in DE
@@ -204,7 +205,7 @@ xfs_replace_path_scanned:
     ld hl, (replace_slash)
     ld a, h
     or l
-    jr z, xfs_replace_root_parent
+    jr z, xfs_replace_current_parent
     ld de, (replace_path)
     or a
     sbc hl, de
@@ -230,6 +231,11 @@ xfs_replace_copy_parent_byte:
 xfs_replace_parent_ready:
     xor a
     ld (de), a
+    jr xfs_replace_open_parent
+
+xfs_replace_current_parent:
+    call xfs_replace_getcwd
+    jp nz, xfs_replace_result_zero
     jr xfs_replace_open_parent
 
 xfs_replace_root_parent:
@@ -292,7 +298,7 @@ xfs_replace_missing:
     ld hl, (replace_slash)
     ld a, h
     or l
-    jr z, xfs_replace_parent_ready_for_create
+    jr z, xfs_replace_current_parent_for_create
     ld de, (replace_path)
     or a
     sbc hl, de
@@ -319,6 +325,13 @@ xfs_replace_rematerialize_parent:
     ld (de), a
     ld hl, XFS_DIR_SCRATCH
     call _esx_mkdir
+    jr xfs_replace_parent_ready_for_create
+
+xfs_replace_current_parent_for_create:
+    call xfs_replace_getcwd
+    jp nz, xfs_replace_result_zero
+    ld hl, XFS_DIR_SCRATCH
+    call _esx_mkdir
 
 xfs_replace_parent_ready_for_create:
     ld hl, (replace_path)
@@ -328,6 +341,19 @@ xfs_replace_parent_ready_for_create:
 xfs_replace_result_zero:
     ld hl, 0
     ld (_esx_result), hl
+    ret
+
+; Resolve a slash-free replacement against the same current directory that
+; OPEN will use. GETCWD writes into the existing 256-byte directory scratch.
+; Z on success, NZ on ROM failure.
+xfs_replace_getcwd:
+    call xfs_select_slot0
+    ld hl, XFS_DIR_SCRATCH
+    ld (_spxn_regs + 3), hl
+    call _spxn_rom_error_clear
+    ld hl, ROM_GETCWD
+    call _spxn_rom_hlcall
+    bit 0, l
     ret
 
 ; Z when the raw ROM basename equals replace_name. This deliberately bypasses

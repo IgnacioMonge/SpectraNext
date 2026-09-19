@@ -3,6 +3,10 @@
 #include "spxudp.h"
 
 #define NTP_TX_SECONDS 40u
+#define NTP_ORIGIN_TIMESTAMP 24u
+#define NTP_TIMESTAMP_SIZE 8u
+
+static uint16_t request_token;
 
 static const uint8_t epoch_2018[4] = { 0xDDu, 0xF3u, 0xF8u, 0x80u };
 static const uint8_t year_normal[4] = { 0x01u, 0xE1u, 0x33u, 0x80u };
@@ -62,6 +66,7 @@ int16_t spxtime_parse_sntp(const uint8_t *packet, uint16_t length,
         return SPXTIME_EINVAL;
     }
     if ((packet[0] & 0xC0u) == 0xC0u ||
+        ((packet[0] >> 3) & 7u) < 3u || ((packet[0] >> 3) & 7u) > 4u ||
         ((packet[0] & 7u) != 4u && (packet[0] & 7u) != 5u) ||
         packet[1] == 0u || packet[1] > 15u) {
         return SPXTIME_EPACKET;
@@ -106,8 +111,10 @@ int16_t spxtime_sntp(const struct spxtime_request *request) SPXN_FASTCALL
     struct spxudp_endpoint destination;
     struct spxudp_endpoint source;
     uint16_t ticks;
+    uint16_t token;
     int16_t result;
     uint8_t i;
+    uint8_t request_timestamp[NTP_TIMESTAMP_SIZE];
 
     if (!request || !request->host || !request->host[0] ||
         !request->scratch || request->scratch_size < SPXTIME_SNTP_PACKET_SIZE ||
@@ -122,6 +129,15 @@ int16_t spxtime_sntp(const struct spxtime_request *request) SPXN_FASTCALL
 
     for (i = 0u; i < SPXTIME_SNTP_PACKET_SIZE; ++i) request->scratch[i] = 0u;
     request->scratch[0] = 0x23u; /* LI=0, VN=4, mode=client. */
+    token = ++request_token;
+    if (!token) token = ++request_token;
+    request->scratch[NTP_TX_SECONDS + 4u] = 'S';
+    request->scratch[NTP_TX_SECONDS + 5u] = 'N';
+    request->scratch[NTP_TX_SECONDS + 6u] = (uint8_t)(token >> 8);
+    request->scratch[NTP_TX_SECONDS + 7u] = (uint8_t)token;
+    for (i = 0u; i < NTP_TIMESTAMP_SIZE; ++i) {
+        request_timestamp[i] = request->scratch[NTP_TX_SECONDS + i];
+    }
 
     result = spxudp_open(&socket);
     if (result < 0) return result;
@@ -152,6 +168,21 @@ int16_t spxtime_sntp(const struct spxtime_request *request) SPXN_FASTCALL
                 source.ip4be[1] == destination.ip4be[1] &&
                 source.ip4be[2] == destination.ip4be[2] &&
                 source.ip4be[3] == destination.ip4be[3]) {
+                if ((request->scratch[0] & 7u) != 4u) {
+                    result = SPXTIME_EPACKET;
+                } else {
+                    for (i = 0u; i < NTP_TIMESTAMP_SIZE; ++i) {
+                        if (request->scratch[NTP_ORIGIN_TIMESTAMP + i] !=
+                            request_timestamp[i]) {
+                            result = SPXTIME_EPACKET;
+                            break;
+                        }
+                    }
+                }
+                if (result == SPXTIME_EPACKET) {
+                    spxudp_close(&socket);
+                    return result;
+                }
                 result = spxtime_parse_sntp(request->scratch,
                                             (uint16_t)result,
                                             request->out);

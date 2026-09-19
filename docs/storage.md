@@ -124,6 +124,10 @@ complete. Native consumers that must keep `OLD` until `NEW` is closed and
 committed call `spxf_replace_atomic()` instead. The compact adapter has no
 `_esx_replace_atomic`: its fastcall ABI carries one path in `HL`, owns one
 handle, and has no caller-owned temp slot without new globals.
+For a slash-free relative path, the adapter obtains `GETCWD` and scans that
+directory; the subsequent relative `OPEN` therefore resolves against the same
+base. It also uses that cwd when a committed-only parent must be materialized.
+Absolute paths retain their existing root/parent handling.
 
 The seam clears its shared ROM diagnostic immediately before each path/file
 operation after selecting slot 0, so a reported error belongs to that

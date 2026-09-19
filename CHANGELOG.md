@@ -15,3 +15,19 @@
 
 - `port request` now suggests local testing for a committed manifest on the
   integration branch. New ports retain their declared branch and worktree.
+
+### Fixed
+
+- Port gate evidence is bound to the authority, base, candidate commit and
+  artifact bytes captured by the executed gates. All report writers reject
+  tracked, protected, input and artifact destinations and publish JSON
+  atomically.
+- The SPXI installer preserves the caller's interrupt state around every paged
+  ROM call and fails closed when an existing version marker cannot be opened,
+  read, validated or closed.
+- Direct-code launch rejects CODE blocks below `$6000`, where ROM, display and
+  the live BASIC launcher make `%aload` plus `USR` unsafe.
+- SNTP accepts only supported protocol versions, requires a unicast server
+  reply, and correlates its originate timestamp with a per-request token.
+- `esx_freplace` resolves slash-free paths against `GETCWD` for both its parent
+  scan and subsequent relative open.

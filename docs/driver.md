@@ -112,7 +112,8 @@ the bridge's transient IXCALL pushes. `spxf_replace_atomic()` writes and commits
 a caller-owned temp, then renames it over the existing target so `OLD` is not
 truncated first. Its initial `UNLINK` treats both `ENOENT` and `EIO` as absent:
 firmware `0.9-6fc153a3` returns `EIO` `$03` for a missing `/`-absolute path.
-The compact `esx_freplace` path is unchanged.
+The compact `esx_freplace` remains non-atomic, but slash-free paths now use
+`GETCWD` so the parent scan and relative `OPEN` address the same directory.
 
 `spxmount.c` is an optional native VFS extension for consumers that need to
 create XFS, HTTP(S) or TNFS mount bindings themselves. It is deliberately not
@@ -204,7 +205,8 @@ the same product-neutral C ABI and enforces poll-before-receive.
 not an application-specific parser. The caller supplies the SNTP host,
 scratch buffer and timeout. The service resolves the host,
 sends a canonical 48-byte VN4 client request to UDP port 123, validates the
-server response, converts the unsigned era-zero timestamp (NTP epoch 1900,
+VN3/VN4 server response and its echoed originate timestamp, rejects broadcast
+mode for this unicast transaction, converts the unsigned era-zero timestamp (NTP epoch 1900,
 supported from 2018 through the February 2036 rollover) into UTC clock plus
 UTC FAT date/time, and closes on every opened exit. Civil timezone policy is
 not part of the communications driver. It must run before MQTT or DIRECT

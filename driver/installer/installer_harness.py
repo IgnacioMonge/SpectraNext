@@ -117,6 +117,8 @@ class Result:
     result_hl: int
     page_fault: int = 0
     phase_fault: int = 0
+    interrupt_fault: int = 0
+    final_iff: int = 0
     mapped_pages: tuple[int, ...] = ()
     pages: bytes = b""
     memory: bytes = field(repr=False, default=b"")
@@ -312,6 +314,7 @@ def run_installer(
     initial_screen: bytes | None = None,
     faults: dict[str, int] | None = None,
     paging: bool = False,
+    interrupts_enabled: bool = False,
     cycles: int = 400_000_000,
 ) -> Result:
     """Run `installer` (a raw $6000 image) against the emulated ROM."""
@@ -346,6 +349,7 @@ def run_installer(
             image[crc_base + index * 2 + 1] = 0xFF
         image[symbols["harness_file_count"]] = len(files)
         image[CUR_SLOT] = start_slot
+        image[symbols["harness_initial_iff"]] = int(interrupts_enabled)
         if paging:
             image[symbols["harness_paging_mode"]] = 1
             for entry in files:
@@ -405,6 +409,8 @@ def run_installer(
             ),
             page_fault=memory[symbols["harness_page_fault"]],
             phase_fault=memory[symbols["harness_phase_fault"]],
+            interrupt_fault=memory[symbols["harness_interrupt_fault"]],
+            final_iff=memory[symbols["harness_final_iff"]],
             mapped_pages=tuple(
                 page
                 for page in (

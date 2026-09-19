@@ -378,6 +378,22 @@ class BuildInstallerTests(unittest.TestCase):
                 + build_installer._zx_integer(0x7000),
             )
 
+    def test_direct_code_rejects_rom_display_and_basic_launcher_memory(self) -> None:
+        for address in (0x0001, 0x3FFF, 0x4000, 0x5FFF):
+            with self.subTest(address=address):
+                with self.assertRaisesRegex(build_installer.BuildError, "overlaps"):
+                    build_installer.extract_tap_code(self.tap_code(b"X", address))
+        self.assertEqual(
+            (0x6000, b"X"),
+            build_installer.extract_tap_code(self.tap_code(b"X", 0x6000)),
+        )
+        self.assertEqual(
+            (0xFFFF, b"X"),
+            build_installer.extract_tap_code(self.tap_code(b"X", 0xFFFF)),
+        )
+        with self.assertRaisesRegex(build_installer.BuildError, "overlaps"):
+            build_installer.extract_tap_code(self.tap_code(b"XY", 0xFFFF))
+
     def test_compact_tape_launch_reuses_stem_in_all_headers(self) -> None:
         tap = self.tap_code(bytes(range(32)))
 

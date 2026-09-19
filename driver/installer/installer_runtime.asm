@@ -4,8 +4,8 @@ ENDIF
 IFNDEF INSTALL_PACKAGE_CRC
     defc INSTALL_PACKAGE_CRC = 0
 ENDIF
-defc HLCALL = $3FFA
-defc IXCALL = $3FFD
+defc ROM_HLCALL = $3FFA
+defc ROM_IXCALL = $3FFD
 defc PAGEIN = $3FF9
 defc PAGEOUT = $007C
 defc PUSHPAGEA = $3E81
@@ -118,8 +118,13 @@ IF INSTALL_FORCE_INSTALL
     jr installer_update
 ELSE
     call local_version_current
-    jr c,installer_current      ; a newer install is never checked against old CRCs
-    jr nz,installer_update
+    jp c,installer_failed
+    or a
+    jr z,installer_version_equal
+    cp 2
+    jr z,installer_current      ; a newer install is never checked against old CRCs
+    jr installer_update
+installer_version_equal:
     call local_files_current
     jr nz,installer_update
 installer_current:
@@ -177,6 +182,64 @@ ENDIF
     ld hl,1
     pop iy
     pop ix
+    ret
+
+; Every ROM trampoline maps cartridge flash over the IM1 vector. Preserve the
+; caller's IFF across each call, including error paths, without changing the
+; ROM's returned AF/BC/DE/HL. The installer is foreground-only and non-reentrant.
+HLCALL:
+    push af
+    ld a,i
+    jp pe,installer_hlcall_iff_saved
+    ld a,i
+installer_hlcall_iff_saved:
+    di
+    jp pe,installer_hlcall_iff_enabled
+    xor a
+    jr installer_hlcall_iff_stored
+installer_hlcall_iff_enabled:
+    ld a,1
+installer_hlcall_iff_stored:
+    ld (rom_iff_state),a
+    pop af
+    call ROM_HLCALL
+    jr installer_rom_return
+
+IXCALL:
+    push af
+    ld a,i
+    jp pe,installer_ixcall_iff_saved
+    ld a,i
+installer_ixcall_iff_saved:
+    di
+    jp pe,installer_ixcall_iff_enabled
+    xor a
+    jr installer_ixcall_iff_stored
+installer_ixcall_iff_enabled:
+    ld a,1
+installer_ixcall_iff_stored:
+    ld (rom_iff_state),a
+    pop af
+    call ROM_IXCALL
+installer_rom_return:
+    ld (rom_result_hl),hl
+    push af
+    pop hl
+    ld (rom_result_af),hl
+    ld a,(rom_iff_state)
+    or a
+    jr nz,installer_rom_return_enabled
+    ld hl,(rom_result_af)
+    push hl
+    pop af
+    ld hl,(rom_result_hl)
+    ret
+installer_rom_return_enabled:
+    ld hl,(rom_result_af)
+    push hl
+    pop af
+    ld hl,(rom_result_hl)
+    ei
     ret
 
 ; Read/close the complete remote package. No XFS call precedes validation.

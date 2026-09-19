@@ -84,6 +84,10 @@ class PortSpec:
 @dataclass(frozen=True)
 class GateRun:
     commands: list[dict[str, object]]
+    authority_commit: str | None
+    commit: str | None
+    base_commit: str | None
+    artifacts: list[dict[str, object]] | None
     _token: object
 
 
@@ -761,7 +765,20 @@ def _validate_gate_commands(
 
 def run_gates(spec: PortSpec) -> GateRun:
     _require_clean_seam(spec, "port run requires a committed, clean product worktree")
-    return _execute_gate_commands(spec)
+    authority = authority_commit()
+    commit = _git(spec, "rev-parse", "HEAD")
+    base_commit = _git(spec, "rev-parse", spec.repository["base"])
+    run = _execute_gate_commands(spec)
+    artifacts = artifact_records(spec)
+    if (
+        authority_commit() != authority
+        or _git(spec, "rev-parse", "HEAD") != commit
+        or _git(spec, "rev-parse", spec.repository["base"]) != base_commit
+    ):
+        raise PortError("port inputs changed while gates were running; rerun the gates")
+    return GateRun(
+        run.commands, authority, commit, base_commit, artifacts, _GATE_RUN_TOKEN
+    )
 
 
 def _execute_gate_commands(spec: PortSpec) -> GateRun:
@@ -789,7 +806,7 @@ def _execute_gate_commands(spec: PortSpec) -> GateRun:
             ) from error
         record["exit_code"] = completed.returncode
         record["duration_ms"] = max(0, (time.monotonic_ns() - started) // 1_000_000)
-    return GateRun(results, _GATE_RUN_TOKEN)
+    return GateRun(results, None, None, None, None, _GATE_RUN_TOKEN)
 
 
 def build_resource(spec: PortSpec, *, zx0: str, assembler: str) -> list[Path]:
@@ -865,7 +882,46 @@ def artifact_bundle_sha256(records: list[dict[str, object]]) -> str:
 
 def _write_json(path: Path, value: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
+    temporary: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", dir=path.parent,
+            prefix=f".{path.name}.", suffix=".tmp", delete=False
+        ) as stream:
+            temporary = Path(stream.name)
+            stream.write(json.dumps(value, indent=2) + "\n")
+        temporary.replace(path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def _validate_report_output(
+    spec: PortSpec, output: Path, name: str, *, inputs: Iterable[Path] = ()
+) -> Path:
+    output = _inside(spec.repo, output.resolve(), name)
+    relative = output.relative_to(spec.repo).as_posix()
+    if _matches(relative, spec.raw["protected_changes"]):
+        raise PortError(f"{name} must not overwrite protected product code")
+    try:
+        _git(spec, "ls-files", "--error-unmatch", "--", relative)
+    except PortError:
+        pass
+    else:
+        raise PortError(f"{name} must not overwrite a tracked file")
+
+    installer = build_installer.load_manifest(spec.installer_manifest)
+    reserved = {
+        spec.manifest,
+        spec.installer_manifest,
+        spec.installer_preview,
+        *(_installer_source_paths(spec.installer_manifest, installer)),
+        *(spec.repo / item["path"] for item in spec.raw["artifacts"]),
+        *(path.resolve() for path in inputs),
+    }
+    if output in reserved or output.is_relative_to(spec.installer_output):
+        raise PortError(f"{name} must not overwrite a source, input, or artifact")
+    return output
 
 
 def validate_local_checkout(spec: PortSpec) -> None:
@@ -909,15 +965,10 @@ def _local_sources(spec: PortSpec) -> list[dict[str, object]]:
 def local_test(spec: PortSpec, output: Path, *, zx0: str, assembler: str) -> None:
     """Run all technical gates on dirty integration sources, without Git mutation."""
     validate_local_checkout(spec)
-    output = _inside(spec.repo, output.resolve(), "local-test report output")
+    output = _validate_report_output(spec, output, "local-test report output")
     relative = output.relative_to(spec.repo).as_posix()
     # An ignored report cannot enter its own source fingerprint on the next run.
-    if _git(spec, "ls-files", "--", relative):
-        raise PortError("local-test report must not overwrite a tracked file")
     _git(spec, "check-ignore", "--", relative)
-    if (output == spec.installer_preview or output.is_relative_to(spec.installer_output)
-            or any(output == spec.repo / item["path"] for item in spec.raw["artifacts"])):
-        raise PortError("local-test report must not overwrite an artifact")
     authority = authority_commit(require_clean=True)
     head = _git(spec, "rev-parse", "HEAD")
     sources = _local_sources(spec)
@@ -948,21 +999,32 @@ def local_test(spec: PortSpec, output: Path, *, zx0: str, assembler: str) -> Non
 
 
 def write_gate_report(spec: PortSpec, output: Path, run: GateRun) -> None:
-    output = _inside(spec.repo, output.resolve(), "gate report output")
+    output = _validate_report_output(spec, output, "gate report output")
     _require_clean_seam(
         spec, "gate report requires a clean product worktree after build"
     )
     if not isinstance(run, GateRun) or run._token is not _GATE_RUN_TOKEN:
         raise PortError("gate report requires evidence returned by run_gates")
+    authority = authority_commit()
+    commit = _git(spec, "rev-parse", "HEAD")
+    base_commit = _git(spec, "rev-parse", spec.repository["base"])
+    if (
+        run.authority_commit != authority
+        or run.commit != commit
+        or run.base_commit != base_commit
+    ):
+        raise PortError("gate evidence does not match the current inputs; rerun the gates")
     commands = _validate_gate_commands(spec, run.commands)
     validate_resource_identity(spec)
     records = artifact_records(spec)
+    if run.artifacts != records:
+        raise PortError("gate evidence does not match the current artifacts; rerun the gates")
     report = {
         "schema": SCHEMA,
         "product": spec.product["name"],
-        "authority_commit": authority_commit(),
-        "base_commit": _git(spec, "rev-parse", spec.repository["base"]),
-        "commit": _git(spec, "rev-parse", "HEAD"),
+        "authority_commit": authority,
+        "base_commit": base_commit,
+        "commit": commit,
         "artifact_bundle_sha256": artifact_bundle_sha256(records),
         "commands": commands,
     }
@@ -971,7 +1033,9 @@ def write_gate_report(spec: PortSpec, output: Path, run: GateRun) -> None:
 
 def write_hardware_template(spec: PortSpec, gate_report: Path, output: Path) -> None:
     gate_report = _inside(spec.repo, gate_report.resolve(), "gate report")
-    output = _inside(spec.repo, output.resolve(), "hardware report output")
+    output = _validate_report_output(
+        spec, output, "hardware report output", inputs=(gate_report,)
+    )
     gate = _read_report(gate_report, "gate report")
     _validate_gate_identity(spec, gate)
     _require_clean_seam(spec, "hardware template requires a clean product worktree")
@@ -1023,7 +1087,9 @@ def write_handoff(
 ) -> None:
     gate_report = _inside(spec.repo, gate_report.resolve(), "gate report")
     hardware_report = _inside(spec.repo, hardware_report.resolve(), "hardware report")
-    output = _inside(spec.repo, output.resolve(), "handoff output")
+    output = _validate_report_output(
+        spec, output, "handoff output", inputs=(gate_report, hardware_report)
+    )
     _require_clean_seam(spec, "handoff requires a clean product worktree")
     gate = _read_report(gate_report, "gate report")
     _validate_gate_identity(spec, gate)

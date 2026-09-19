@@ -26,6 +26,7 @@ INSTALLER_DIR = ROOT / "driver" / "installer"
 INSTALLER_SOURCE = "spectranext_installer.asm"
 INSTALLER_ADDR = 0x6000
 SCREEN_ADDR = 0x4000
+DIRECT_CODE_MIN_ADDR = INSTALLER_ADDR
 STEM_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,7}$")
 DEFAULT_INSTALL_IDENTITY = "PACKAGE 0.0.0"
 MINIMUM_FIRMWARE = "0.9-6fc153a3"
@@ -264,8 +265,14 @@ def extract_tap_code(tap: bytes) -> tuple[int, bytes]:
             f"found {len(matches)}"
         )
     address, payload = matches[0]
-    if address == 0 or not payload or address + len(payload) > 0x10000:
-        raise BuildError("launch TAP CODE block is outside Spectrum RAM")
+    if (
+        address < DIRECT_CODE_MIN_ADDR
+        or not payload
+        or address + len(payload) > 0x10000
+    ):
+        raise BuildError(
+            "launch TAP CODE block overlaps ROM, display, or BASIC launcher memory"
+        )
     return address, payload
 
 

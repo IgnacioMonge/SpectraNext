@@ -271,8 +271,10 @@ permits one datagram.
 [`spxtime.h`](driver/spxtime.h) builds a reusable SNTP service over UDP. The
 caller provides the server hostname, at least 48 bytes of scratch, a timeout,
 an output record, and `spxtime_idle()`. The service resolves the host, sends a
-canonical VN4 request to UDP port 123, validates the response, converts the
-era-zero timestamp to UTC and FAT date/time, and closes on every opened exit.
+canonical VN4 request to UDP port 123, validates the VN3/VN4 server response
+plus its echoed request timestamp, rejects broadcast responses to the unicast
+query, converts the era-zero timestamp to UTC and FAT date/time, and closes on
+every opened exit.
 Its supported timestamp interval is 2018 through the 2036-02-07 rollover.
 Timezone policy remains in the product. Run it before MQTT or another session
 owns the long-lived TCP socket.

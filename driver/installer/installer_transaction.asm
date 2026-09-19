@@ -1,4 +1,5 @@
 ; Local-only transaction phase and exact VFS I/O helpers.
+; A=0 equal, A=1 missing/older, A=2 newer, carry set = indeterminate/error.
 local_version_current:
     ld hl,(marker_entry)
     ld de,16
@@ -8,32 +9,52 @@ local_version_current:
     ldir
     ld hl,name_buffer
     call open_source_readonly
-    jr c,version_missing
+    jr nc,version_opened
+    cp XFS_ENOENT
+    jr z,version_update
+    scf
+    ret
+version_opened:
     ld hl,7
     ld (remaining),hl
     ld hl,version_scratch
     ld (io_ptr),hl
     call read_exact
-    jr c,version_close_missing
+    jr c,version_read_failed
     call close_source_checked
-    jr c,version_missing
+    ret c
     ld hl,(version_scratch)
     ld de,$5053               ; "SP"
     or a
     sbc hl,de
-    jr nz,version_missing
+    jr nz,version_invalid
     ld hl,(version_scratch+2)
     ld de,$5658               ; "XV"
     or a
     sbc hl,de
-    jr nz,version_missing
+    jr nz,version_invalid
     ld hl,version_scratch+4
     ld de,package_version
     call version_ge
+    jr c,version_newer_result
+    jr nz,version_update
+    xor a
     ret
-version_close_missing:
+version_newer_result:
+    ld a,2
+    or a
+    ret
+version_read_failed:
+    push af
     call close_source_checked
-version_missing:
+    pop af
+    scf
+    ret
+version_invalid:
+    ld a,$FE
+    scf
+    ret
+version_update:
     ld a,1
     or a
     ret
