@@ -265,8 +265,13 @@ once: close the native batch with `spxf_close_all()` before entering the compact
 adapter, and close the adapter-owned handle before returning to native calls.
 The physical ROM limit remains four combined file/directory handles.
 
-The compact adapter exposes only read-only file opens and write-only
-create/truncate opens; it deliberately has no `O_RDWR` compatibility mode.
+The compact adapter exposes read-only opens, write-only create/truncate opens
+and write-only update opens (`esx_fopen_update()`, ROM `DE=$0002`, `BC=0`).
+The update open never creates and never truncates: the 2026-09-19 physical
+proof has it appending after `LSEEK_END` with the prefix and exact size intact
+on reopen, keeping a missing path absent through the common `xfs_open` path,
+and invalidating the predecessor handle like any other open. It deliberately
+has no `O_RDWR` compatibility mode.
 The emulated-ROM harness models this namespace distinction and path ancestry,
 plus the errno values that its injected failures need. Its 16-bit seek storage
 matches this adapter and the sub-64K installer package surface, not the native

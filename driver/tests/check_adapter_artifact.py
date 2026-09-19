@@ -98,6 +98,13 @@ def main():
     require(opening.count(publish_jump) == 1,
             "open must publish its ROM fd through the checked encoder")
 
+    update = code_slice("_esx_fopen_update", "_esx_freplace")
+    require(
+        update == b"\x3E\x02\x11\x02\x00\x01\x00\x00"
+        + jump_bytes(symbol(map_text, "xfs_open")),
+        "esx_fopen_update must write-open with DE=$0002, BC=0 via xfs_open",
+    )
+
     reading = code_slice("_esx_fread", "xfs_io_fail")
     require(reading.count(b"\xFE\x01") >= 2,
             "read must require a live read-only file handle")

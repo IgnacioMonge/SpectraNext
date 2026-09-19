@@ -6,6 +6,7 @@
 SECTION code_user
 
 PUBLIC _esx_fopen
+PUBLIC _esx_fopen_update
 PUBLIC _esx_fcreate
 PUBLIC _esx_freplace
 PUBLIC _esx_fopen_write_trunc
@@ -44,6 +45,7 @@ defc ROM_SETMOUNTPOINT = $3EE7
 ; Hardware proof binds OPEN to the complete 16-bit flag word in DE
 ; (docs/status.md). O_RDONLY therefore travels as DE=$0001.
 defc XFS_RDONLY_DE = $0001
+defc XFS_WRITE_UPDATE_DE = $0002  ; O_WRONLY, no CREATE, no TRUNC
 defc XFS_CREATE_DE = $0302       ; O_WRONLY | O_CREAT | O_TRUNC
 defc XFS_WRITE_TRUNC_DE = $0202  ; O_WRONLY | O_TRUNC
 defc XFS_CREATE_BC = $01B6       ; 0666
@@ -128,6 +130,17 @@ _esx_fcreate:
     ld a, 2
     ld de, XFS_CREATE_DE
     ld bc, XFS_CREATE_BC
+    jp xfs_open
+
+; Open an existing file for update without creating or truncating it.
+; Hardware-proven semantics of DE=$0002: append via LSEEK_END keeps the
+; prefix intact, a missing path stays absent, and opening another file
+; invalidates this handle through the common xfs_open path.
+; void esx_fopen_update(const char *path) __z88dk_fastcall
+_esx_fopen_update:
+    ld a, 2
+    ld de, XFS_WRITE_UPDATE_DE
+    ld bc, 0
     jp xfs_open
 
 ; Positive new/existing discriminator for persistent files. Scan the parent

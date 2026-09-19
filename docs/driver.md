@@ -146,6 +146,11 @@ zero means failure and a successful ROM fd is published as `fd+1`. The adapter
 uses its private `active_fd` for I/O; legacy writes to `_esx_handle` do not
 select a file. This is intentionally different from the esxDOS seam.
 
+The compact seam also exposes `esx_fopen_update()`, a write-only open of an
+existing file (`DE=$0002`, no CREATE, no TRUNC). Its append, exact-size and
+predecessor-invalidation behavior is bound by the 2026-09-19 physical proof
+and by `make adapter-check`; there is still no `O_RDWR` mode.
+
 `make adapter-check` assembles and links `spxn_rom.asm` with
 `adapters/xfs_compat.asm` as an isolated artifact, then checks the linked
 seek/open/close paths and its fixed memory symbols. `make z80-check` compiles
