@@ -132,6 +132,15 @@ def main():
     require(b"\xFE\x01" in writing and b"\xFE\x02" in writing,
             "write must require a live write-mode file handle")
 
+    rename = code_slice("_esx_frename", "_esx_mkdir")
+    require(rename.count(close_call) == 1 and rename.count(ixcall) == 1,
+            "rename must close one predecessor and issue one ROM RENAME")
+    require(store_hl_bytes(regs + 5) in rename and
+            store_hl_bytes(regs + 3) in rename,
+            "rename must pass old and new path pointers")
+    require(b"\x21\xE4\x3E" + ixcall in rename,
+            "rename must dispatch ROM RENAME at 0x3EE4 through IXCALL")
+
     opendir = code_slice("_esx_opendir", "_esx_readdir")
     require(opendir.count(close_call) == 1 and opendir.count(ixcall) == 1,
             "opendir must use the common close once, then issue one ROM OPENDIR")

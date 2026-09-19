@@ -15,6 +15,7 @@ PUBLIC _esx_fread
 PUBLIC _esx_fwrite
 PUBLIC _esx_fclose
 PUBLIC _esx_funlink
+PUBLIC _esx_frename
 PUBLIC _esx_opendir
 PUBLIC _esx_readdir
 PUBLIC _esx_mkdir
@@ -42,6 +43,7 @@ defc ROM_LSEEK    = $3ECF
 defc ROM_VCLOSE   = $3ED2
 defc ROM_READDIR  = $3ED8
 defc ROM_CLOSEDIR = $3EDB
+defc ROM_RENAME   = $3EE4
 defc ROM_SETMOUNTPOINT = $3EE7
 ; Hardware proof binds OPEN to the complete 16-bit flag word in DE
 ; (docs/status.md). O_RDONLY therefore travels as DE=$0001.
@@ -522,6 +524,28 @@ xfs_unlink_close_fail:
     ld hl, 0
     ld (_esx_result), hl
     ret
+
+; Rename old path HL over the new path stored in esx_buf. The ROM operation
+; is the same atomic promotion used by spxf_replace_atomic.
+_esx_frename:
+    push hl
+    ld a, (active_kind)
+    or a
+    jr z, xfs_rename_no_previous
+    call _esx_fclose
+    ld a, l
+    or a
+    jr nz, xfs_unlink_close_fail
+xfs_rename_no_previous:
+    pop hl
+    call xfs_select_slot0
+    ld (_spxn_regs + 5), hl
+    ld hl, (_esx_buf)
+    ld (_spxn_regs + 3), hl
+    call _spxn_rom_error_clear
+    ld hl, ROM_RENAME
+    call _spxn_rom_ixcall
+    jp xfs_path_result
 
 ; void esx_mkdir(const char *path) __z88dk_fastcall
 ; Output: esx_result = 1 on success, 0 on error.

@@ -280,6 +280,9 @@ and exact-length companion to the update open: `esx_fopen_update()` plus
 `esx_fseek_end()` plus `esx_fwrite()` appends without truncating, and the
 returned size lets a reader validate `76 + 2 * record_count` without probing a
 byte past EOF. Both behaviors come from the same physical proof.
+`esx_frename(old)` takes the replacement path from `esx_buf` and exposes the
+same ROM RENAME transaction used by `spxf_replace_atomic`; it closes any live
+compatibility handle before promoting a committed temporary.
 The emulated-ROM harness models this namespace distinction and path ancestry,
 plus the errno values that its injected failures need. Its 16-bit seek storage
 matches this adapter and the sub-64K installer package surface, not the native
