@@ -7,6 +7,7 @@ SECTION code_user
 
 PUBLIC _esx_fopen
 PUBLIC _esx_fopen_update
+PUBLIC _esx_fseek_end
 PUBLIC _esx_fcreate
 PUBLIC _esx_freplace
 PUBLIC _esx_fopen_write_trunc
@@ -669,6 +670,35 @@ xfs_readdir_zero:
 xfs_readdir_fail:
     ld hl, 0
     ld (_esx_result), hl
+    ret
+
+; Seek the active file handle to end-of-file with a zero offset, so a caller
+; can append with esx_fopen_update(). Returns L = 0 on success / $00FF on
+; failure; on success the ROM's resulting position (the file size) remains in
+; _spxn_regs DE:HL for callers that need to validate an exact length.
+; uint8_t esx_fseek_end(void)
+_esx_fseek_end:
+    ld a, (active_kind)
+    cp KIND_FILE
+    jr nz, xfs_seek_end_fail
+    ld a, (active_fd)
+    ld (_spxn_regs), a            ; A = fd
+    ld a, 2
+    ld (_spxn_regs + 1), a        ; C = SEEK_END
+    xor a
+    ld (_spxn_regs + 2), a        ; B = 0
+    ld (_spxn_regs + 3), a        ; DE = high offset word 0
+    ld (_spxn_regs + 4), a
+    ld (_spxn_regs + 5), a        ; HL = low offset word 0
+    call _spxn_rom_error_clear
+    ld hl, ROM_LSEEK
+    call _spxn_rom_ixcall
+    bit 0, l
+    jr nz, xfs_seek_end_fail
+    ld hl, 0
+    ret
+xfs_seek_end_fail:
+    ld hl, $00FF
     ret
 
 ; Pin every path lookup to the application's XFS slot. Slot 0 is the local

@@ -105,6 +105,26 @@ def main():
         "esx_fopen_update must write-open with DE=$0002, BC=0 via xfs_open",
     )
 
+    seek_end = code_slice("_esx_fseek_end", "xfs_select_slot0")
+    require(seek_end.count(ixcall) == 1 and close_call not in seek_end,
+            "fseek_end must issue one ROM LSEEK and never close the handle")
+    require(b"\xFE\x01" in seek_end,
+            "fseek_end must require a live file handle")
+    require(
+        store_a_bytes(regs)
+        + b"\x3E\x02"
+        + store_a_bytes(regs + 1)
+        + b"\xAF"
+        + store_a_bytes(regs + 2)
+        + store_a_bytes(regs + 3)
+        + store_a_bytes(regs + 4)
+        + store_a_bytes(regs + 5)
+        in seek_end,
+        "fseek_end must pass fd in A, SEEK_END in C and a zero DEHL offset",
+    )
+    require(b"\x21\xCF\x3E" + ixcall in seek_end,
+            "fseek_end must dispatch ROM LSEEK at 0x3ECF through IXCALL")
+
     reading = code_slice("_esx_fread", "xfs_io_fail")
     require(reading.count(b"\xFE\x01") >= 2,
             "read must require a live read-only file handle")

@@ -272,6 +272,14 @@ proof has it appending after `LSEEK_END` with the prefix and exact size intact
 on reopen, keeping a missing path absent through the common `xfs_open` path,
 and invalidating the predecessor handle like any other open. It deliberately
 has no `O_RDWR` compatibility mode.
+
+`esx_fseek_end()` seeks the active file handle to end-of-file with a zero
+offset and leaves the resulting position (`DE:HL`, the file size) in the
+bridge registers; `L` is 0 on success or `$00FF` on failure. It is the append
+and exact-length companion to the update open: `esx_fopen_update()` plus
+`esx_fseek_end()` plus `esx_fwrite()` appends without truncating, and the
+returned size lets a reader validate `76 + 2 * record_count` without probing a
+byte past EOF. Both behaviors come from the same physical proof.
 The emulated-ROM harness models this namespace distinction and path ancestry,
 plus the errno values that its injected failures need. Its 16-bit seek storage
 matches this adapter and the sub-64K installer package surface, not the native
