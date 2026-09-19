@@ -13,3 +13,4 @@ driver/build/
 *.pyc
 
 .mex/
+.DS_Store
