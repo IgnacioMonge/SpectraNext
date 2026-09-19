@@ -12,6 +12,9 @@ packed_source:    defw 0
 remaining:        defw 0
 requested:        defw 0
 io_ptr:           defw 0
+rom_result_af:    defw 0
+rom_result_hl:    defw 0
+rom_iff_state:    defb 0
 IF INSTALL_PACKAGE_SIZE > COPY_PRIMARY_SIZE
 sram_ptr:         defw 0
 sram_page_index:  defb 0

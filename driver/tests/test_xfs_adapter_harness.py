@@ -348,6 +348,26 @@ def case_scratch_live_range_is_preserved(image, symbols) -> None:
           f"readdir scratch guard failed at stage {stage}")
 
 
+def case_relative_replace_uses_current_directory() -> None:
+    """A slash-free replace must inspect and materialize its actual parent."""
+    source = (ROOT / "adapters" / "xfs_compat.asm").read_text(encoding="utf-8")
+    scan = source.split("xfs_replace_current_parent:", 1)[1].split(
+        "xfs_replace_root_parent:", 1
+    )[0]
+    create = source.split("xfs_replace_current_parent_for_create:", 1)[1].split(
+        "xfs_replace_parent_ready_for_create:", 1
+    )[0]
+    getcwd = source.split("xfs_replace_getcwd:", 1)[1].split(
+        "xfs_replace_name_matches:", 1
+    )[0]
+    check("call xfs_replace_getcwd" in scan,
+          "slash-free scan did not resolve the current directory")
+    check("call xfs_replace_getcwd" in create and "call _esx_mkdir" in create,
+          "slash-free create did not materialize the current directory")
+    check("ROM_GETCWD" in getcwd and "XFS_DIR_SCRATCH" in getcwd,
+          "current-directory resolution does not use ROM GETCWD and scratch")
+
+
 def case_failed_predecessor_close_blocks_open(image, symbols) -> None:
     files = [
         MockFile(CFG_DIR, 0, b"", directory=True),
@@ -474,6 +494,7 @@ def main() -> int:
     case_failed_predecessor_close_blocks_open(image, symbols)
     case_failed_predecessor_close_preserves_mode(image, symbols)
     case_seek_uses_live_file_descriptor(image, symbols)
+    case_relative_replace_uses_current_directory()
     unguarded_image, unguarded_symbols = build_driver(
         (
             "SPXN_XFS_STATE_BASE=$5B30",

@@ -52,6 +52,12 @@ defc HEAP_BASE    = $2C00
 defc HEAP_END     = $3E00
 defc NEW_FILE_CAP = $0400
 
+; Host-only controls live in the unused bytes immediately below FILE_TABLE so
+; they do not move the tightly packed mock implementation below $1000.
+defc initial_iff     = $5CF0
+defc final_iff       = $5CF1
+defc interrupt_fault = $5CF2
+
 defc FD_BASE      = $14
 defc FD_COUNT     = 4
 
@@ -91,6 +97,9 @@ PUBLIC harness_result_hl
 PUBLIC harness_file_table
 PUBLIC harness_file_count
 PUBLIC harness_heap_ptr
+PUBLIC harness_initial_iff
+PUBLIC harness_final_iff
+PUBLIC harness_interrupt_fault
 
 harness_boot:
     di
@@ -111,18 +120,48 @@ harness_boot_log:
     ld (log_end_ptr),de
     ld hl,HEAP_BASE
     ld (heap_ptr),hl
+    ld a,(initial_iff)
+    or a
+    jr z,harness_boot_start
+    ei
+    nop
+harness_boot_start:
     call $6000
+    ld a,i
+    jp pe,harness_final_iff_enabled
+    xor a
+    jr harness_final_iff_store
+harness_final_iff_enabled:
+    ld a,1
+harness_final_iff_store:
+    ld (final_iff),a
+    di
     ld (result_bc),bc
     ld (result_hl),hl
 harness_done:
     jr harness_done
 
-    defs $007C - ASMPC
-; PAGEOUT: the byte is RET.
+rom_interrupt_check:
+    push af
+    ld a,i
+    jp po,rom_interrupt_check_done
+    ld a,1
+    ld (interrupt_fault),a
+rom_interrupt_check_done:
+    pop af
     ret
+rom_hlcall:
+    call rom_interrupt_check
+    jp (hl)
+rom_ixcall:
+    call rom_interrupt_check
+    jp (ix)
 
-; ---------------------------------------------------------------- journal
+    defs $007C - ASMPC
+    ret                           ; $007C PAGEOUT
     defs $0080 - ASMPC
+
+    ; ---------------------------------------------------------------- journal
 
 ; Records the call about to run. Preserves every register.
 log_enter:
@@ -1403,6 +1442,9 @@ defc harness_fault_short = fault_short
 defc harness_page_fault = page_fault
 defc harness_paging_mode = paging_mode
 defc harness_phase_fault = phase_fault
+defc harness_initial_iff = initial_iff
+defc harness_final_iff = final_iff
+defc harness_interrupt_fault = interrupt_fault
 defc harness_page_live = page_live
 defc harness_page_shadow = page_shadow
 defc harness_page_shadow2 = page_shadow2
@@ -1576,6 +1618,6 @@ page_claim_shadow2:
 
     defs $3FF9 - ASMPC
     ret                           ; $3FF9 PAGEIN
-    jp (hl)                       ; $3FFA HLCALL
+    jp rom_hlcall                 ; $3FFA HLCALL
     defs $3FFD - ASMPC
-    jp (ix)                       ; $3FFD IXCALL
+    jp rom_ixcall                 ; $3FFD IXCALL

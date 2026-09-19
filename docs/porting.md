@@ -131,7 +131,10 @@ or intake fails. `repository.path`, `installer.manifest`, `installer.output`
 and `installer.preview` are relative to the port manifest. Installer source
 paths are relative to the installer manifest. `artifacts[].path` is relative to
 the consumer root. Every report path supplied on the command line must also be
-inside that checkout. Declared artifacts use only `TAPE`, `OVLY`, `DATA`,
+inside that checkout and must be untracked, outside protected paths, installer
+inputs/output, previews, declared artifacts and prior reports consumed by the
+operation. Reports are written through a same-directory temporary and replace.
+Declared artifacts use only `TAPE`, `OVLY`, `DATA`,
 `BOOT`, `MANIFEST`, `PKG`, `SCR` or `ZX` roles.
 Every installer `files[]` payload must appear in `artifacts` with the same path
 and role; loading-screen and generated version-marker inputs are validated by
@@ -171,7 +174,10 @@ the checks derived from enabled capabilities (configuration, mutable storage,
 network and clock), then invokes the generic manifest-driven installer
 compiler. It writes the successful argv list, SpectraNext authority commit,
 base/consumer commits and aggregate SHA-256 of every declared hardware
-artifact. It does not contain
+artifact. The evidence captures those identities when gates finish and rejects
+any authority, base, candidate or artifact change before report publication;
+cleanliness at report time alone is not evidence that the current commit ran.
+It does not contain
 product installer ASM or a product storage transaction. Each declared command
 has a 600-second timeout and any timeout or non-zero exit fails closed. The
 generic installer compiler remains the sole authority for package staging and
@@ -631,13 +637,25 @@ TAP contains exactly one CODE block may opt into `"mode": "direct-code"` in the
 same object. The compiler then installs that block as `STEM.BIN`; the generated
 local launcher uses `%aload ... CODE address` followed by `RANDOMIZE USR
 address`. This avoids ROM tape-border activity while retaining the tested TAP as
-the release input. The mode is additive and must be selected by the consumer.
+the release input. Because the launcher executes `CLEAR address-1` before
+`%aload`, the CODE block must start at `$6000` or above and end no later than
+`$10000`; ROM, display and live BASIC/launcher memory are rejected. The mode is
+additive and must be selected by the consumer.
 
 `UP TO DATE` requires both the generated `.VER` marker to match and every
 immutable installed entry to have the raw size and CRC-16 recorded in the SPXI
 package. A missing, truncated, extended or corrupt file therefore triggers a
 repair installation even when `.VER` matches. The marker is the transaction
-receipt and version identity; it is not sufficient evidence by itself.
+receipt and version identity; it is not sufficient evidence by itself. Only
+`ENOENT` from the marker `OPEN` means no prior receipt. Any other `OPEN` error,
+a short/corrupt marker, or `READ`/`VCLOSE` failure aborts before the installer
+writes, so an indeterminate installed version cannot permit a downgrade.
+
+Each installer jump-table call saves the caller's IFF, disables interrupts for
+the complete `HLCALL`/`IXCALL` mapping window, and restores the prior state on
+success or failure. The emulated-ROM gate enters with both IFF states and
+probes IFF at every paged ROM entry; the runtime remains foreground-only and
+non-reentrant.
 
 A strictly newer local `SPXV` version skips the old package's CRC comparison
 and performs no installation writes. An older resource cannot repair or

@@ -123,13 +123,14 @@ class PortPipelineTests(unittest.TestCase):
         self.manifest.write_text(json.dumps(self.raw), encoding="utf-8")
 
     def run_gate_evidence(self, spec):
-        completed = subprocess.CompletedProcess([], 0)
-        with (
-            patch.object(port_pipeline, "validate_seam"),
-            patch.object(port_pipeline, "_git", return_value=""),
-            patch.object(port_pipeline.subprocess, "run", return_value=completed),
-        ):
-            return port_pipeline.run_gates(spec)
+        return port_pipeline.GateRun(
+            port_pipeline._expected_gate_commands(spec),
+            port_pipeline.authority_commit(),
+            git(self.repo, "rev-parse", "HEAD"),
+            git(self.repo, "rev-parse", spec.repository["base"]),
+            port_pipeline.artifact_records(spec),
+            port_pipeline._GATE_RUN_TOKEN,
+        )
 
     def test_declared_seam_and_hardware_cases(self) -> None:
         (self.repo / "platform/backend.c").write_text(
@@ -547,6 +548,7 @@ class PortPipelineTests(unittest.TestCase):
         with (
             patch.object(port_pipeline, "validate_seam"),
             patch.object(port_pipeline, "_git", return_value=""),
+            patch.object(port_pipeline, "authority_commit", return_value="a" * 40),
             patch.object(
                 port_pipeline.subprocess,
                 "run",
@@ -562,6 +564,7 @@ class PortPipelineTests(unittest.TestCase):
         with (
             patch.object(port_pipeline, "validate_seam"),
             patch.object(port_pipeline, "_git", return_value=""),
+            patch.object(port_pipeline, "authority_commit", return_value="a" * 40),
             patch.object(port_pipeline.subprocess, "run") as run,
         ):
             results = port_pipeline.run_gates(spec).commands
@@ -646,6 +649,33 @@ class PortPipelineTests(unittest.TestCase):
             port_pipeline.write_gate_report(
                 spec, gate_path, run
             )
+
+    def test_gate_report_rejects_evidence_from_an_earlier_commit(self) -> None:
+        spec = port_pipeline.load_manifest(self.manifest)
+        run = self.run_gate_evidence(spec)
+        (self.repo / "platform/backend.c").write_text("int backend = 2;\n")
+        git(self.repo, "add", "platform/backend.c")
+        git(self.repo, "commit", "-m", "advance candidate")
+        with self.assertRaisesRegex(port_pipeline.PortError, "current inputs"):
+            port_pipeline.write_gate_report(spec, self.repo / "build/gate.json", run)
+
+    def test_report_outputs_cannot_overwrite_tracked_or_input_files(self) -> None:
+        spec = port_pipeline.load_manifest(self.manifest)
+        run = self.run_gate_evidence(spec)
+        for output in (
+            self.repo / "ui/menu.c",
+            self.manifest,
+            self.repo / "release/SAMPLE.tap",
+            spec.installer_output / "package.json",
+        ):
+            with self.subTest(output=output):
+                before = output.read_bytes() if output.exists() else None
+                with self.assertRaisesRegex(
+                    port_pipeline.PortError, "must not overwrite"
+                ):
+                    port_pipeline.write_gate_report(spec, output, run)
+                if before is not None:
+                    self.assertEqual(output.read_bytes(), before)
 
     def test_hardware_template_requires_clean_valid_seam(self) -> None:
         spec = port_pipeline.load_manifest(self.manifest)

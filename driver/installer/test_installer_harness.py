@@ -522,6 +522,64 @@ def case_newer_install_is_preserved(installer: bytes, package: bytes) -> None:
             check(result.file(entry.name).data == entry.data, "newer file was changed")
 
 
+def case_marker_failures_preserve_install(installer: bytes, package: bytes) -> None:
+    local = [
+        MockFile(MARKER, 0, b"SPXV" + bytes((2, 0, 0)), capacity=0x20),
+        MockFile(LAUNCHER, 0, b"newer launcher", capacity=0x200),
+        MockFile(DATA_NAME, 0, b"newer payload", capacity=0x200),
+    ]
+    for operation, occurrence in (("open", 2), ("read", 2), ("close", 2)):
+        result = run_installer(
+            installer,
+            [source(package), *local],
+            start_slot=SOURCE_SLOT,
+            faults={operation: occurrence},
+        )
+        check(result.result_bc == 1, f"marker {operation} failure reported success")
+        for mutation in ("WRITE", "CHMOD", "UNLINK", "RENAME"):
+            check(
+                not result.named(mutation),
+                f"marker {operation} failure reached {mutation}",
+            )
+        for entry in local:
+            check(
+                result.file(entry.name).data == entry.data,
+                f"marker {operation} failure changed {entry.name}",
+            )
+
+    truncated = [MockFile(MARKER, 0, b"SPX", capacity=0x20), *local[1:]]
+    result = run_installer(
+        installer, [source(package), *truncated], start_slot=SOURCE_SLOT
+    )
+    check(result.result_bc == 1, "truncated marker reported success")
+    check(not result.named("WRITE"), "truncated marker reached installation writes")
+
+
+def case_interrupt_contract(
+    installer: bytes, package: bytes, launcher: bytes, payload: bytes
+) -> None:
+    files = [
+        source(package),
+        MockFile(MARKER, 0, b"SPXV" + bytes(VERSION)),
+        MockFile(LAUNCHER, 0, launcher),
+        MockFile(DATA_NAME, 0, payload),
+    ]
+    for enabled in (False, True):
+        result = run_installer(
+            installer, files, start_slot=SOURCE_SLOT,
+            interrupts_enabled=enabled,
+        )
+        check(result.result_bc == 0, f"IFF={int(enabled)} run failed")
+        check(
+            result.interrupt_fault == 0,
+            f"IFF={int(enabled)} reached a paged ROM call with interrupts enabled",
+        )
+        check(
+            result.final_iff == int(enabled),
+            f"IFF={int(enabled)} was not restored on return",
+        )
+
+
 def case_single_entry_current() -> None:
     """A marker carrying the sole launcher flag has no immutable entries."""
     package, _ = installer_package.build_package(
@@ -1087,6 +1145,8 @@ def main() -> int:
     case_leftover_committed_replace_temp(installer, package, launcher, payload)
     case_already_current(installer, package, launcher, payload)
     case_newer_install_is_preserved(installer, package)
+    case_marker_failures_preserve_install(installer, package)
+    case_interrupt_contract(installer, package, launcher, payload)
     case_single_entry_current()
     case_current_marker_repairs_payload(installer, package, launcher, payload)
     case_force_install(package, launcher, payload)
