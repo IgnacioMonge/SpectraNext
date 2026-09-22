@@ -41,3 +41,6 @@
   reply, and correlates its originate timestamp with a per-request token.
 - `esx_freplace` resolves slash-free paths against `GETCWD` for both its parent
   scan and subsequent relative open.
+- The port pipeline test suite compares against the resolved temporary
+  repository, so `make check` no longer fails on macOS, where the temporary
+  directory sits behind the `/var` symlink.

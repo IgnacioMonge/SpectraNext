@@ -26,7 +26,10 @@ def git(repo: Path, *args: str) -> str:
 class PortPipelineTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory(prefix="spxn-port-")
-        self.root = Path(self.temp.name)
+        # The pipeline canonicalises the repository, so compare against the
+        # resolved root: on macOS the temporary directory lives behind the
+        # /var -> /private/var symlink.
+        self.root = Path(self.temp.name).resolve()
         self.repo = self.root / "sample-app-spectranext"
         self.repo.mkdir()
         self.previous_cwd = Path.cwd()
