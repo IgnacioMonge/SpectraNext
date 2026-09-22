@@ -10,6 +10,16 @@
   and artifact fingerprints, and rejects changed inputs during validation.
   Local reports include pending hardware cases but cannot authorize a port
   handoff. Existing isolated port and publication requirements are unchanged.
+- `esx_fopen_update()` opens an existing file for writing without creating or
+  truncating it, so a consumer can amend stored data in place. It keeps the
+  adapter's single-handle rule and still has no `O_RDWR` mode.
+- `esx_fseek_end()` seeks the active handle to end-of-file and leaves the
+  resulting position, the file size, in the bridge registers. With
+  `esx_fopen_update()` it appends without truncating and lets a reader
+  validate an exact length without probing past EOF.
+- `esx_frename()` exposes the ROM rename transaction used by
+  `spxf_replace_atomic`, closing any live compatibility handle before
+  promoting a committed temporary.
 
 ### Changed
 
