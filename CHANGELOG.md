@@ -28,6 +28,8 @@
 
 ### Fixed
 
+- The XFS compatibility `SEEK_END` adapter now clears the complete 32-bit
+  offset, preventing stale register state from inflating reported file sizes.
 - Port gate evidence is bound to the authority, base, candidate commit and
   artifact bytes captured by the executed gates. All report writers reject
   tracked, protected, input and artifact destinations and publish JSON

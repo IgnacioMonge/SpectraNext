@@ -740,6 +740,7 @@ _esx_fseek_end:
     ld (_spxn_regs + 3), a        ; DE = high offset word 0
     ld (_spxn_regs + 4), a
     ld (_spxn_regs + 5), a        ; HL = low offset word 0
+    ld (_spxn_regs + 6), a
     call _spxn_rom_error_clear
     ld hl, ROM_LSEEK
     call _spxn_rom_ixcall

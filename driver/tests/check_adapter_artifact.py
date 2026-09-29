@@ -119,6 +119,7 @@ def main():
         + store_a_bytes(regs + 3)
         + store_a_bytes(regs + 4)
         + store_a_bytes(regs + 5)
+        + store_a_bytes(regs + 6)
         in seek_end,
         "fseek_end must pass fd in A, SEEK_END in C and a zero DEHL offset",
     )
