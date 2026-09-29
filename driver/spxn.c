@@ -172,12 +172,6 @@ int16_t spxn_accept(void)
 
     conn_fd = spxn_regs.a;
     have_conn = 1;
-    /* One connection. ROM ACCEPT re-arms a replacement listener on the same
-       port; left open, it would complete a second peer's handshake that no
-       code ever services (the peer sees a silent connection), and it keeps
-       the port and a socket bank busy until the next close. */
-    rom_close(listen_fd);
-    have_listen = 0;
     state = ST_CONNECTED;
     return SPXN_OK;
 #endif

@@ -234,12 +234,8 @@ driver plus the consumer's seam absorb them so no session code changes:
    without `POLLIN`.
 3. **Drain before hangup.** `POLLIN|POLLHUP` drains first, then reports
    the close.
-4. **Two inbound fds, one peer.** LISTEN retains `listen_fd`; successful
-   ACCEPT stores its returned `conn_fd` and then closes the listener. ROM
-   `ACCEPT` re-arms a replacement listener on the same port; kept open, it
-   would complete a second peer's handshake that nothing services and keep the
-   port busy until the next close. POLL/RECV/SEND use `conn_fd`; close releases
-   whatever is still open.
+4. **Two inbound fds.** LISTEN retains `listen_fd`; successful ACCEPT stores
+   its returned `conn_fd`. POLL/RECV/SEND use `conn_fd`; close releases both.
 5. **Blocking accept.** `ACCEPT` waits for a peer. Enter it only at the
    product's existing wait-for-client seam.
 6. **Paging.** `HLCALL` / `IXCALL` page in and out per call. No public
@@ -355,9 +351,7 @@ If `poll` returns `POLLIN|POLLHUP`, drain with `recv` first, then treat
 hangup. Do not `close` while unread data is flagged.
 
 `spxn_accept` passes the private listener fd in A to ROM `ACCEPT`, stores the
-returned fd as `conn_fd`, closes the listener fd (the ROM has re-armed it on
-the same port), and enters `CONNECTED`. A second peer is refused until the
-product listens again. A clean hardware proof used
+returned fd as `conn_fd`, and enters `CONNECTED`. A clean hardware proof used
 listener `$16` and returned `$17`; `POLLFD`, `RECV`, and `SEND` all succeeded
 on `$17`. `POLLCON` reports the handshake but does not itself change driver
 state; successful `ACCEPT` does.

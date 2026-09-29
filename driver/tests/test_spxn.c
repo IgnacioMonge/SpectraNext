@@ -263,14 +263,7 @@ static void test_listen_accept_and_stream(void)
     accept_peer.want_a = 2;
     accept_peer.out_a = 3;
     fake_rom_expect(accept_peer);
-    /* The replacement listener is released inside accept: one peer. */
-    struct rom_step close_listener = { 0 };
-    close_listener.addr = ROM_CLOSE;
-    close_listener.check_a = 1;
-    close_listener.want_a = 2;
-    fake_rom_expect(close_listener);
     assert(spxn_accept() == SPXN_OK);
-    assert(fake_rom_drained());
 
     struct rom_step poll_peer = { 0 };
     poll_peer.addr = ROM_POLLFD;
@@ -302,6 +295,12 @@ static void test_listen_accept_and_stream(void)
     close_peer.check_a = 1;
     close_peer.want_a = 3;
     fake_rom_expect(close_peer);
+
+    struct rom_step close_listener = { 0 };
+    close_listener.addr = ROM_CLOSE;
+    close_listener.check_a = 1;
+    close_listener.want_a = 2;
+    fake_rom_expect(close_listener);
     spxn_close();
     assert(fake_rom_drained());
 }
