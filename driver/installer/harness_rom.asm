@@ -15,8 +15,15 @@
 ; Paging is modelled, not stubbed. RESERVEPAGE consumes A as the owner tag it
 ; writes into the allocation table exactly like the cartridge ROM (a zero tag
 ; leaves the slot free), PUSHPAGEA/POPPAGEA keep the displaced page on the Z80
-; stack, and each reserved page owns distinct storage, so a candidate that
-; mis-uses the ABI or aliases reserved pages fails here instead of on hardware.
+; stack, and every one of the 25 allocator pages owns distinct 4K storage, so a
+; candidate that mis-uses the ABI or aliases reserved pages fails here instead
+; of on hardware. The mock runs under z88dk-ticks' ZX Next memory model: the
+; 64K image is the flat default mapping, and backing stores live in Next 8K
+; pages that the mock maps at $E000 (MMU7) only while it copies.
+;
+; A paging run also keeps every file it creates in paged storage with 24-bit
+; sizes and offsets, so a candidate can install and read back files larger
+; than the 64K test image. The host sees their length and write CRC.
 ;
 ; Python injects the file table and installer image directly into the 64K test
 ; image before execution; no generated assembly fixture is involved.
@@ -25,25 +32,30 @@ defc CUR_SLOT     = $3F6F
 defc MOUNT_FLAGS  = $3F97
 
 ; The journal normally owns $1000..$23FF (preloads start at $2400). A paging
-; run needs $1000..$1FFF as the real Page A window, so it uses the shorter
-; journal below the mock's own code and asserts on the file table, CRCs and
-; allocator state instead.
+; run needs $1000..$1FFF as the real Page A window and creates no heap files,
+; so its journal takes the heap instead.
 defc LOG_BASE     = $1000
 ; Preloads start at $2400. Verify-before-rename plus the up-to-date probe
 ; overflow a 4K journal on a 3-entry update.
 defc LOG_END      = $2400
-defc LOG_PAGED_BASE = $0900
-defc LOG_PAGED_END  = $0F00
+defc LOG_PAGED_BASE = $2C00
+defc LOG_PAGED_END  = $3E00
 defc LOG_STRIDE   = 48
 
-; $1000..$1FFF is the real Page A window; $2000..$2FFF and $4000..$4FFF
-; back two more mapped pages, so paging preloads must live outside them.
+; $1000..$1FFF is the real Page A window. Allocator page $C1+n is backed by
+; half n&1 of Next page STORE_PAGE_BASE+n/2.
 defc PAGE_WINDOW  = $1000
 defc PAGE_SIZE    = $1000
-defc PAGE_SHADOW  = $2000
-defc PAGE_SHADOW2 = $4000
 defc PAGE_FIRST   = $C1
 defc PAGE_COUNT   = 25
+defc STORE_WINDOW = $E000
+defc STORE_PAGE_BASE = 32
+; File table slot n of a paging run owns Next pages PFILE_BASE+n*PFILE_PAGES.
+defc PFILE_BASE   = 48
+defc PFILE_PAGES  = 12
+defc PFILE_LIMIT  = PFILE_PAGES * $2000
+defc FILE_PAGED   = $40
+defc BOUNCE_SIZE  = 64
 
 defc FILE_TABLE   = $5D00
 defc FILE_STRIDE  = 32
@@ -60,6 +72,9 @@ defc interrupt_fault = $5CF2
 
 defc FD_BASE      = $14
 defc FD_COUNT     = 4
+; Descriptor: in use, file entry (2), position low word (2), namespace,
+; position high byte.
+defc FD_STRIDE    = 7
 
 defc ID_OPENDIR       = 1
 defc ID_OPEN          = 2
@@ -75,6 +90,7 @@ defc ID_CLOSEDIR      = 11
 defc ID_SETMOUNTPOINT = 12
 defc ID_UNSUPPORTED   = 13
 defc ID_RENAME        = 14
+defc ID_TRAPOFF       = 15
 
 defc ERR_NOENT   = $02
 defc ERR_EIO     = $03            ; errno.inc EIO
@@ -90,6 +106,7 @@ SECTION code_user
 ORG $0000
 
 PUBLIC harness_boot
+PUBLIC harness_entry_call
 PUBLIC harness_done
 PUBLIC harness_log_ptr
 PUBLIC harness_result_bc
@@ -120,13 +137,18 @@ harness_boot_log:
     ld (log_end_ptr),de
     ld hl,HEAP_BASE
     ld (heap_ptr),hl
+    nextreg $57,$FF
+    ld a,(paging_mode)
+    or a
+    call nz,paged_boot
     ld a,(initial_iff)
     or a
     jr z,harness_boot_start
     ei
     nop
 harness_boot_start:
-    call $6000
+harness_entry_call:
+    call $6000                    ; the host may patch the entry point
     ld a,i
     jp pe,harness_final_iff_enabled
     xor a
@@ -138,6 +160,8 @@ harness_final_iff_store:
     di
     ld (result_bc),bc
     ld (result_hl),hl
+    ld a,1
+    ld (completed),a
 harness_done:
     jr harness_done
 
@@ -375,43 +399,15 @@ create_file_append:
     add hl,de
     push hl
     pop ix
-    ld (ix+26),0
-    ld (ix+27),0
-    ld (ix+28),NEW_FILE_CAP & $FF
-    ld (ix+29),NEW_FILE_CAP / 256
-    ld hl,(heap_ptr)
-    ld (ix+30),l
-    ld (ix+31),h
-    ld de,NEW_FILE_CAP
-    add hl,de
-    ld de,HEAP_END
-    push hl
-    or a
-    sbc hl,de
-    pop hl
-    jp nc,create_file_full
-    ld (heap_ptr),hl
+    call create_alloc
+    jp c,create_file_full
     ld a,(file_count)
     inc a
     ld (file_count),a
     jr create_file_named
 create_file_reuse:
-    ld (ix+26),0
-    ld (ix+27),0
-    ld (ix+28),NEW_FILE_CAP & $FF
-    ld (ix+29),NEW_FILE_CAP / 256
-    ld hl,(heap_ptr)
-    ld (ix+30),l
-    ld (ix+31),h
-    ld de,NEW_FILE_CAP
-    add hl,de
-    ld de,HEAP_END
-    push hl
-    or a
-    sbc hl,de
-    pop hl
-    jp nc,create_file_full
-    ld (heap_ptr),hl
+    call create_alloc
+    jp c,create_file_full
 create_file_named:
     ld hl,(sv_path)
     push ix
@@ -433,7 +429,8 @@ create_file_pad:
 create_file_meta:
     ld a,(CUR_SLOT)
     ld (ix+24),a
-    ld (ix+25),1
+    ld a,(create_flags)
+    ld (ix+25),a
     xor a
     ret
 create_file_full:
@@ -515,7 +512,7 @@ alloc_fd_loop:
     ld a,(ix+0)
     or a
     jr z,alloc_fd_free
-    ld de,6
+    ld de,FD_STRIDE
     add ix,de
     inc c
     djnz alloc_fd_loop
@@ -529,6 +526,7 @@ alloc_fd_free:
     ld (ix+3),0
     ld (ix+4),0
     ld (ix+5),0
+    ld (ix+6),0
     ld a,c
     or a
     ret
@@ -541,7 +539,7 @@ find_fd:
     jr nc,find_fd_bad
     ld l,a
     ld h,0
-    ld de,6
+    ld de,FD_STRIDE
     call mul_hl_de
     ld de,fd_table
     add hl,de
@@ -607,6 +605,9 @@ do_open_truncate:
     jr z,do_open_ready
     ld (ix+26),0
     ld (ix+27),0
+    bit 6,(ix+25)
+    jr z,do_open_ready
+    ld (ix+28),0                  ; paged size high byte
 do_open_ready:
     call alloc_fd
     jp c,finish_err
@@ -642,6 +643,8 @@ do_read:
     cp 1
     jp nz,do_read_bad_kind
     call fd_entry
+    bit 6,(iy+25)
+    jp nz,do_read_paged
     ld l,(iy+26)
     ld h,(iy+27)
     ld e,(ix+3)
@@ -666,30 +669,9 @@ do_read_go:
     jr z,do_read_none
     ld e,(ix+3)
     ld d,(ix+4)
-    bit 4,(iy+25)
-    jr z,do_read_linear
-    ld h,d
-    ld l,e
-    ld de,$9260
-    or a
-    sbc hl,de
-    jr c,do_read_split_primary
-split_tail_load:
-    ld de,$3000
-    add hl,de
-    jr do_read_source_ready
-do_read_split_primary:
-    ld l,(iy+30)
-    ld h,(iy+31)
-    ld e,(ix+3)
-    ld d,(ix+4)
-    add hl,de
-    jr do_read_source_ready
-do_read_linear:
     ld l,(iy+30)
     ld h,(iy+31)
     add hl,de
-do_read_source_ready:
     ld de,(sv_de)                 ; READ takes the buffer in DE
     ldir
     ld bc,(sv_bc)
@@ -747,6 +729,8 @@ do_write_start:
     call write_journal
     bit 5,(iy+25)
     jr nz,do_write_sink
+    bit 6,(iy+25)
+    jp nz,do_write_paged
     ld l,(ix+3)
     ld h,(ix+4)
     add hl,bc
@@ -801,6 +785,8 @@ do_write_done:
     jr nc,do_write_return
     bit 5,(iy+25)
     jr nz,do_write_return
+    bit 6,(iy+25)
+    jp nz,do_write_corrupt_paged
     ld l,(iy+30)
     ld h,(iy+31)
     inc (hl)
@@ -851,7 +837,11 @@ write_journal:
     push bc
     push de
     push hl
-    call write_slot
+    call write_slot               ; HL = 2 * slot
+    ld a,l
+    srl a
+    add a,l
+    ld l,a                        ; HL = 3 * slot: 24-bit counters
     ld de,file_written
     add hl,de
     ld e,(hl)
@@ -865,6 +855,11 @@ write_journal:
     ld (hl),d
     dec hl
     ld (hl),e
+    inc hl
+    inc hl
+    ld a,(hl)
+    adc a,0
+    ld (hl),a
     call write_slot
     ld de,file_crc
     add hl,de
@@ -930,6 +925,7 @@ do_lseek:
     ld a,ERR_NOENT
     jp finish_err
 do_lseek_set:
+    ld (ix+6),0
     ld hl,(sv_seek)
     jr do_lseek_store
 do_lseek_cur:
@@ -939,6 +935,12 @@ do_lseek_cur:
     add hl,de
     jr do_lseek_store
 do_lseek_end:
+    xor a
+    bit 6,(iy+25)
+    jr z,do_lseek_end_high
+    ld a,(iy+28)                  ; paged files keep a 24-bit size
+do_lseek_end_high:
+    ld (ix+6),a
     ld l,(iy+26)
     ld h,(iy+27)
     ld de,(sv_seek)
@@ -946,7 +948,8 @@ do_lseek_end:
 do_lseek_store:
     ld (ix+3),l
     ld (ix+4),h
-    ld de,0
+    ld e,(ix+6)
+    ld d,0                        ; DEHL = new position
     xor a
     jp finish_ok
 do_lseek_bad_kind:
@@ -1259,6 +1262,7 @@ reservepage_free:
     sbc hl,de
     ld a,l
     add a,PAGE_FIRST
+    call page_poison_store
     or a
     ret
 
@@ -1313,51 +1317,56 @@ stub_poppagea:
     ld hl,(page_hl)
     ret
 
-; A = page to map at $1000, 0 = none. The window holds page_live and two
-; shadow banks retain the other mapped pages.
+; A = page to map at $1000, 0 = none. The window holds the mapped page's own
+; storage. Unmapping writes the window back and poisons it, so a candidate that
+; touches $1000..$1FFF without a mapped page reads $FF instead of stale data.
 page_setpagea:
     push bc
     push de
     push hl
     ld (page_want),a
+    ld a,(page_live)
+    or a
+    jr z,page_select
+    ; Fault-only model of cartridge SRAM that does not keep a byte.
+    ld hl,fault_sram
+    call fault_hit
+    jr nc,page_flush_clean
+    ld hl,PAGE_WINDOW+$0100
+    inc (hl)
+page_flush_clean:
+    ld a,(page_live)
+    call page_store_map
+    ex de,hl
+    ld hl,PAGE_WINDOW
+    ld bc,PAGE_SIZE
+    ldir                          ; window -> store
+    nextreg $57,$FF
+    ld hl,PAGE_WINDOW
+    ld de,PAGE_WINDOW+1
+    ld bc,PAGE_SIZE-1
+    ld (hl),$FF
+    ldir
+    xor a
+    ld (page_live),a
+page_select:
+    ld a,(page_want)
     or a
     jr z,page_record
     call page_slot
     jr c,page_unreserved
     ld a,(hl)
     or a
-    jr nz,page_reserved
-page_unreserved:
-    ld a,1
-    ld (page_fault),a
-    jr page_record
-page_reserved:
-    ld hl,page_want
-    ld a,(page_live)
-    cp (hl)
-    jr z,page_record
-    ld a,(page_shadow)
-    cp (hl)
-    jp z,page_swap_in
-    ld a,(page_shadow2)
-    cp (hl)
-    jp z,page_swap_in2
-    ld a,(page_live)
-    or a
-    jr z,page_claim
-    ld a,(page_shadow)
-    or a
-    jp nz,page_claim_shadow2
-    ld de,PAGE_SHADOW
-    call page_stash
-    ld a,(page_live)
-    ld (page_shadow),a
-page_claim:
-    call page_poison
+    jr z,page_unreserved
     ld a,(page_want)
     ld (page_live),a
+    call page_store_map
+    ld de,PAGE_WINDOW
+    ld bc,PAGE_SIZE
+    ldir                          ; store -> window
+    nextreg $57,$FF
     jr page_record
-page_too_many:
+page_unreserved:
     ld a,1
     ld (page_fault),a
 page_record:
@@ -1368,92 +1377,396 @@ page_record:
     pop bc
     ret
 
-; ------------------------------------------------------------------ vars
-    defs $0F00 - ASMPC
-log_id:        defb 0
-log_id_store:  defb 0
-sv_a:          defb 0
-sv_bc:         defw 0
-sv_de:         defw 0
-sv_hl:         defw 0
-sv_flags:      defw 0
-sv_path:       defw 0
-sv_seek:       defw 0
-sv_iy:         defw 0
-fault_open:    defb 0
-fault_opendir: defb 0
-fault_read:    defb 0
-fault_write:   defb 0
-fault_corrupt: defb 0
-fault_close:   defb 0
-fault_closedir:defb 0
-fault_unlink:  defb 0
-fault_chmod:   defb 0
-fault_rename:  defb 0
-fault_short:   defb 0
-log_ptr:       defw 0
-log_last:      defw 0
-log_res_ptr:   defw 0
-result_bc:     defw 0
-result_hl:     defw 0
-file_count:    defb 0
-heap_ptr:      defw 0
-parent_slash:  defw 0
-parent_path:   defs 24
-readdir_fd:    defw 0
-readdir_dir:   defw 0
-readdir_candidate: defw 0
-readdir_name:  defw 0
-readdir_index: defb 0
-page_a:        defb 0
-page_b:        defb 0
-page_live:     defb 0
-page_shadow:   defb 0
-page_shadow2:  defb 0
-page_fault:    defb 0
-page_hl:       defw 0
-page_want:     defb 0
-paging_mode:   defb 0
-log_end_ptr:   defw 0
-xfs_seen:      defb 0
-phase_fault:   defb 0
-file_crc:      defs FILE_MAX * 2
-file_written:  defs FILE_MAX * 2
-fd_table:      defs FD_COUNT * 6
-page_table:    defs PAGE_COUNT
+; A = allocator page. Maps its backing store at STORE_WINDOW; HL = its address.
+; The caller restores the flat mapping with nextreg $57,$FF.
+page_store_map:
+    sub PAGE_FIRST
+    ld l,a
+    srl a
+    add a,STORE_PAGE_BASE
+    nextreg $57,a
+    ld h,STORE_WINDOW/256
+    bit 0,l
+    ld l,0
+    ret z
+    ld h,(STORE_WINDOW+PAGE_SIZE)/256
+    ret
 
-defc harness_log_ptr = log_ptr
-defc harness_result_bc = result_bc
-defc harness_result_hl = result_hl
-defc harness_file_table = FILE_TABLE
-defc harness_file_count = file_count
-defc harness_heap_ptr = heap_ptr
-defc harness_fault_open = fault_open
-defc harness_fault_opendir = fault_opendir
-defc harness_fault_read = fault_read
-defc harness_fault_write = fault_write
-defc harness_fault_corrupt = fault_corrupt
-defc harness_fault_close = fault_close
-defc harness_fault_closedir = fault_closedir
-defc harness_fault_unlink = fault_unlink
-defc harness_fault_chmod = fault_chmod
-defc harness_fault_rename = fault_rename
-defc harness_fault_short = fault_short
-defc harness_page_fault = page_fault
-defc harness_paging_mode = paging_mode
-defc harness_phase_fault = phase_fault
-defc harness_initial_iff = initial_iff
-defc harness_final_iff = final_iff
-defc harness_interrupt_fault = interrupt_fault
-defc harness_page_live = page_live
-defc harness_page_shadow = page_shadow
-defc harness_page_shadow2 = page_shadow2
-defc harness_page_table = page_table
-defc harness_file_crc = file_crc
-defc harness_file_written = file_written
+; A never-reserved page holds whatever the cartridge left there.
+; A = allocator page; preserves AF.
+page_poison_store:
+    push af
+    call page_store_map
+    ld d,h
+    ld e,l
+    inc de
+    ld bc,PAGE_SIZE-1
+    ld (hl),$FF
+    ldir
+    nextreg $57,$FF
+    pop af
+    ret
 
-; Lives above the paging journal window $0900..$0EFF and below the
-; non-paging journal at $1000.
+; ------------------------------------------------------------ paged files
+IF PFILE_PAGES != 12
+    ERROR "file_region multiplies by 12"
+ENDIF
+IF PFILE_BASE + FILE_MAX * PFILE_PAGES > 224
+    ERROR "paged files exceed the Next page pool"
+ENDIF
+
+; IX = file entry. A = first Next page of its slot's region.
+file_region:
+    push ix
+    pop hl
+    ld a,l
+    rlca
+    rlca
+    rlca
+    and FILE_MAX - 1
+    ld l,a
+    add a,a
+    add a,l
+    add a,a
+    add a,a
+    add a,PFILE_BASE
+    ret
+
+; Move each preloaded paged file from its flat staging address into its
+; region, then address it by region. Runs once, before the candidate.
+paged_boot:
+    ld a,(file_count)
+    or a
+    ret z
+    ld b,a
+    ld ix,FILE_TABLE
+paged_boot_loop:
+    push bc
+    bit 6,(ix+25)
+    jr z,paged_boot_next
+    ld l,(ix+30)
+    ld h,(ix+31)
+    ld (pf_ram),hl
+    call file_region
+    ld (ix+30),a
+    ld (ix+31),0
+    ld (pf_base),a
+    xor a
+    ld (pf_dir),a
+    ld (pf_off),a
+    ld (pf_off+1),a
+    ld (pf_off+2),a
+    ld c,(ix+26)
+    ld b,(ix+27)
+    call pf_copy
+paged_boot_next:
+    ld de,FILE_STRIDE
+    add ix,de
+    pop bc
+    djnz paged_boot_loop
+    ret
+
+; IX = entry. Empty RAM-layer storage: a heap span, or in a paging run the
+; slot's own paged region. Carry when the heap is exhausted.
+create_alloc:
+    call reset_write_journal
+    ld (ix+26),0
+    ld (ix+27),0
+    ld a,(paging_mode)
+    or a
+    jr nz,create_alloc_paged
+    ld a,1
+    ld (create_flags),a
+    ld (ix+28),NEW_FILE_CAP & $FF
+    ld (ix+29),NEW_FILE_CAP / 256
+    ld hl,(heap_ptr)
+    ld (ix+30),l
+    ld (ix+31),h
+    ld de,NEW_FILE_CAP
+    add hl,de
+    ld de,HEAP_END
+    push hl
+    or a
+    sbc hl,de
+    pop hl
+    ccf
+    ret c
+    ld (heap_ptr),hl
+    or a
+    ret
+create_alloc_paged:
+    ld (ix+28),0                  ; size high byte
+    ld (ix+29),0
+    call file_region
+    ld (ix+30),a
+    ld (ix+31),0
+    ld a,1 | FILE_PAGED
+    ld (create_flags),a
+    or a
+    ret
+
+; IX = entry. A fresh RAM-layer file, possibly in a reused table slot, starts
+; a fresh write journal: length 0, CRC $FFFF.
+reset_write_journal:
+    push ix
+    pop hl
+    ld a,l
+    rlca
+    rlca
+    rlca
+    and FILE_MAX - 1
+    add a,a
+    ld l,a
+    ld h,0                        ; HL = 2 * slot
+    push hl
+    ld de,file_crc
+    add hl,de
+    ld (hl),$FF
+    inc hl
+    ld (hl),$FF
+    pop hl
+    ld a,l
+    srl a
+    add a,l
+    ld l,a                        ; HL = 3 * slot
+    ld de,file_written
+    add hl,de
+    xor a
+    ld (hl),a
+    inc hl
+    ld (hl),a
+    inc hl
+    ld (hl),a
+    ret
+
+; A = direction (0 RAM -> file, 1 file -> RAM). Load the region and 24-bit
+; position of descriptor IX on file IY.
+pf_setup_fd:
+    ld (pf_dir),a
+    ld a,(iy+30)
+    ld (pf_base),a
+    ld a,(ix+3)
+    ld (pf_off),a
+    ld a,(ix+4)
+    ld (pf_off+1),a
+    ld a,(ix+6)
+    ld (pf_off+2),a
+    ret
+
+pf_store_pos:
+    ld a,(pf_off)
+    ld (ix+3),a
+    ld a,(pf_off+1)
+    ld (ix+4),a
+    ld a,(pf_off+2)
+    ld (ix+6),a
+    ret
+
+; Copy BC bytes between flat RAM at pf_ram and the paged file at pf_base +
+; pf_off, through a small flat bounce buffer, so either side may lie anywhere
+; in the flat 64K. Advances pf_ram and pf_off.
+pf_copy:
+    ld a,b
+    or c
+    ret z
+    push bc
+    ld a,(pf_off+1)
+    and $1F
+    ld h,a
+    ld a,(pf_off)
+    ld l,a                        ; HL = offset inside the 8K page
+    push hl
+    ex de,hl
+    ld hl,$2000
+    or a
+    sbc hl,de                     ; HL = room in the page
+    ld a,h
+    or a
+    jr nz,pf_room_big
+    ld a,l
+    cp BOUNCE_SIZE
+    jr c,pf_room_small
+pf_room_big:
+    ld a,BOUNCE_SIZE
+pf_room_small:
+    ld e,a
+    ld a,b
+    or a
+    jr nz,pf_chunk_ready
+    ld a,c
+    cp e
+    jr nc,pf_chunk_ready
+    ld e,c
+pf_chunk_ready:
+    ld a,e
+    ld (pf_chunk),a
+    pop hl
+    ld de,STORE_WINDOW
+    add hl,de
+    ld (pf_store),hl
+    ld a,(pf_off+1)
+    rlca
+    rlca
+    rlca
+    and 7
+    ld l,a
+    ld a,(pf_off+2)
+    add a,a
+    add a,a
+    add a,a
+    or l
+    ld l,a
+    ld a,(pf_base)
+    add a,l
+    ld (pf_page),a
+    ld b,0
+    ld a,(pf_chunk)
+    ld c,a
+    ld a,(pf_dir)
+    or a
+    jr nz,pf_to_ram
+    ld hl,(pf_ram)
+    ld de,pf_bounce
+    ldir
+    ld a,(pf_page)
+    nextreg $57,a
+    ld hl,pf_bounce
+    ld de,(pf_store)
+    ld a,(pf_chunk)
+    ld c,a
+    ldir
+    nextreg $57,$FF
+    jr pf_advance
+pf_to_ram:
+    ld a,(pf_page)
+    nextreg $57,a
+    ld hl,(pf_store)
+    ld de,pf_bounce
+    ldir
+    nextreg $57,$FF
+    ld hl,pf_bounce
+    ld de,(pf_ram)
+    ld a,(pf_chunk)
+    ld c,a
+    ldir
+pf_advance:
+    ld a,(pf_chunk)
+    ld c,a
+    ld b,0
+    ld hl,(pf_ram)
+    add hl,bc
+    ld (pf_ram),hl
+    ld hl,(pf_off)
+    add hl,bc
+    ld (pf_off),hl
+    jr nc,pf_advance_done
+    ld hl,pf_off+2
+    inc (hl)
+pf_advance_done:
+    pop hl
+    or a
+    sbc hl,bc
+    ld b,h
+    ld c,l
+    jp pf_copy
+
+; IX = descriptor, IY = paged file: READ with 24-bit size and position.
+do_read_paged:
+    ld l,(iy+26)
+    ld h,(iy+27)
+    ld e,(ix+3)
+    ld d,(ix+4)
+    or a
+    sbc hl,de
+    ld a,(iy+28)
+    sbc a,(ix+6)
+    jp c,do_read_none
+    jr nz,do_read_paged_count     ; 64K or more left: any request fits
+    ld a,h
+    or l
+    jp z,do_read_none
+    ex de,hl                      ; DE = available
+    ld hl,(sv_bc)
+    or a
+    sbc hl,de
+    jr c,do_read_paged_count
+    ld (sv_bc),de
+do_read_paged_count:
+    ld bc,(sv_bc)
+    ld a,b
+    or c
+    jp z,do_read_none
+    ld a,1
+    call pf_setup_fd
+    ld hl,(sv_de)                 ; READ takes the buffer in DE
+    ld (pf_ram),hl
+    call pf_copy
+    call pf_store_pos
+    ld bc,(sv_bc)
+    xor a
+    jp finish_ok
+
+; IX = descriptor, IY = paged file, BC = count: WRITE inside PFILE_LIMIT.
+do_write_paged:
+    ld l,(ix+3)
+    ld h,(ix+4)
+    add hl,bc
+    ld a,(ix+6)
+    adc a,0
+    ex de,hl
+    ld c,a                        ; C:DE = end position
+    ld hl,PFILE_LIMIT & $FFFF
+    or a
+    sbc hl,de
+    ld a,PFILE_LIMIT >> 16
+    sbc a,c
+    jr nc,do_write_paged_fits
+    ld bc,0
+    ld a,ERR_NOSPC
+    jp finish_err
+do_write_paged_fits:
+    xor a
+    call pf_setup_fd
+    ld hl,(sv_hl)                 ; WRITE takes the buffer in HL
+    ld (pf_ram),hl
+    ld bc,(sv_bc)
+    call pf_copy
+    call pf_store_pos
+    ld hl,(pf_off)
+    ld e,(iy+26)
+    ld d,(iy+27)
+    or a
+    sbc hl,de
+    ld a,(pf_off+2)
+    sbc a,(iy+28)
+    jp c,do_write_done            ; still inside the existing size
+    ld a,(pf_off)
+    ld (iy+26),a
+    ld a,(pf_off+1)
+    ld (iy+27),a
+    ld a,(pf_off+2)
+    ld (iy+28),a
+    jp do_write_done
+
+do_write_corrupt_paged:
+    ld a,(iy+30)
+    nextreg $57,a
+    ld hl,STORE_WINDOW
+    inc (hl)
+    nextreg $57,$FF
+    jp do_write_return
+
+; $3E7B DISABLETRAP only disarms the programmable trap; journal it so the host
+; can check the order.
+stub_trapoff:
+    ld (log_id_store),a
+    ld a,ID_TRAPOFF
+    ld (log_id),a
+    ld a,(log_id_store)
+    call log_enter
+    xor a
+    jp finish_ok
+
 ; HL = source, DE = destination. Existing dest takes the source content
 ; (Q13 overwrite). Missing dest is a name change. Source is unlinked.
 do_rename:
@@ -1495,8 +1808,7 @@ do_rename_done:
     jp finish_ok
 
 ; Fault-only ROM returns for atomic replace: success with zero bytes, or with
-; one byte more than requested. This occupies the last free bytes below the
-; non-paging journal at $1000, keeping live mock code below $0900.
+; one byte more than requested.
 do_write_count_special:
     bit 7,a
     jr nz,do_write_count_zero
@@ -1509,7 +1821,104 @@ do_write_count_finish:
     xor a
     jp finish_ok
 
+create_flags:  defb 0
+completed:     defb 0             ; set only when the candidate returned
+pf_ram:        defw 0
+pf_store:      defw 0
+pf_off:        defs 3
+pf_base:       defb 0
+pf_page:       defb 0
+pf_dir:        defb 0
+pf_chunk:      defb 0
+pf_bounce:     defs BOUNCE_SIZE
+
+; ------------------------------------------------------------------ vars
+    defs $0F00 - ASMPC
+log_id:        defb 0
+log_id_store:  defb 0
+sv_a:          defb 0
+sv_bc:         defw 0
+sv_de:         defw 0
+sv_hl:         defw 0
+sv_flags:      defw 0
+sv_path:       defw 0
+sv_seek:       defw 0
+sv_iy:         defw 0
+fault_open:    defb 0
+fault_opendir: defb 0
+fault_read:    defb 0
+fault_write:   defb 0
+fault_corrupt: defb 0
+fault_close:   defb 0
+fault_closedir:defb 0
+fault_unlink:  defb 0
+fault_chmod:   defb 0
+fault_rename:  defb 0
+fault_short:   defb 0
+fault_sram:    defb 0
+log_ptr:       defw 0
+log_last:      defw 0
+log_res_ptr:   defw 0
+result_bc:     defw 0
+result_hl:     defw 0
+file_count:    defb 0
+heap_ptr:      defw 0
+parent_slash:  defw 0
+parent_path:   defs 24
+readdir_fd:    defw 0
+readdir_dir:   defw 0
+readdir_candidate: defw 0
+readdir_name:  defw 0
+readdir_index: defb 0
+page_a:        defb 0
+page_b:        defb 0
+page_live:     defb 0
+page_fault:    defb 0
+page_hl:       defw 0
+page_want:     defb 0
+paging_mode:   defb 0
+log_end_ptr:   defw 0
+xfs_seen:      defb 0
+phase_fault:   defb 0
+file_crc:      defs FILE_MAX * 2
+file_written:  defs FILE_MAX * 3
+fd_table:      defs FD_COUNT * FD_STRIDE
+page_table:    defs PAGE_COUNT
+
+defc harness_log_ptr = log_ptr
+defc harness_result_bc = result_bc
+defc harness_result_hl = result_hl
+defc harness_file_table = FILE_TABLE
+defc harness_file_count = file_count
+defc harness_heap_ptr = heap_ptr
+defc harness_fault_open = fault_open
+defc harness_fault_opendir = fault_opendir
+defc harness_fault_read = fault_read
+defc harness_fault_write = fault_write
+defc harness_fault_corrupt = fault_corrupt
+defc harness_fault_close = fault_close
+defc harness_fault_closedir = fault_closedir
+defc harness_fault_unlink = fault_unlink
+defc harness_fault_chmod = fault_chmod
+defc harness_fault_rename = fault_rename
+defc harness_fault_short = fault_short
+defc harness_fault_sram = fault_sram
+defc harness_page_fault = page_fault
+defc harness_paging_mode = paging_mode
+defc harness_phase_fault = phase_fault
+defc harness_initial_iff = initial_iff
+defc harness_final_iff = final_iff
+defc harness_interrupt_fault = interrupt_fault
+defc harness_page_live = page_live
+defc harness_page_a = page_a
+defc harness_completed = completed
+defc harness_page_table = page_table
+defc harness_file_crc = file_crc
+defc harness_file_written = file_written
+
 ; ------------------------------------------------------------ jump table
+    defs $3E7B - ASMPC
+    jp stub_trapoff               ; $3E7B DISABLETRAP
     defs $3E81 - ASMPC
     jp stub_pushpagea             ; $3E81 PUSHPAGEA
     defs $3E84 - ASMPC
@@ -1541,40 +1950,7 @@ do_write_count_finish:
     jp stub_rename                ; $3EE4 RENAME
     jp stub_setmountpoint         ; $3EE7 SETMOUNTPOINT
 
-; $3EEA..$3FF8 sits between SETMOUNTPOINT and PAGEIN. Split-package tails
-; occupy $3000..$3E5C, and both journals plus Page A occupy $0900..$23FF.
-page_stash:
-    ld hl,PAGE_WINDOW
-    ld bc,PAGE_SIZE
-    ldir
-    ret
-
-; A never-mapped page holds whatever the cartridge left there.
-page_poison:
-    ld hl,PAGE_WINDOW
-    ld de,PAGE_WINDOW+1
-    ld bc,PAGE_SIZE-1
-    ld (hl),$FF
-    ldir
-    ret
-
-page_exchange:
-    ld hl,PAGE_WINDOW
-    ld bc,PAGE_SIZE
-page_exchange_byte:
-    ld a,(de)
-    push af
-    ld a,(hl)
-    ld (de),a
-    pop af
-    ld (hl),a
-    inc hl
-    inc de
-    dec bc
-    ld a,b
-    or c
-    jr nz,page_exchange_byte
-    ret
+; $3EEA..$3FF8 sits between SETMOUNTPOINT and PAGEIN.
 stub_rename:
     ld (log_id_store),a
     ld a,ID_RENAME
@@ -1590,31 +1966,6 @@ stub_unsupported:
     call log_enter
     jp do_unsupported
 
-page_swap_in:
-    ld hl,page_shadow
-    ld de,PAGE_SHADOW
-    jr page_swap_common
-page_swap_in2:
-    ld hl,page_shadow2
-    ld de,PAGE_SHADOW2
-page_swap_common:
-    push hl
-    call page_exchange
-    pop hl
-    ld a,(page_live)
-    ld (hl),a
-    ld a,(page_want)
-    ld (page_live),a
-    jp page_record
-page_claim_shadow2:
-    ld a,(page_shadow2)
-    or a
-    jp nz,page_too_many
-    ld de,PAGE_SHADOW2
-    call page_stash
-    ld a,(page_live)
-    ld (page_shadow2),a
-    jp page_claim
 
     defs $3FF9 - ASMPC
     ret                           ; $3FF9 PAGEIN

@@ -1,32 +1,58 @@
 ; CRC-16/CCITT-FALSE and classic ZX0 decoder.
-crc16_ccitt:
-    ld de,$FFFF
-crc16_ccitt_continue:
-crc_byte:
-    ld a,b
-    or c
-    ret z
-    ld a,(hl)
-    inc hl
-    xor d
-    ld d,a
-    push bc
+
+; Build the byte-wise CRC lookup: CRC_TABLE holds the high bytes and the next
+; page the low bytes of the CRC of each index shifted in from zero.
+crc_table_init:
+    ld hl,CRC_TABLE
+    ld c,0
+crc_init_entry:
+    ld d,c
+    ld e,0
     ld b,8
-crc_bit:
+crc_init_bit:
     sla e
     rl d
-    jr nc,crc_next
+    jr nc,crc_init_next
     ld a,d
     xor $10
     ld d,a
     ld a,e
     xor $21
     ld e,a
-crc_next:
-    djnz crc_bit
-    pop bc
+crc_init_next:
+    djnz crc_init_bit
+    ld l,c
+    ld (hl),d
+    inc h
+    ld (hl),e
+    dec h
+    inc c
+    jr nz,crc_init_entry
+    ret
+
+; HL = data, BC = count, DE = running CRC. Returns the updated CRC in DE.
+crc16_ccitt_continue:
+    ld a,b
+    or c
+    ret z
+crc_byte:
+    ld a,(hl)
+    inc hl
+    xor d
+    push hl
+    ld l,a
+    ld h,CRC_TABLE/256
+    ld a,(hl)
+    xor e
+    ld d,a
+    inc h
+    ld e,(hl)
+    pop hl
     dec bc
-    jr crc_byte
+    ld a,b
+    or c
+    jr nz,crc_byte
+    ret
 
 dzx0_standard:
     ld bc,$FFFF

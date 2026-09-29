@@ -1,11 +1,19 @@
-"""Executable gate: run a compiled SPXI installer against the emulated ROM.
+"""Executable gate: run a compiled SPXI v2 installer against the emulated ROM.
 
 `test_installer_artifact.py` is static. This one runs the real Z80 image and
-asserts on the journalled jump-table calls: that the package is opened on the
-Resource Index slot with the documented flags, that every destination lookup
-pins slot 0, that a new local file is created with `$0302` on a replace temporary, committed
-once and renamed over the final path, that an existing destination is never
-`O_TRUNC`'d, and that a failed write or commit removes the replace temporary.
+asserts on the journalled jump-table calls and the final file table: that the
+package is opened on the Resource Index slot with the documented flags, read
+whole into ROM-reserved SRAM pages and closed before any local call, that every
+destination lookup pins slot 0, that each file is expanded block by block into
+a `$0302` replace temporary that is committed once, verified and renamed over
+the final path, that an existing destination is never `O_TRUNC`'d, that a
+failed write or commit removes the replace temporary, and that every SRAM page
+goes back to the allocator on success and on failure.
+
+Every run is a paging run: the mock backs the 25 allocator pages and every file
+the installer creates with ZX Next pages, so packages that need many SRAM pages
+and files larger than the 64K test image install end to end. Created files are
+checked by length and by the CRC of the byte stream written to them.
 """
 
 from pathlib import Path
@@ -22,7 +30,6 @@ from installer_harness import MockFile, run_installer  # noqa: E402
 
 STEM = "DEMO"
 PACKAGE_NAME = f"{STEM}.PKG"
-TEMP_NAME = f"{STEM}.$$$"
 REPLACE_NAME = "SPXI.TMP"
 LAUNCHER = f"{STEM}.ZX"
 DATA_NAME = f"{STEM}.DAT"
@@ -37,6 +44,10 @@ O_WRONLY_TRUNC = 0x0202
 O_WRONLY_CREATE_TRUNC = 0x0302
 XFS_COMMIT = 0x8000
 SOURCE_SLOT = 2
+# Large sources sit above the installer's fetch bounce buffer, which is the
+# only RAM the fetch phase writes besides the SRAM window.
+LARGE_SOURCE = installer_package.OUT_BASE + 0x400
+LARGE_SOURCE_LIMIT = 0x10000 - LARGE_SOURCE
 
 
 class GateError(SystemExit):
@@ -48,7 +59,21 @@ def check(condition: bool, message: str) -> None:
         raise GateError(f"installer harness gate: {message}")
 
 
-def build_fixture(force_install: bool = False) -> tuple[bytes, bytes, bytes, bytes]:
+def crc16(data: bytes) -> int:
+    """CRC-16/CCITT-FALSE, the checksum the emulated ROM keeps per file."""
+    return installer_package.crc16_ccitt(data)
+
+
+def assemble(package: bytes, **config) -> bytes:
+    return build_installer.assemble_installer(
+        build_installer._config_text(package, "bottom", **config),
+        build_installer._paths_text(PACKAGE_NAME),
+    )
+
+
+def build_fixture(
+    force_install: bool = False, block_raw_max: int = installer_package.BLOCK_RAW_MAX
+) -> tuple[bytes, bytes, bytes, bytes]:
     launcher = build_installer.build_local_launcher(STEM, "DEMO.tap")
     payload = bytes(range(64)) * 2
     entries = (
@@ -63,7 +88,9 @@ def build_fixture(force_install: bool = False) -> tuple[bytes, bytes, bytes, byt
             installer_package.FLAG_VERSION,
         ),
     )
-    package, packed_entries = installer_package.build_package(entries, VERSION)
+    package, packed_entries = installer_package.build_package(
+        entries, VERSION, block_raw_max=block_raw_max
+    )
     installer = build_installer.assemble_installer(
         build_installer._config_text(
             package,
@@ -73,7 +100,6 @@ def build_fixture(force_install: bool = False) -> tuple[bytes, bytes, bytes, byt
         ),
         build_installer._paths_text(
             PACKAGE_NAME,
-            TEMP_NAME,
             build_installer.entry_progress_targets(
                 packed_entries, IDENTITY_PANEL_WIDTH
             ),
@@ -83,167 +109,84 @@ def build_fixture(force_install: bool = False) -> tuple[bytes, bytes, bytes, byt
     return installer, package, launcher, payload
 
 
-def source(package: bytes) -> MockFile:
-    return MockFile(PACKAGE_NAME, SOURCE_SLOT, package)
+def source(package: bytes, slot: int = SOURCE_SLOT) -> MockFile:
+    if len(package) > 0x0800:
+        check(len(package) <= LARGE_SOURCE_LIMIT, "fixture package exceeds the image")
+        return MockFile(PACKAGE_NAME, slot, package, address=LARGE_SOURCE)
+    return MockFile(PACKAGE_NAME, slot, package)
 
 
-def split_source(package: bytes) -> MockFile:
-    return MockFile(
-        PACKAGE_NAME,
-        SOURCE_SLOT,
-        package,
-        address=installer_package.COPY_BUFFER,
-        split_at=installer_package.SPLIT_PRIMARY_PACKAGE_SIZE,
-    )
+def run(installer: bytes, files: list[MockFile], **options):
+    options.setdefault("start_slot", SOURCE_SLOT)
+    return run_installer(installer, files, paging=True, **options)
 
 
-PAGED_STEM = "DEMOAPP1"
-PAGED_PACKAGE = f"{PAGED_STEM}.PKG"
-PAGED_TEMP = f"{PAGED_STEM}.$$$"
-PAGED_LAUNCHER = f"{PAGED_STEM}.ZX"
-PAGED_DATA_A = f"{PAGED_STEM}.OVL"
-PAGED_DATA_B = f"{PAGED_STEM}.DAT"
-PAGED_MARKER = f"{PAGED_STEM}.VER"
-# The shipped Demoapp1 package. Its 1 KiB displaced prefix plus 3,420 byte tail
-# span 4,444 bytes of cartridge SRAM, so staging crosses one page boundary.
-PAGED_PACKAGE_SIZE = 41148
-# One byte beyond the two-page staging boundary forces a third page. Its
-# alternate mock tail is consumed before Page A shadows it at $4000.
-THREE_PAGE_PACKAGE_SIZE = 44641
-# Preloaded metadata for a paging run must sit outside the three page banks.
-PAGED_SPARE = 0x5C20
+def live(result, name: str):
+    entry = result.file(name)
+    return entry if entry is not None and not entry.name.startswith("(unlinked)") else None
 
 
-def paged_entries(launcher, payload_a, payload_b):
+def installed(result, name: str, data: bytes) -> bool:
+    """The live file holds exactly `data`: its bytes, or for a created paged
+    file its size and the length and CRC of the one stream written to it."""
+    entry = live(result, name)
+    if entry is None:
+        return False
+    if not entry.paged:
+        return entry.data == data
     return (
-        installer_package.InputEntry(
-            "LOAD", PAGED_LAUNCHER, launcher, installer_package.FLAG_LAUNCHER
-        ),
-        installer_package.InputEntry("DATA", PAGED_DATA_A, payload_a),
-        installer_package.InputEntry("DATA", PAGED_DATA_B, payload_b),
-        installer_package.InputEntry(
-            "VERS",
-            PAGED_MARKER,
-            b"SPXV" + bytes(VERSION),
-            installer_package.FLAG_VERSION,
-        ),
+        entry.size == len(data)
+        and entry.written == len(data)
+        and entry.crc == crc16(data)
     )
 
 
-def build_paged_fixture(package_size=PAGED_PACKAGE_SIZE):
-    """A real-size package whose SRAM staging crosses a cartridge page."""
-
-    launcher = build_installer.build_local_launcher(PAGED_STEM, "DEMOAPP1.tap")
-    payload_a = random.Random(0x53485452).randbytes(19000)
-    size_b = 19000
-    entries = ()
-    package = b""
-    for _ in range(8):
-        payload_b = random.Random(0x53485453).randbytes(size_b)
-        entries = paged_entries(launcher, payload_a, payload_b)
-        package, _ = installer_package.build_package(entries, VERSION)
-        delta = package_size - len(package)
-        if not delta:
-            break
-        size_b += delta
-    check(
-        len(package) == package_size,
-        f"paged fixture is {len(package)} bytes, wanted {package_size}",
-    )
-    staged = 1024 + len(package) - installer_package.SPLIT_PRIMARY_PACKAGE_SIZE
-    check(
-        staged > 0x1000,
-        f"paged fixture stages {staged} bytes and never crosses a page",
-    )
-    screen = bytes((offset * 7 + 29) & 0xFF for offset in range(6912))
-    installer = build_installer.assemble_installer(
-        build_installer._config_text(package, "bottom"),
-        build_installer._paths_text(PAGED_PACKAGE, PAGED_TEMP),
-    )
-    return installer, package, entries, screen
-
-
-def crc16(data):
-    """CRC-16/CCITT-FALSE, the checksum the emulated ROM keeps per file."""
-    crc = 0xFFFF
-    for byte in data:
-        crc ^= byte << 8
-        for _ in range(8):
-            crc = (
-                ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
-            )
-    return crc
-
-
-def paged_files(package, marker, tail_address=0x3000, source_slot=SOURCE_SLOT):
-    """Source, temp and destinations for a paging run.
-
-    The 64K test image cannot hold a second copy of a 41 KiB package, so the
-    source is read as a self-copy into the installer's own staging buffer and
-    the temp is a write sink: it records the exact byte stream written to it as
-    a length plus CRC-16/CCITT instead of storing it. Destinations are sinks
-    too. Nothing here is read back after the staging phase.
-    """
-
-    split_at = installer_package.SPLIT_PRIMARY_PACKAGE_SIZE
-    return [
-        MockFile(
-            PAGED_PACKAGE,
-            source_slot,
-            package,
-            address=installer_package.COPY_BUFFER,
-            split_at=split_at,
-            tail_address=tail_address,
-        ),
-        MockFile(
-            PAGED_TEMP,
-            0,
-            b"",
-            address=PAGED_SPARE,
-            capacity=len(package),
-            sink=True,
-            committed=False,
-        ),
-        MockFile(PAGED_MARKER, 0, b"SPXV" + bytes(marker), address=PAGED_SPARE + 0x40),
-        MockFile(PAGED_LAUNCHER, 0, b"", address=PAGED_SPARE + 0x80, sink=True),
-        MockFile(PAGED_DATA_A, 0, b"", address=PAGED_SPARE + 0x80, sink=True),
-        MockFile(PAGED_DATA_B, 0, b"", address=PAGED_SPARE + 0x80, sink=True),
-    ]
-
-
-def assert_paged_screen(result, screen, label):
-    panel = installer_panel_addresses("bottom")
-    for offset, expected in enumerate(screen):
-        address = 0x4000 + offset
-        if address not in panel:
-            check(
-                result.memory[address] == expected,
-                f"{label}: SRAM staging corrupted SCR byte ${address:04X}",
-            )
-
-
-def assert_pages_released(result, label):
+def assert_pages_released(result, label: str) -> None:
     check(result.page_fault == 0, f"{label}: the ROM page model reported misuse")
     check(
         not result.leaked_pages,
         f"{label}: cartridge pages {result.leaked_pages} were never freed",
     )
+    check(not result.mapped_pages, f"{label}: a cartridge page was left mapped")
 
 
-def assert_slot_discipline(result) -> None:
-    """Source lookups run on slot 2, everything the installer writes on slot 0."""
+def assert_slot_discipline(result, source_slot: int = SOURCE_SLOT) -> None:
+    """Source lookups run on the resource slot, everything local on slot 0."""
     for call in result.calls:
         if call.name == "SETMOUNTPOINT":
-            check(
-                call.a in (0, SOURCE_SLOT),
-                f"unexpected mount slot {call.a}",
-            )
+            check(call.a in (0, source_slot), f"unexpected mount slot {call.a}")
             continue
         if call.name in ("OPEN", "UNLINK", "CHMOD", "MKDIR", "OPENDIR", "RENAME"):
-            expected = SOURCE_SLOT if call.path == PACKAGE_NAME else 0
+            expected = source_slot if call.path == PACKAGE_NAME else 0
             check(
                 call.slot == expected,
                 f"{call.name} {call.path!r} ran on slot {call.slot}, wanted {expected}",
+            )
+
+
+def assert_two_phases(result, source_slot: int = SOURCE_SLOT) -> None:
+    """The package is read whole into SRAM and closed before any local call."""
+    check(result.phase_fault == 0, "the installer returned to the source slot")
+    source_calls = [
+        index
+        for index, call in enumerate(result.calls)
+        if call.slot == source_slot and call.name in ("OPEN", "READ", "VCLOSE")
+    ]
+    local_calls = [
+        index
+        for index, call in enumerate(result.calls)
+        if call.name != "SETMOUNTPOINT" and call.slot == 0
+    ]
+    if source_calls and local_calls:
+        check(
+            max(source_calls) < min(local_calls),
+            "a local XFS call ran before the package was fetched and closed",
+        )
+    for call in result.calls:
+        if call.name == "READ" and call.slot == source_slot:
+            check(
+                call.de == installer_package.OUT_BASE and call.bc <= 1024,
+                f"package READ targeted ${call.de:04X} for {call.bc} bytes",
             )
 
 
@@ -304,10 +247,44 @@ def assert_write_descriptors(result) -> None:
             live_fd = None
 
 
+def installer_panel_addresses(
+    placement, panel_width=spectrum_screen.INSTALLER_PANEL_WIDTH
+):
+    panel = set()
+    panel_row = spectrum_screen.installer_panel_row(placement)
+    panel_x = spectrum_screen.installer_panel_x(panel_width)
+    for row in (panel_row, panel_row + 1):
+        panel.update(
+            range(
+                0x5800 + row * 32 + panel_x,
+                0x5800 + row * 32 + panel_x + panel_width,
+            )
+        )
+        for y in range(row * 8, row * 8 + 8):
+            first = 0x4000 + spectrum_screen._bitmap_offset(y, panel_x)
+            panel.update(range(first, first + panel_width))
+    return panel
+
+
+def assert_screen_kept(result, screen: bytes, label: str) -> None:
+    panel = installer_panel_addresses("bottom")
+    for offset, expected in enumerate(screen):
+        address = 0x4000 + offset
+        if address not in panel:
+            check(
+                result.memory[address] == expected,
+                f"{label}: the installer changed SCR byte ${address:04X}",
+            )
+
+
 def case_fresh_install(
     installer: bytes, package: bytes, launcher: bytes, payload: bytes
 ) -> None:
-    result = run_installer(installer, [source(package)], start_slot=SOURCE_SLOT)
+    result = run(installer, [source(package)])
+    check(
+        result.calls and result.calls[0].name == "TRAPOFF",
+        "the installer did not disarm the ROM's programmable trap before its first call",
+    )
     opened = result.first("OPEN")
     check(opened is not None, "no OPEN reached the ROM")
     check(
@@ -320,7 +297,9 @@ def case_fresh_install(
     )
     check(result.result_bc == 0, f"installer reported failure BC={result.result_bc}")
     assert_slot_discipline(result)
+    assert_two_phases(result)
     assert_write_descriptors(result)
+    assert_pages_released(result, "fresh install")
 
     creates = [c for c in result.named("OPEN") if c.de == O_WRONLY_CREATE_TRUNC]
     check(
@@ -328,10 +307,7 @@ def case_fresh_install(
         "creating OPEN must carry mode 0666 in BC",
     )
     created = {c.path for c in creates}
-    check(
-        created == {TEMP_NAME, REPLACE_NAME},
-        f"unexpected set of created files: {sorted(created)}",
-    )
+    check(created == {REPLACE_NAME}, f"unexpected set of created files: {sorted(created)}")
     for name in (LAUNCHER, DATA_NAME, MARKER):
         check(
             not any(
@@ -356,44 +332,18 @@ def case_fresh_install(
         "RENAME source must be the replace temporary",
     )
     seeks = [c for c in result.named("LSEEK") if (c.bc & 0xFF) == 2]
-    check(
-        len(seeks) >= 3,
-        "replace-temp verify must bind length with LSEEK_END",
-    )
+    check(len(seeks) >= 3, "replace-temp verify must bind length with LSEEK_END")
     assert_replace_verified_before_rename(result)
 
+    check(installed(result, LAUNCHER, launcher), "launcher payload was not restored")
+    check(installed(result, DATA_NAME, payload), "data payload was not restored")
     check(
-        result.file(TEMP_NAME) is None
-        or result.file(TEMP_NAME).name.startswith("(unlinked)"),
-        "the staging temporary survived a successful install",
-    )
-    installed = result.file(LAUNCHER)
-    check(
-        installed is not None and installed.data == launcher,
-        "launcher payload was not restored",
-    )
-    data = result.file(DATA_NAME)
-    check(data is not None and data.data == payload, "data payload was not restored")
-    marker = result.file(MARKER)
-    check(
-        marker is not None and marker.data == b"SPXV" + bytes(VERSION),
+        installed(result, MARKER, b"SPXV" + bytes(VERSION)),
         "version marker was not installed",
     )
     check(
-        all(f.committed for f in (installed, data, marker)),
+        all(live(result, name).committed for name in (LAUNCHER, DATA_NAME, MARKER)),
         "installed files were left uncommitted in the RAM layer",
-    )
-    # Two strict phases: the network source is closed before the first XFS write.
-    names = [c.name for c in result.calls]
-    first_write = names.index("WRITE")
-    remote = [
-        index
-        for index, call in enumerate(result.calls)
-        if call.slot == SOURCE_SLOT and call.name in ("OPEN", "READ")
-    ]
-    check(
-        max(remote) < first_write,
-        "the installer went back to the source slot after its first XFS write",
     )
     expected = spectrum_screen.installer_overlay(
         bytes(6912),
@@ -402,20 +352,39 @@ def case_fresh_install(
         progress=8,
         panel_width=IDENTITY_PANEL_WIDTH,
     )
-    for address in installer_panel_addresses(
-        "bottom", panel_width=IDENTITY_PANEL_WIDTH
-    ):
+    for address in installer_panel_addresses("bottom", panel_width=IDENTITY_PANEL_WIDTH):
         check(
             result.memory[address] == expected[address - 0x4000],
             f"runtime READY panel differs from preview at ${address:04X}",
         )
 
 
+def case_multi_block_install() -> None:
+    """Entries split into many small blocks expand and append in order."""
+    installer, package, launcher, payload = build_fixture(block_raw_max=24)
+    decoded = installer_package.decode_package(package)
+    check(
+        min(entry.block_count for entry in decoded[:2]) >= 5,
+        "multi-block fixture did not split its entries",
+    )
+    result = run(installer, [source(package)])
+    check(result.result_bc == 0, "multi-block install reported failure")
+    check(installed(result, LAUNCHER, launcher), "multi-block launcher differs")
+    check(installed(result, DATA_NAME, payload), "multi-block payload differs")
+    writes = [c for c in result.named("WRITE") if not c.failed]
+    check(
+        len(writes) >= sum(entry.block_count for entry in decoded),
+        "blocks were not written one expansion at a time",
+    )
+    assert_replace_verified_before_rename(result)
+    assert_pages_released(result, "multi-block install")
+
+
 def case_leftover_committed_replace_temp(
     installer: bytes, package: bytes, launcher: bytes, payload: bytes
 ) -> None:
     """Hardware UNLINK of leftover committed SPXI.TMP is EIO $03; truncate, skip CHMOD."""
-    result = run_installer(
+    result = run(
         installer,
         [
             MockFile(
@@ -423,12 +392,8 @@ def case_leftover_committed_replace_temp(
             ),
             source(package),
         ],
-        start_slot=SOURCE_SLOT,
     )
-    check(
-        result.result_bc == 0,
-        f"leftover committed SPXI.TMP reported BC={result.result_bc}",
-    )
+    check(result.result_bc == 0, f"leftover committed SPXI.TMP reported BC={result.result_bc}")
     unlinks = [
         call
         for call in result.named("UNLINK")
@@ -468,43 +433,40 @@ def case_leftover_committed_replace_temp(
         ),
         "leftover committed SPXI.TMP was CHMOD'd before the first successful RENAME",
     )
-    installed = result.file(LAUNCHER)
     check(
-        installed is not None and installed.data == launcher,
+        installed(result, LAUNCHER, launcher),
         "launcher payload was not restored over leftover SPXI.TMP",
     )
-    data = result.file(DATA_NAME)
-    check(data is not None and data.data == payload, "data payload was not restored")
-    marker = result.file(MARKER)
+    check(installed(result, DATA_NAME, payload), "data payload was not restored")
     check(
-        marker is not None and marker.data == b"SPXV" + bytes(VERSION),
+        installed(result, MARKER, b"SPXV" + bytes(VERSION)),
         "version marker was not installed",
     )
     check(
-        all(f.committed for f in (installed, data, marker)),
+        all(live(result, name).committed for name in (LAUNCHER, DATA_NAME, MARKER)),
         "installed files were left uncommitted in the RAM layer",
     )
-    leftover = result.file(REPLACE_NAME)
-    check(
-        leftover is None or leftover.name.startswith("(unlinked)"),
-        "leftover committed SPXI.TMP was not renamed away",
-    )
+    check(live(result, REPLACE_NAME) is None, "leftover SPXI.TMP was not renamed away")
 
 
-def case_already_current(
-    installer: bytes, package: bytes, launcher: bytes, payload: bytes
-) -> None:
-    files = [
+def current_files(package: bytes, launcher: bytes, payload: bytes) -> list[MockFile]:
+    return [
         source(package),
         MockFile(MARKER, 0, b"SPXV" + bytes(VERSION)),
         MockFile(LAUNCHER, 0, launcher),
         MockFile(DATA_NAME, 0, payload),
     ]
-    result = run_installer(installer, files, start_slot=SOURCE_SLOT)
+
+
+def case_already_current(
+    installer: bytes, package: bytes, launcher: bytes, payload: bytes
+) -> None:
+    result = run(installer, current_files(package, launcher, payload))
     check(result.result_bc == 0, "up-to-date run reported failure")
     check(not result.named("WRITE"), "up-to-date run wrote to XFS")
     check(not result.named("CHMOD"), "up-to-date run committed something")
     check(result.named("LSEEK"), "up-to-date verify must use LSEEK_END")
+    assert_pages_released(result, "up-to-date run")
 
 
 def case_newer_install_is_preserved(installer: bytes, package: bytes) -> None:
@@ -514,12 +476,13 @@ def case_newer_install_is_preserved(installer: bytes, package: bytes) -> None:
             MockFile(LAUNCHER, 0, b"newer launcher"),
             MockFile(DATA_NAME, 0, b"newer payload"),
         ]
-        result = run_installer(installer, [source(package), *local], start_slot=SOURCE_SLOT)
+        result = run(installer, [source(package), *local])
         check(result.result_bc == 0, "newer installation reported failure")
         for operation in ("WRITE", "CHMOD", "UNLINK", "RENAME"):
             check(not result.named(operation), f"newer installation invoked {operation}")
         for entry in local:
             check(result.file(entry.name).data == entry.data, "newer file was changed")
+        assert_pages_released(result, "newer installation")
 
 
 def case_marker_failures_preserve_install(installer: bytes, package: bytes) -> None:
@@ -529,12 +492,7 @@ def case_marker_failures_preserve_install(installer: bytes, package: bytes) -> N
         MockFile(DATA_NAME, 0, b"newer payload", capacity=0x200),
     ]
     for operation, occurrence in (("open", 2), ("read", 2), ("close", 2)):
-        result = run_installer(
-            installer,
-            [source(package), *local],
-            start_slot=SOURCE_SLOT,
-            faults={operation: occurrence},
-        )
+        result = run(installer, [source(package), *local], faults={operation: occurrence})
         check(result.result_bc == 1, f"marker {operation} failure reported success")
         for mutation in ("WRITE", "CHMOD", "UNLINK", "RENAME"):
             check(
@@ -546,11 +504,10 @@ def case_marker_failures_preserve_install(installer: bytes, package: bytes) -> N
                 result.file(entry.name).data == entry.data,
                 f"marker {operation} failure changed {entry.name}",
             )
+        assert_pages_released(result, f"marker {operation} failure")
 
     truncated = [MockFile(MARKER, 0, b"SPX", capacity=0x20), *local[1:]]
-    result = run_installer(
-        installer, [source(package), *truncated], start_slot=SOURCE_SLOT
-    )
+    result = run(installer, [source(package), *truncated])
     check(result.result_bc == 1, "truncated marker reported success")
     check(not result.named("WRITE"), "truncated marker reached installation writes")
 
@@ -558,15 +515,10 @@ def case_marker_failures_preserve_install(installer: bytes, package: bytes) -> N
 def case_interrupt_contract(
     installer: bytes, package: bytes, launcher: bytes, payload: bytes
 ) -> None:
-    files = [
-        source(package),
-        MockFile(MARKER, 0, b"SPXV" + bytes(VERSION)),
-        MockFile(LAUNCHER, 0, launcher),
-        MockFile(DATA_NAME, 0, payload),
-    ]
     for enabled in (False, True):
-        result = run_installer(
-            installer, files, start_slot=SOURCE_SLOT,
+        result = run(
+            installer,
+            current_files(package, launcher, payload),
             interrupts_enabled=enabled,
         )
         check(result.result_bc == 0, f"IFF={int(enabled)} run failed")
@@ -593,14 +545,9 @@ def case_single_entry_current() -> None:
         ),
         VERSION,
     )
-    installer = build_installer.assemble_installer(
-        build_installer._config_text(package, "bottom"),
-        build_installer._paths_text(PACKAGE_NAME, TEMP_NAME),
-    )
-    result = run_installer(
-        installer,
+    result = run(
+        assemble(package),
         [source(package), MockFile(MARKER, 0, b"SPXV" + bytes(VERSION))],
-        start_slot=SOURCE_SLOT,
     )
     check(result.result_bc == 0, "single-entry current package reported failure")
     check(
@@ -621,13 +568,9 @@ def case_current_marker_repairs_payload(
         ]
         if local_data is not None:
             files.append(MockFile(DATA_NAME, 0, local_data, capacity=0x200))
-        result = run_installer(installer, files, start_slot=SOURCE_SLOT)
+        result = run(installer, files)
         check(result.result_bc == 0, f"{label} payload repair reported failure")
-        repaired = result.file(DATA_NAME)
-        check(
-            repaired is not None and repaired.data == payload,
-            f"current marker hid a {label} payload",
-        )
+        check(installed(result, DATA_NAME, payload), f"current marker hid a {label} payload")
         check(result.named("WRITE"), f"{label} payload did not trigger repair")
 
 
@@ -639,25 +582,28 @@ def case_force_install(package: bytes, launcher: bytes, payload: bytes) -> None:
         MockFile(LAUNCHER, 0, launcher, capacity=0x200),
         MockFile(DATA_NAME, 0, payload, capacity=0x200),
     ]
-    result = run_installer(installer, files, start_slot=SOURCE_SLOT)
+    result = run(installer, files)
     check(result.result_bc == 0, "forced development install reported failure")
     check(result.named("WRITE"), "forced development install skipped the transaction")
-    check(result.file(DATA_NAME).data == payload, "forced install changed the payload")
+    check(installed(result, DATA_NAME, payload), "forced install changed the payload")
+
+
+def stale_files(package: bytes) -> list[MockFile]:
+    return [
+        source(package),
+        MockFile(MARKER, 0, b"SPXV" + bytes(VERSION), capacity=0x0020),
+        MockFile(LAUNCHER, 0, b"stale", capacity=0x0200),
+        MockFile(DATA_NAME, 0, b"stale", capacity=0x0200),
+    ]
 
 
 def case_update_in_place(
     installer: bytes, package: bytes, launcher: bytes, payload: bytes
 ) -> None:
-    files = [
-        source(package),
-        # Development rebuilds can change TAP/OVL offsets without changing the
-        # product version. The immutable-file check must still refresh them.
-        MockFile(MARKER, 0, b"SPXV" + bytes(VERSION), capacity=0x0020),
-        MockFile(LAUNCHER, 0, b"stale", capacity=0x0200),
-        MockFile(DATA_NAME, 0, b"stale", capacity=0x0200),
-        MockFile("APP.CFG", 0, b"config state"),
-    ]
-    result = run_installer(installer, files, start_slot=SOURCE_SLOT)
+    # Development rebuilds can change TAP/OVL offsets without changing the
+    # product version. The immutable-file check must still refresh them.
+    files = [*stale_files(package), MockFile("APP.CFG", 0, b"config state")]
+    result = run(installer, files)
     check(result.result_bc == 0, "update run reported failure")
     assert_write_descriptors(result)
     assert_replace_verified_before_rename(result)
@@ -683,33 +629,27 @@ def case_update_in_place(
         preserved is not None and preserved.data == b"config state",
         "the update touched unrelated mutable state",
     )
-    check(result.file(DATA_NAME).data == payload, "update did not refresh the payload")
+    check(installed(result, DATA_NAME, payload), "update did not refresh the payload")
+    check(installed(result, LAUNCHER, launcher), "update did not refresh the launcher")
+    assert_pages_released(result, "update")
 
 
 def case_silent_write_corruption_stops_before_marker(
-    installer: bytes, package: bytes, launcher: bytes, payload: bytes
+    installer: bytes, package: bytes
 ) -> None:
     def write_paths(result) -> list[str]:
-        live: dict[int, str] = {}
+        live_paths: dict[int, str] = {}
         paths: list[str] = []
         for call in result.calls:
             if call.name == "OPEN" and not call.failed:
-                live[call.out_a] = call.path
+                live_paths[call.out_a] = call.path
             elif call.name == "WRITE":
-                paths.append(live.get(call.a, ""))
+                paths.append(live_paths.get(call.a, ""))
             elif call.name == "VCLOSE":
-                live.pop(call.a, None)
+                live_paths.pop(call.a, None)
         return paths
 
-    def stale_files() -> list[MockFile]:
-        return [
-            source(package),
-            MockFile(MARKER, 0, b"SPXV" + bytes(VERSION), capacity=0x0020),
-            MockFile(LAUNCHER, 0, b"stale", capacity=0x0200),
-            MockFile(DATA_NAME, 0, b"stale", capacity=0x0200),
-        ]
-
-    control = run_installer(installer, stale_files(), start_slot=SOURCE_SLOT)
+    control = run(installer, stale_files(package))
     replace_writes = [
         index
         for index, path in enumerate(write_paths(control), 1)
@@ -719,388 +659,175 @@ def case_silent_write_corruption_stops_before_marker(
         len(replace_writes) == 3,
         f"control run did not isolate replace-temp writes: {replace_writes}",
     )
-    data_writes = [replace_writes[1]]
-
-    result = run_installer(
-        installer,
-        stale_files(),
-        start_slot=SOURCE_SLOT,
-        faults={"corrupt": data_writes[0]},
-    )
+    result = run(installer, stale_files(package), faults={"corrupt": replace_writes[1]})
     check(result.result_bc == 1, "silently corrupted final bytes were accepted")
     check(
         len([c for c in result.named("RENAME") if not c.failed]) == 1,
         "a corrupt replace temporary was renamed over the destination",
     )
-    installed = result.file(DATA_NAME)
     check(
-        installed is not None and installed.data == b"stale",
+        installed(result, DATA_NAME, b"stale"),
         "OLD destination was replaced before the corrupt temporary was rejected",
     )
+    assert_pages_released(result, "corrupt replace temporary")
 
 
 def case_rename_failure_keeps_destination(installer: bytes, package: bytes) -> None:
-    files = [
-        source(package),
-        MockFile(MARKER, 0, b"SPXV" + bytes(VERSION), capacity=0x20),
-        MockFile(LAUNCHER, 0, b"stale", capacity=0x0200),
-        MockFile(DATA_NAME, 0, b"stale", capacity=0x0200),
-    ]
-    result = run_installer(
-        installer, files, start_slot=SOURCE_SLOT, faults={"rename": 1}
-    )
+    result = run(installer, stale_files(package), faults={"rename": 1})
     check(result.result_bc == 1, "a failed RENAME must fail the installer")
+    check(installed(result, LAUNCHER, b"stale"), "failed RENAME replaced OLD")
+    leftover = live(result, REPLACE_NAME)
     check(
-        result.file(LAUNCHER) is not None and result.file(LAUNCHER).data == b"stale",
-        "failed RENAME replaced OLD",
-    )
-    leftover = result.file(REPLACE_NAME)
-    check(
-        leftover is not None and leftover.name == REPLACE_NAME and leftover.committed,
+        leftover is not None and leftover.committed,
         "cleanup UNLINK of committed replace temp must leave flash leftover",
     )
+    assert_pages_released(result, "failed RENAME")
 
 
 def case_short_write_is_completed(
-    installer: bytes, package: bytes, launcher: bytes, payload: bytes
+    installer: bytes, package: bytes, payload: bytes
 ) -> None:
-    result = run_installer(
-        installer, [source(package)], start_slot=SOURCE_SLOT, faults={"short": 1}
-    )
+    result = run(installer, [source(package)], faults={"short": 1})
     check(result.result_bc == 0, "a short WRITE must be completed by write_exact")
     shorts = [
-        c
-        for c in result.named("WRITE")
-        if not c.failed and c.out_bc and c.out_bc < c.bc
+        c for c in result.named("WRITE") if not c.failed and c.out_bc and c.out_bc < c.bc
     ]
     check(shorts, "short-write fault was not exercised")
-    check(
-        result.file(DATA_NAME) is not None and result.file(DATA_NAME).data == payload,
-        "short WRITE left an incomplete destination",
-    )
+    check(installed(result, DATA_NAME, payload), "short WRITE left an incomplete destination")
 
 
 def case_write_failure(installer: bytes, package: bytes) -> None:
-    result = run_installer(
-        installer, [source(package)], start_slot=SOURCE_SLOT, faults={"write": 1}
-    )
+    result = run(installer, [source(package)], faults={"write": 1})
     assert_write_descriptors(result)
     check(result.result_bc == 1, "a failed write must fail the installer")
-    check(
-        result.file(TEMP_NAME) is None
-        or result.file(TEMP_NAME).name.startswith("(unlinked)"),
-        "a failed write left the staging temporary behind",
-    )
+    check(live(result, REPLACE_NAME) is None, "a failed write left the replace temporary")
+    for name in (LAUNCHER, DATA_NAME, MARKER):
+        check(live(result, name) is None, f"{name} was published after a failed write")
+    assert_pages_released(result, "failed write")
 
 
 def case_read_failure(installer: bytes, package: bytes) -> None:
-    result = run_installer(
-        installer, [source(package)], start_slot=SOURCE_SLOT, faults={"read": 1}
-    )
+    result = run(installer, [source(package)], faults={"read": 1})
     check(result.result_bc == 1, "failed package read reported success")
     check(not result.named("WRITE"), "failed package read mutated XFS")
+    assert_pages_released(result, "failed package read")
+
+
+def case_truncated_package(installer: bytes, package: bytes) -> None:
+    result = run(installer, [source(package[:-1])])
+    check(result.result_bc == 1, "a truncated package reported success")
+    check(
+        not [c for c in result.calls if c.slot == 0 and c.name != "SETMOUNTPOINT"],
+        "a truncated package reached the local mount",
+    )
+    assert_pages_released(result, "truncated package")
 
 
 def case_replace_unlink_failure_stops_install(installer: bytes, package: bytes) -> None:
-    result = run_installer(
-        installer, [source(package)], start_slot=SOURCE_SLOT, faults={"unlink": 1}
-    )
+    result = run(installer, [source(package)], faults={"unlink": 1})
     check(result.result_bc == 1, "a failed leftover UNLINK must fail the installer")
     unlinks = result.named("UNLINK")
     check(
         unlinks and unlinks[0].failed and unlinks[0].path == REPLACE_NAME,
-        "store_target leftover UNLINK fault was not exercised",
+        "leftover UNLINK fault was not exercised",
     )
     check(
         not any(c.name == "RENAME" and not c.failed for c in result.calls),
         "a failed leftover UNLINK still renamed over the destination",
     )
     for name in (LAUNCHER, DATA_NAME, MARKER):
-        entry = result.file(name)
-        check(
-            entry is None or entry.name.startswith("(unlinked)"),
-            f"{name} was published after leftover UNLINK failed",
-        )
+        check(live(result, name) is None, f"{name} was published after UNLINK failed")
 
 
 def case_rollback_unlink_failure(installer: bytes, package: bytes) -> None:
-    result = run_installer(
-        installer,
-        [source(package)],
-        start_slot=SOURCE_SLOT,
-        faults={"write": 1, "unlink": 1},
-    )
+    result = run(installer, [source(package)], faults={"write": 1, "unlink": 2})
     check(result.result_bc == 1, "failed rollback unlink reported success")
     unlinks = result.named("UNLINK")
     check(
-        len(unlinks) == 1 and unlinks[0].failed,
-        "rollback unlink fault was not exercised",
+        len(unlinks) == 2 and unlinks[0].result == 0x02,
+        "the leftover probe (ENOENT) did not precede the rollback",
     )
-    residue = result.file(TEMP_NAME)
+    check(unlinks[-1].failed, "rollback unlink fault was not exercised")
+    residue = live(result, REPLACE_NAME)
     check(
         residue is not None and not residue.committed,
         "mock did not retain the expected uncommitted rollback residue",
     )
+    assert_pages_released(result, "failed rollback")
 
 
 def case_commit_failure(installer: bytes, package: bytes) -> None:
-    result = run_installer(
-        installer, [source(package)], start_slot=SOURCE_SLOT, faults={"chmod": 1}
-    )
+    result = run(installer, [source(package)], faults={"chmod": 1})
     check(result.result_bc == 1, "a failed commit must fail the installer")
     for name in (LAUNCHER, DATA_NAME, MARKER):
-        entry = result.file(name)
         check(
-            entry is None or entry.name.startswith("(unlinked)"),
+            live(result, name) is None,
             f"{name} was published although commit of the replace temporary failed",
         )
-    leftover = result.file(REPLACE_NAME) or result.file(f"(unlinked){REPLACE_NAME}")
-    check(
-        leftover is None or leftover.name.startswith("(unlinked)"),
-        "a failed commit left the replace temporary behind",
-    )
+    check(live(result, REPLACE_NAME) is None, "a failed commit left the replace temporary")
 
 
 def case_late_commit_failure_has_no_current_marker(
     installer: bytes, package: bytes
 ) -> None:
-    result = run_installer(
-        installer, [source(package)], start_slot=SOURCE_SLOT, faults={"chmod": 2}
-    )
+    result = run(installer, [source(package)], faults={"chmod": 2})
     check(result.result_bc == 1, "a later entry commit failure must fail the installer")
-    launcher = result.file(LAUNCHER)
+    launcher = live(result, LAUNCHER)
     check(
         launcher is not None and launcher.committed,
         "the harness did not reach a later entry after committing the launcher",
     )
-    marker = result.file(MARKER)
     check(
-        marker is None or marker.name.startswith("(unlinked)"),
+        live(result, MARKER) is None,
         "a partial installation published its current-version marker",
     )
 
 
-def case_resource_mount(installer: bytes, package: bytes) -> None:
+def case_resource_mount(installer: bytes, package: bytes, payload: bytes) -> None:
     """Load Resource URL may select a source other than the Index's slot 2."""
     for slot in (1, 2, 3):
-        result = run_installer(
-            installer, [MockFile(PACKAGE_NAME, slot, package)],
-            start_slot=slot, mounted=(0, slot),
+        result = run(
+            installer, [source(package, slot)], start_slot=slot, mounted=(0, slot)
         )
-        check(
-            result.result_bc == 0,
-            f"installer failed when the resource slot was {slot}",
-        )
+        check(result.result_bc == 0, f"installer failed when the resource slot was {slot}")
         opened = result.first("OPEN")
         check(
             opened is not None and opened.slot == slot and not opened.failed,
             f"package OPEN ran on slot {opened.slot if opened else None}",
         )
         check(
-            all(call.slot == 0 for call in result.calls
-                if call.name in ("WRITE", "CHMOD", "RENAME", "UNLINK")),
+            all(
+                call.slot == 0
+                for call in result.calls
+                if call.name in ("WRITE", "CHMOD", "RENAME", "UNLINK")
+            ),
             "installer mutated the resource mount",
         )
-        check(result.file(DATA_NAME) is not None, "local payload missing")
+        assert_two_phases(result, slot)
+        check(installed(result, DATA_NAME, payload), "local payload missing")
 
 
-def installer_panel_addresses(
-    placement, panel_width=spectrum_screen.INSTALLER_PANEL_WIDTH
-):
-    panel = set()
-    panel_row = spectrum_screen.installer_panel_row(placement)
-    panel_x = spectrum_screen.installer_panel_x(panel_width)
-    for row in (panel_row, panel_row + 1):
-        panel.update(
-            range(
-                0x5800 + row * 32 + panel_x,
-                0x5800 + row * 32 + panel_x + panel_width,
-            )
-        )
-        for y in range(row * 8, row * 8 + 8):
-            first = 0x4000 + spectrum_screen._bitmap_offset(
-                y, panel_x
-            )
-            panel.update(range(first, first + panel_width))
-    return panel
-
-
-def case_paged_staging_round_trip():
-    """SRAM reservation preserves a non-Index mount; missing payload needs repair."""
-
-    installer, package, _entries, screen = build_paged_fixture()
-    result = run_installer(
-        installer,
-        paged_files(package, VERSION, source_slot=3),
-        start_slot=3,
-        mounted=(0, 3),
-        initial_screen=screen,
-        faults={"write": 1},
-        paging=True,
-    )
-    check(result.result_bc == 1, "missing paged payload was accepted as current")
-    assert_pages_released(result, "paged staging")
+def rejected_before_local_calls(result, label: str) -> None:
+    check(result.result_bc == 1, f"runtime accepted {label}")
     check(
-        result.phase_fault == 0,
-        "the installer returned to the source slot after its first XFS write",
+        not [c for c in result.calls if c.slot == 0 and c.name != "SETMOUNTPOINT"],
+        f"{label} reached the local mount",
     )
-    check(
-        len(result.mapped_pages) == 2 and len(set(result.mapped_pages)) == 2,
-        f"staging did not use two distinct cartridge pages: {result.mapped_pages}",
-    )
-    # The displaced prefix must come back out of cartridge SRAM byte for byte:
-    # the installer validated the SPXI header from it, and it is still in RAM.
-    buffer = installer_package.COPY_BUFFER
-    check(
-        result.memory[buffer : buffer + 1024] == package[:1024],
-        "the displaced staging prefix was not restored byte for byte",
-    )
-    temp = result.file(f"(unlinked){PAGED_TEMP}")
-    check(
-        temp is not None,
-        "missing paged payload did not enter the repair transaction",
-    )
-    assert_paged_screen(result, screen, "paged staging")
-    return len(package)
-
-
-def case_three_page_staging_round_trip():
-    """A package beyond two-page capacity maps and releases a third page."""
-
-    installer, package, _entries, screen = build_paged_fixture(
-        THREE_PAGE_PACKAGE_SIZE
-    )
-    result = run_installer(
-        installer,
-        paged_files(package, VERSION, tail_address=0x4000),
-        start_slot=SOURCE_SLOT,
-        initial_screen=screen,
-        faults={"write": 1},
-        paging=True,
-    )
-    check(result.result_bc == 1, "missing three-page payload was accepted as current")
-    assert_pages_released(result, "three-page staging")
-    check(
-        result.phase_fault == 0,
-        "three-page staging returned to the source slot after its first XFS write",
-    )
-    check(
-        len(result.mapped_pages) == 3 and len(set(result.mapped_pages)) == 3,
-        f"staging did not use three distinct cartridge pages: {result.mapped_pages}",
-    )
-    buffer = installer_package.COPY_BUFFER
-    check(
-        result.memory[buffer : buffer + 1024] == package[:1024],
-        "three-page staging prefix was not restored byte for byte",
-    )
-    return len(package)
-
-
-def case_paged_cache_writes_exact_temp():
-    """The cached temp must be the package, byte for byte, through SRAM.
-
-    A stale marker drives the second half of the staging path: the retained
-    tail is bounced back out of cartridge SRAM and written to XFS. The mock
-    records the exact stream. The fourth OPEN is the install phase reopening
-    the temp; faulting it stops the run there, because the 64K test image has
-    no room to serve 41 KiB of temp reads once the staging buffer is reused.
-    """
-
-    installer, package, _entries, screen = build_paged_fixture()
-    result = run_installer(
-        installer,
-        paged_files(package, OLDER),
-        start_slot=SOURCE_SLOT,
-        initial_screen=screen,
-        faults={"open": 4},
-        paging=True,
-    )
-    temp = result.file(PAGED_TEMP) or result.file(f"(unlinked){PAGED_TEMP}")
-    check(temp is not None, "the temporary package is missing from the mock")
-    check(
-        temp.written == len(package) and temp.crc == crc16(package),
-        f"cached temp stream was {temp.written} bytes crc ${temp.crc:04X}, "
-        f"wanted {len(package)} bytes crc ${crc16(package):04X}",
-    )
-    check(result.result_bc == 1, "the injected install failure was not reported")
-    assert_pages_released(result, "failed paged install")
-    check(
-        result.phase_fault == 0,
-        "the installer returned to the source slot after its first XFS write",
-    )
-    check(
-        result.file(f"(unlinked){PAGED_TEMP}") is not None,
-        "a failed paged install left its temporary package behind",
-    )
-    assert_paged_screen(result, screen, "failed paged install")
-
-
-def case_paged_failure_releases_pages():
-    """A mid-staging read failure must still hand every page back."""
-
-    installer, package, _entries, screen = build_paged_fixture()
-    result = run_installer(
-        installer,
-        paged_files(package, OLDER),
-        start_slot=SOURCE_SLOT,
-        initial_screen=screen,
-        faults={"read": 8},
-        paging=True,
-    )
-    check(result.result_bc == 1, "a failed paged fetch reported success")
-    assert_pages_released(result, "failed paged fetch")
-    check(not result.named("WRITE"), "a failed paged fetch mutated XFS")
-
-
-def case_primary_boundary_does_not_enter_screen_staging() -> None:
-    """Exactly $9400 bytes end at $FFFF; only larger packages may spill."""
-    package = bytes(installer_package.PRIMARY_PACKAGE_SIZE)
-    installer = build_installer.assemble_installer(
-        build_installer._config_text(package, "bottom"),
-        build_installer._paths_text(PACKAGE_NAME, TEMP_NAME),
-    )
-    result = run_installer(
-        installer,
-        [
-            MockFile(
-                PACKAGE_NAME,
-                SOURCE_SLOT,
-                package,
-                address=installer_package.copy_buffer_for_package(len(package)),
-            )
-        ],
-        start_slot=SOURCE_SLOT,
-    )
-    check(result.result_bc == 1, "invalid boundary package was accepted")
-    reads = [call for call in result.named("READ") if call.slot == SOURCE_SLOT]
-    check(sum(call.bc for call in reads) == len(package), "boundary read was short")
-    check(
-        not any(
-            call.de < installer_package.copy_buffer_for_package(len(package))
-            for call in reads
-        ),
-        "exact primary boundary incorrectly entered screen staging",
-    )
-    check(not result.named("WRITE"), "invalid boundary package mutated XFS")
+    assert_pages_released(result, label)
 
 
 def case_runtime_rejects_launcher_cardinality(package: bytes) -> None:
     for label, record, flags in (
-        ("missing", 0, 0),
-        ("duplicate", 1, installer_package.FLAG_LAUNCHER),
+        ("missing launcher", 0, 0),
+        ("duplicate launcher", 1, installer_package.FLAG_LAUNCHER),
     ):
         corrupt = bytearray(package)
         corrupt[
             installer_package.HEADER_SIZE + record * installer_package.ENTRY_SIZE + 14
         ] = flags
         candidate = bytes(corrupt)
-        installer = build_installer.assemble_installer(
-            build_installer._config_text(candidate, "bottom"),
-            build_installer._paths_text(PACKAGE_NAME, TEMP_NAME),
-        )
-        result = run_installer(installer, [source(candidate)], start_slot=SOURCE_SLOT)
-        check(result.result_bc == 1, f"runtime accepted {label} launcher")
-        check(not result.named("WRITE"), f"{label} launcher mutated XFS")
+        result = run(assemble(candidate), [source(candidate)])
+        rejected_before_local_calls(result, label)
 
 
 def case_runtime_reserves_only_exact_boot_name(package: bytes) -> None:
@@ -1111,37 +838,496 @@ def case_runtime_reserves_only_exact_boot_name(package: bytes) -> None:
         ("BOOT.ZX", False),
         ("SPXI.TMP", False),
         ("spxi.tmp", False),
-        (TEMP_NAME, False),
         ("A.ZX", True),
         ("1GAME", True),
         ("BOOT.ZXY", True),
         ("SPXI.TMX", True),
+        ("DEMO.$$$", True),
     ):
         candidate = bytearray(package)
         encoded = name.encode("ascii")
         candidate[length_offset] = len(encoded)
         candidate[name_offset : name_offset + 16] = encoded.ljust(16, b"\0")
         candidate = bytes(candidate)
-        installer = build_installer.assemble_installer(
-            build_installer._config_text(candidate, "bottom"),
-            build_installer._paths_text(PACKAGE_NAME, TEMP_NAME),
-        )
-        result = run_installer(installer, [source(candidate)], start_slot=SOURCE_SLOT)
+        result = run(assemble(candidate), [source(candidate)])
         if accepted:
             check(result.result_bc == 0, f"runtime rejected legal name {name}")
-            installed = result.file(name)
-            check(
-                installed is not None and not installed.name.startswith("(unlinked)"),
-                f"runtime did not install legal name {name}",
-            )
+            check(live(result, name) is not None, f"runtime did not install legal name {name}")
         else:
-            check(result.result_bc == 1, f"runtime accepted reserved name {name}")
-            check(not result.named("WRITE"), f"reserved name {name} mutated XFS")
+            rejected_before_local_calls(result, f"reserved name {name}")
+
+
+def case_runtime_rejects_malformed_layout(package: bytes) -> None:
+    """Every structural defect is caught in SRAM, before the first XFS call."""
+    header = installer_package.HEADER_SIZE
+    entry = installer_package.ENTRY_SIZE
+    first_block = header + 3 * entry
+    capacity = installer_package.BLOCK_CAPACITY
+
+    def patched(offset: int, value: bytes) -> bytes:
+        candidate = bytearray(package)
+        candidate[offset : offset + len(value)] = value
+        return bytes(candidate)
+
+    raw = int.from_bytes(package[first_block : first_block + 2], "little")
+    second = header + entry
+    third = second + entry
+    swapped = bytearray(package)
+    swapped[second:third], swapped[third : third + entry] = (
+        package[third : third + entry],
+        package[second:third],
+    )
+    cases = (
+        ("bad magic", b"X" + package[1:]),
+        ("format 1", patched(4, b"\x01")),
+        ("path separator in a name", patched(header + 16, b"/")),
+        ("second version marker", patched(second + 14, bytes((installer_package.FLAG_VERSION,)))),
+        ("non-final version marker", bytes(swapped)),
+        ("reserved record bytes", patched(header + 10, b"\x01")),
+        ("zero raw size", patched(header + 4, bytes(3))),
+        ("zero blocks", patched(header + 7, b"\0")),
+        ("extra block", patched(header + 7, b"\x02")),
+        ("raw size beyond blocks", patched(header + 4, (raw + 1).to_bytes(3, "little"))),
+        ("zero block raw", patched(first_block, bytes(2))),
+        ("zero block packed", patched(first_block + 2, bytes(2))),
+        ("delta beyond window", patched(first_block + 4, (capacity - raw + 1).to_bytes(2, "little"))),
+        ("packed beyond window", patched(first_block + 2, (capacity + 1).to_bytes(2, "little"))),
+        ("trailing bytes", package + b"\0"),
+    )
+    for label, candidate in cases:
+        result = run(assemble(candidate), [source(candidate)])
+        rejected_before_local_calls(result, label)
+    # The in-place bound is inclusive: raw + delta may fill the window exactly.
+    exact = patched(first_block + 4, (capacity - raw).to_bytes(2, "little"))
+    result = run(assemble(exact), [source(exact)])
+    check(result.result_bc == 0, "a block that exactly fills the output window was rejected")
+
+
+def case_crc_mismatch_rejected(installer: bytes, package: bytes) -> None:
+    corrupt = bytearray(package)
+    corrupt[-1] ^= 0x01
+    result = run(installer, [source(bytes(corrupt))])
+    rejected_before_local_calls(result, "a package that fails its CRC")
+
+
+def case_staged_bytes_are_checked(installer: bytes, package: bytes) -> None:
+    """The package CRC is taken from SRAM, so a page that loses a byte is
+    caught before the first XFS call instead of midway through the install."""
+    result = run(installer, [source(package)], faults={"sram": 1})
+    rejected_before_local_calls(result, "SRAM that dropped a byte")
+    large, _ = large_fixture(0x53505849, (15_000, 14_500, 3_000))
+    result = run(assemble(large), [source(large)], faults={"sram": 5})
+    rejected_before_local_calls(result, "a multi-page package that lost a byte")
+
+
+def case_sram_exhaustion(package: bytes) -> None:
+    """With too few free cartridge pages the installer stops before the network."""
+    pages = installer_package.sram_pages(len(package))
+    installer = assemble(package)
+    result = run(
+        installer,
+        [source(package)],
+        foreign_pages=installer_package.SRAM_MAX_PAGES - pages + 1,
+    )
+    check(result.result_bc == 1, "SRAM exhaustion reported success")
+    check(not result.named("READ"), "SRAM exhaustion read the package")
+    check(
+        [c.name for c in result.calls if c.name in ("OPEN", "VCLOSE")] == ["OPEN", "VCLOSE"],
+        "SRAM exhaustion did not close the opened package",
+    )
+    check(
+        not [c for c in result.calls if c.slot == 0 and c.name != "SETMOUNTPOINT"],
+        "SRAM exhaustion reached the local mount",
+    )
+    assert_pages_released(result, "SRAM exhaustion")
+    exact = run(
+        installer,
+        [source(package)],
+        foreign_pages=installer_package.SRAM_MAX_PAGES - pages,
+    )
+    check(exact.result_bc == 0, "the installer failed with exactly enough free pages")
+    assert_pages_released(exact, "exactly enough pages")
+
+
+def large_fixture(seed: int, sizes: tuple[int, ...]):
+    launcher = build_installer.build_local_launcher(STEM, "DEMO.tap")
+    entries = [
+        installer_package.InputEntry(
+            "LOAD", LAUNCHER, launcher, installer_package.FLAG_LAUNCHER
+        )
+    ]
+    payloads = {LAUNCHER: launcher}
+    for index, size in enumerate(sizes):
+        name = f"{STEM}.D{index}"
+        data = random.Random(seed + index).randbytes(size)
+        payloads[name] = data
+        entries.append(installer_package.InputEntry("DATA", name, data))
+    entries.append(
+        installer_package.InputEntry(
+            "VERS", MARKER, b"SPXV" + bytes(VERSION), installer_package.FLAG_VERSION
+        )
+    )
+    payloads[MARKER] = b"SPXV" + bytes(VERSION)
+    package, _ = installer_package.build_package(entries, VERSION)
+    return package, payloads
+
+
+def case_multi_page_staging_round_trip() -> int:
+    """An incompressible package spread over many SRAM pages installs whole."""
+    package, payloads = large_fixture(0x53505849, (15_000, 14_500, 3_000))
+    pages = installer_package.sram_pages(len(package))
+    check(pages >= 8, f"multi-page fixture stages in only {pages} pages")
+    screen = bytes((offset * 7 + 29) & 0xFF for offset in range(6912))
+    result = run(assemble(package), [source(package)], initial_screen=screen)
+    check(result.result_bc == 0, "multi-page install reported failure")
+    for name, data in payloads.items():
+        check(installed(result, name, data), f"multi-page install corrupted {name}")
+    assert_two_phases(result)
+    assert_pages_released(result, "multi-page install")
+    assert_screen_kept(result, screen, "multi-page install")
+
+    failed = run(assemble(package), [source(package)], faults={"read": 8})
+    check(failed.result_bc == 1, "a failed multi-page fetch reported success")
+    check(not failed.named("WRITE"), "a failed multi-page fetch mutated XFS")
+    assert_pages_released(failed, "failed multi-page fetch")
+    return len(package)
+
+
+def case_entry_larger_than_ram() -> int:
+    """A 24-bit entry larger than 64K expands in several blocks and verifies."""
+    launcher = build_installer.build_local_launcher(STEM, "DEMO.tap")
+    big = bytes((index * 7 + (index >> 9)) & 0xFF for index in range(70_000))
+    entries = (
+        installer_package.InputEntry(
+            "LOAD", LAUNCHER, launcher, installer_package.FLAG_LAUNCHER
+        ),
+        installer_package.InputEntry("DATA", f"{STEM}.OVL", big),
+        installer_package.InputEntry(
+            "VERS", MARKER, b"SPXV" + bytes(VERSION), installer_package.FLAG_VERSION
+        ),
+    )
+    package, packed = installer_package.build_package(entries, VERSION)
+    check(len(packed[1].blocks) == 3, "the large entry did not split into three blocks")
+    result = run(assemble(package), [source(package)])
+    check(result.result_bc == 0, "the large-entry install reported failure")
+    check(installed(result, f"{STEM}.OVL", big), "the 70,000-byte entry differs")
+    check(installed(result, LAUNCHER, launcher), "the launcher differs")
+    seeks = [
+        c for c in result.named("LSEEK") if (c.bc & 0xFF) == 2 and not c.failed
+    ]
+    check(seeks, "the large entry was not size-checked with LSEEK_END")
+    assert_pages_released(result, "large-entry install")
+    return len(big)
+
+
+SRAM_SELFTEST = r"""
+; Host-only self-test composed with the real installer modules. It drives the
+; staging primitives across every reserved page and the 64K boundary; BC = 0
+; on success, otherwise the failing stage.
+SECTION code_user
+defc ST_BUFFER = OUT_BASE
+defc ST_CHECK = OUT_BASE + $0800
+defc ST_END3 = INSTALL_PACKAGE_SIZE - 3
+defc ST_END10 = INSTALL_PACKAGE_SIZE - 10
+
+sram_selftest:
+    push ix
+    push iy
+    ld a,1
+    ld (st_stage),a
+    call sram_reserve
+    jp c,st_fail
+    ld a,2
+    ld (st_stage),a
+    ld hl,0
+    call sram_seek
+    ld hl,0
+    ld (st_step),hl
+st_write_loop:
+    call st_chunk
+    jr z,st_write_done
+    push bc
+    ld hl,ST_BUFFER
+    call st_fill
+    pop bc
+    ld hl,ST_BUFFER
+    call sram_write
+    jp c,st_fail
+    jr st_write_loop
+st_write_done:
+    ld a,3
+    ld (st_stage),a
+    ld hl,0
+    call sram_seek
+    ld hl,$0123
+    ld (st_step),hl
+st_read_loop:
+    call st_chunk
+    jr z,st_read_done
+    push bc
+    ld hl,ST_CHECK
+    call st_fill
+    pop bc
+    push bc
+    ld hl,ST_BUFFER
+    call sram_read
+    pop bc
+    jp c,st_fail
+    ld hl,ST_BUFFER
+    ld de,ST_CHECK
+st_compare:
+    ld a,(de)
+    cp (hl)
+    jp nz,st_fail
+    inc hl
+    inc de
+    dec bc
+    ld a,b
+    or c
+    jr nz,st_compare
+    jr st_read_loop
+st_read_done:
+    ld a,4
+    ld (st_stage),a
+    ld hl,0
+    call sram_seek
+st_skip_loop:
+    ld bc,$1FF7
+    call sram_check
+    jr c,st_skip_done
+    ld bc,$1FF7
+    call sram_skip
+    jp c,st_fail
+    call sram_check_one
+    jr c,st_skip_done
+    ld bc,1
+    ld hl,ST_CHECK
+    call st_fill
+    ld bc,1
+    ld hl,ST_BUFFER
+    call sram_read
+    jp c,st_fail
+    ld a,(ST_BUFFER)
+    ld hl,ST_CHECK
+    cp (hl)
+    jp nz,st_fail
+    jr st_skip_loop
+st_skip_done:
+    ld a,5
+    ld (st_stage),a
+    ld hl,ST_END3 & $FFFF
+    ld a,ST_END3 >> 16
+    call st_seek24
+    ld bc,4
+    call sram_check
+    jp nc,st_fail
+    cp $FE
+    jp nz,st_fail
+    ld bc,3
+    call sram_check
+    jp c,st_fail
+    ld bc,3
+    ld hl,ST_CHECK
+    call st_fill
+    ld bc,3
+    ld hl,ST_BUFFER
+    call sram_read
+    jp c,st_fail
+    ld hl,ST_BUFFER
+    ld de,ST_CHECK
+    ld b,3
+st_tail_compare:
+    ld a,(de)
+    cp (hl)
+    jp nz,st_fail
+    inc hl
+    inc de
+    djnz st_tail_compare
+    ld bc,1
+    call sram_skip
+    jp nc,st_fail
+    ld a,6
+    ld (st_stage),a
+    ld hl,100
+    call sram_seek
+    call fetch_request
+    jp z,st_fail
+    ld de,IO_CHUNK
+    or a
+    sbc hl,de
+    jp nz,st_fail
+    ld hl,ST_END10 & $FFFF
+    ld a,ST_END10 >> 16
+    call st_seek24
+    call fetch_request
+    jp z,st_fail
+    ld de,10
+    or a
+    sbc hl,de
+    jp nz,st_fail
+    ld hl,INSTALL_PACKAGE_SIZE & $FFFF
+    ld a,INSTALL_PACKAGE_SIZE >> 16
+    call st_seek24
+    call fetch_request
+    jp nz,st_fail
+    call sram_release
+    ld bc,0
+    ld hl,0
+    pop iy
+    pop ix
+    ret
+st_fail:
+    call sram_release
+    ld a,(st_stage)
+    ld c,a
+    ld b,0
+    ld h,b
+    ld l,c
+    pop iy
+    pop ix
+    ret
+
+sram_check_one:
+    ld bc,1
+    jp sram_check
+
+st_seek24:
+    ld (sram_pos),hl
+    ld (sram_pos+2),a
+    ret
+
+; BC = next chunk, at most the bytes left; Z when none are left.
+st_chunk:
+    call fetch_request
+    ret z
+    push hl
+    ld hl,(st_step)
+    ld de,97
+    add hl,de
+    ld (st_step),hl
+    ld a,h
+    and 3
+    ld h,a
+    inc hl
+    pop de
+    push hl
+    or a
+    sbc hl,de
+    pop hl
+    jr c,st_chunk_ready
+    ex de,hl
+st_chunk_ready:
+    ld b,h
+    ld c,l
+    ld a,1
+    or a
+    ret
+
+; HL = buffer, BC = count: the pattern byte of each package offset from
+; sram_pos on. Every byte depends on the offset's page bits.
+st_fill:
+    push hl
+    ld hl,(sram_pos)
+    ld (st_gen),hl
+    ld a,(sram_pos+2)
+    ld (st_gen+2),a
+    pop hl
+st_fill_loop:
+    ld a,b
+    or c
+    ret z
+    ld a,(st_gen+1)
+    ld e,a
+    add a,a
+    add a,e
+    ld e,a
+    ld a,(st_gen+2)
+    rlca
+    rlca
+    rlca
+    xor e
+    ld e,a
+    ld a,(st_gen)
+    xor e
+    add a,$5A
+    ld (hl),a
+    inc hl
+    push hl
+    ld hl,(st_gen)
+    inc hl
+    ld (st_gen),hl
+    ld a,h
+    or l
+    jr nz,st_fill_next
+    ld hl,st_gen+2
+    inc (hl)
+st_fill_next:
+    pop hl
+    dec bc
+    jr st_fill_loop
+
+SECTION data_user
+st_stage: defb 0
+st_step:  defw 0
+st_gen:   defs 3
+"""
+
+
+def assemble_sram_selftest(package_size: int) -> tuple[bytes, int]:
+    import re
+    import shutil
+    import subprocess
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="spxi-selftest-") as raw:
+        work = Path(raw)
+        for asm in ROOT.glob("*.asm"):
+            if asm.name not in {"installer_config.asm", "installer_paths.asm", "harness_rom.asm"}:
+                shutil.copy2(asm, work / asm.name)
+        (work / "installer_config.asm").write_text(
+            build_installer._config_text(bytes(package_size), "bottom"), encoding="ascii"
+        )
+        (work / "installer_paths.asm").write_text(
+            build_installer._paths_text(PACKAGE_NAME), encoding="ascii"
+        )
+        (work / "sram_selftest.asm").write_text(SRAM_SELFTEST, encoding="ascii")
+        composition = (ROOT / "spectranext_installer.asm").read_text(encoding="ascii")
+        (work / "selftest_main.asm").write_text(
+            composition + '\nINCLUDE "sram_selftest.asm"\n', encoding="ascii"
+        )
+        completed = subprocess.run(
+            ["z88dk-z80asm", "-b", "-m", "-s", f"-O{work}", "-oselftest",
+             str(work / "selftest_main.asm")],
+            cwd=work, capture_output=True, text=True, check=False,
+        )
+        check(completed.returncode == 0, completed.stdout + completed.stderr)
+        map_text = (work / "selftest.map").read_text(encoding="utf-8")
+        match = re.search(r"^sram_selftest\s*=\s*\$([0-9A-Fa-f]+)", map_text, re.MULTILINE)
+        tail = re.search(r"^__data_user_tail\s*=\s*\$([0-9A-Fa-f]+)", map_text, re.MULTILINE)
+        check(match is not None and tail is not None, "self-test map is incomplete")
+        check(
+            int(tail.group(1), 16) <= installer_package.WORK_BASE,
+            "self-test image overlaps the work area",
+        )
+        return (work / "selftest_code_user.bin").read_bytes(), int(match.group(1), 16)
+
+
+def case_sram_staging_24bit() -> None:
+    """The staging primitives address all 23 pages and 24-bit offsets exactly."""
+    for size in (installer_package.MAX_PACKAGE_SIZE, installer_package.MAX_PACKAGE_SIZE - 5):
+        image, entry = assemble_sram_selftest(size)
+        result = run(image, [], entry=entry)
+        check(
+            result.result_bc == 0,
+            f"{size}-byte SRAM self-test failed in stage {result.result_bc}",
+        )
+        assert_pages_released(result, f"{size}-byte SRAM self-test")
 
 
 def main() -> int:
     installer, package, launcher, payload = build_fixture()
     case_fresh_install(installer, package, launcher, payload)
+    case_multi_block_install()
     case_leftover_committed_replace_temp(installer, package, launcher, payload)
     case_already_current(installer, package, launcher, payload)
     case_newer_install_is_preserved(installer, package)
@@ -1151,29 +1337,31 @@ def main() -> int:
     case_current_marker_repairs_payload(installer, package, launcher, payload)
     case_force_install(package, launcher, payload)
     case_update_in_place(installer, package, launcher, payload)
-    case_silent_write_corruption_stops_before_marker(
-        installer, package, launcher, payload
-    )
+    case_silent_write_corruption_stops_before_marker(installer, package)
     case_rename_failure_keeps_destination(installer, package)
-    case_short_write_is_completed(installer, package, launcher, payload)
+    case_short_write_is_completed(installer, package, payload)
     case_write_failure(installer, package)
     case_read_failure(installer, package)
+    case_truncated_package(installer, package)
     case_replace_unlink_failure_stops_install(installer, package)
     case_rollback_unlink_failure(installer, package)
     case_commit_failure(installer, package)
     case_late_commit_failure_has_no_current_marker(installer, package)
-    case_resource_mount(installer, package)
+    case_resource_mount(installer, package, payload)
     case_runtime_rejects_launcher_cardinality(package)
     case_runtime_reserves_only_exact_boot_name(package)
-    case_primary_boundary_does_not_enter_screen_staging()
-    paged_size = case_paged_staging_round_trip()
-    three_page_size = case_three_page_staging_round_trip()
-    case_paged_cache_writes_exact_temp()
-    case_paged_failure_releases_pages()
+    case_runtime_rejects_malformed_layout(package)
+    case_crc_mismatch_rejected(installer, package)
+    case_staged_bytes_are_checked(installer, package)
+    case_sram_exhaustion(package)
+    staged = case_multi_page_staging_round_trip()
+    large = case_entry_larger_than_ram()
+    case_sram_staging_24bit()
     print(
         "SPXI installer emulated-ROM gate: PASS "
         f"({len(installer)} byte runtime, {len(package)} byte package, "
-        f"{paged_size}/{three_page_size} byte paged packages)"
+        f"{staged} byte multi-page package, {large} byte entry, "
+        f"{installer_package.MAX_PACKAGE_SIZE} byte SRAM self-test)"
     )
     return 0
 

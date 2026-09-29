@@ -23,11 +23,43 @@
 
 ### Changed
 
+- **Breaking for installer builds:** the SPXI installer package format is now
+  version 2. The runtime stages the downloaded package only in cartridge SRAM
+  pages reserved from the ROM allocator, validates the CRC, table and every
+  block header there, and expands each entry block by block directly into the
+  replace temporary. No package copy is written to XFS any more. Packages up
+  to 94,208 bytes (23 SRAM pages) and files with 24-bit sizes install; SPXI v1
+  stopped at 48,128 bytes of package and 37,470 bytes per expanded file.
+  Published resources keep working because each carries its own installer;
+  rebuild a resource to adopt v2. A package now needs one free SRAM page per
+  started 4 KiB (v1 needed at most three).
+- The installer computes its CRC-16 from a lookup table built at start and
+  verifies files in 1 KiB reads, and its bar advances while the package
+  downloads. The package CRC is now taken from the bytes read back out of
+  SRAM, so a page that loses data is caught before the first XFS write.
+- Installer errors name three stages (`P` download and validation, `V` check
+  of the existing installation, `I` installation) and report `FD` when the
+  ROM allocator is short of SRAM pages instead of an arbitrary owner tag.
+- The installer mock ROM runs under z88dk-ticks' ZX Next memory model: every
+  allocator page and every file a paging run creates is backed by real storage,
+  so host gates install and read back packages and files larger than the 64K
+  test image. The gate now fails when a candidate does not return.
+- `installer-persistence-proof` packages now need twelve SRAM pages and carry
+  a two-block 40,000-byte file.
 - `port request` now suggests local testing for a committed manifest on the
   integration branch. New ports retain their declared branch and worktree.
 
 ### Fixed
 
+- The SPXI installer disarms the programmable trap before its first ROM call.
+  A `%tapein` earlier in the session left it armed, which on firmware whose
+  flash has an instruction boundary at `$0562` opens the NMI menu during a
+  ROM call. It also clears its run state at entry, so re-running an image
+  already in memory no longer overdraws the progress bar.
+- `docs/memory.md` listed the trap entry points at `$3F78`/`$3F7B`/`$3F7E`;
+  `spectranet.inc` places `SETTRAP`, `DISABLETRAP` and `ENABLETRAP` at
+  `$3E78`/`$3E7B`/`$3E7E`. Calling the documented address runs system
+  variables as code.
 - The XFS compatibility `SEEK_END` adapter now clears the complete 32-bit
   offset, preventing stale register state from inflating reported file sizes.
 - Port gate evidence is bound to the authority, base, candidate commit and

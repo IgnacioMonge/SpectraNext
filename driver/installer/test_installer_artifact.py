@@ -1,4 +1,8 @@
-"""Static and assembler gate for the reusable SPXI installer runtime."""
+"""Static and assembler gate for the reusable SPXI v2 installer runtime.
+
+The runtime's validation is exercised end to end by test_installer_harness.py,
+which runs every malformed package through the real image and the mock ROM.
+"""
 
 from pathlib import Path
 import re
@@ -23,179 +27,8 @@ def map_symbol(text: str, name: str) -> int:
         rf"^{re.escape(name)}\s*=\s*\$([0-9A-Fa-f]+)\b", text, re.MULTILINE
     )
     if match is None:
-        raise SystemExit(f"validator vector is missing {name}")
+        raise SystemExit(f"installer map is missing {name}")
     return int(match.group(1), 16)
-
-
-def target_validator_gate(assembler: str) -> None:
-    package, _ = installer_package.build_package(
-        [
-            installer_package.InputEntry(
-                "LOAD",
-                "DEMO.ZX",
-                b"launcher" * 4,
-                installer_package.FLAG_LAUNCHER,
-            ),
-            installer_package.InputEntry("DATA", "DEMO.DAT", bytes(range(64))),
-            installer_package.InputEntry(
-                "VERS",
-                "DEMO.VER",
-                b"SPXV\x01\x02\x03",
-                installer_package.FLAG_VERSION,
-            ),
-        ],
-        (1, 2, 3),
-    )
-    second = installer_package.HEADER_SIZE + installer_package.ENTRY_SIZE
-    third = second + installer_package.ENTRY_SIZE
-    nonfinal_marker = bytearray(package)
-    (
-        nonfinal_marker[second:third],
-        nonfinal_marker[third : third + installer_package.ENTRY_SIZE],
-    ) = (
-        nonfinal_marker[third : third + installer_package.ENTRY_SIZE],
-        nonfinal_marker[second:third],
-    )
-    wrap_exact = bytearray(package)
-    raw = int.from_bytes(wrap_exact[16:18], "little")
-    wrap_delta = (
-        0x10000 - installer_package.copy_buffer_for_package(len(package)) - (raw - 1)
-    )
-    wrap_exact[24:26] = wrap_delta.to_bytes(2, "little")
-    zero_raw = bytearray(package)
-    zero_raw[16:18] = b"\x00\x00"
-    zero_packed = bytearray(package)
-    zero_packed[18:20] = b"\x00\x00"
-    mutations = {
-        "valid": (package, 0),
-        "magic": (b"X" + package[1:], 1),
-        "offset": (package[:20] + b"\x00\x00" + package[22:], 1),
-        "path": (package[:28] + b"/" + package[29:], 1),
-        "noncanonical-offset": (
-            package[:HEADER_SECOND_OFFSET]
-            + bytes((package[HEADER_SECOND_OFFSET] ^ 1,))
-            + package[HEADER_SECOND_OFFSET + 1 :],
-            1,
-        ),
-        "second-marker": (
-            package[:HEADER_SECOND_FLAGS]
-            + bytes((installer_package.FLAG_VERSION,))
-            + package[HEADER_SECOND_FLAGS + 1 :],
-            1,
-        ),
-        "nonfinal-marker": (bytes(nonfinal_marker), 1),
-        "destination-wrap-exact": (bytes(wrap_exact), 1),
-        "zero-raw-size": (bytes(zero_raw), 1),
-        "zero-packed-size": (bytes(zero_packed), 1),
-    }
-    emulator = shutil.which("z88dk-ticks")
-    if emulator is None:
-        raise SystemExit("z88dk-ticks not found")
-    for label, (image, expected) in mutations.items():
-        with tempfile.TemporaryDirectory(prefix=f"spxi-{label}-") as raw_work:
-            work = Path(raw_work)
-            for module in (SOURCE,) + MODULES:
-                shutil.copy2(module, work / module.name)
-            (work / "installer_config.asm").write_text(
-                f"defc INSTALL_PACKAGE_SIZE = {len(image)}\n"
-                "defc INSTALL_PACKAGE_CRC = 0\n",
-                encoding="ascii",
-            )
-            (work / "installer_paths.asm").write_text(
-                "SECTION data_user\n"
-                'INSTALL_PACKAGE_PATH: defm "DEMO.PKG", 0\n'
-                'INSTALL_TEMP_PATH: defm "DEMO.$$$", 0\n'
-                'INSTALL_REPLACE_PATH: defm "SPXI.TMP", 0\n'
-                'install_identity: defm "DEMO 1.2.3", 0\n'
-                "progress_entry_targets: defb 20,40,50\n",
-                encoding="ascii",
-            )
-            (work / "package.bin").write_bytes(image)
-            (work / "validator.asm").write_text(
-                'INCLUDE "spectranext_installer.asm"\n'
-                "PUBLIC test_start\nPUBLIC test_done\nPUBLIC test_result\n"
-                "SECTION validator_glue\n"
-                "ORG $8000\n"
-                "test_start:\n"
-                "    di\n    ld sp,$5FFF\n"
-                f"    ld hl,test_package+{len(image) - 1}\n"
-                f"    ld de,COPY_BUFFER+{len(image) - 1}\n"
-                f"    ld bc,{len(image)}\n    lddr\n"
-                "    call validate_package\n    ld a,0\n    jr nc,test_store\n"
-                "    inc a\n"
-                "test_store:\n    ld (test_result),a\n"
-                "test_done:\n    nop\n"
-                "test_result: defb $FF\n"
-                'test_package: BINARY "package.bin"\n',
-                encoding="ascii",
-            )
-            result = subprocess.run(
-                [
-                    assembler,
-                    "-b",
-                    "-m",
-                    f"-O{work}",
-                    "-ovalidator",
-                    str(work / "validator.asm"),
-                ],
-                cwd=work,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            if result.returncode:
-                raise SystemExit((result.stdout + result.stderr).strip())
-            map_text = (work / "validator.map").read_text(encoding="utf-8")
-            start = map_symbol(map_text, "test_start")
-            done = map_symbol(map_text, "test_done")
-            result_address = map_symbol(map_text, "test_result")
-            ram = bytearray(0x10000)
-            for section, head in (
-                ("validator_code_user.bin", "__code_user_head"),
-                ("validator_data_user.bin", "__data_user_head"),
-                ("validator_validator_glue.bin", "test_start"),
-            ):
-                blob = work / section
-                if not blob.is_file():
-                    continue
-                addr = map_symbol(map_text, head)
-                data = blob.read_bytes()
-                ram[addr : addr + len(data)] = data
-            source = work / "validator64.bin"
-            source.write_bytes(bytes(ram))
-            memory = work / "validator.ram"
-            executed = subprocess.run(
-                [
-                    emulator,
-                    "-mz80",
-                    "-l",
-                    "0x0000",
-                    "-pc",
-                    f"{start:04x}",
-                    "-end",
-                    f"{done:04x}",
-                    "-counter",
-                    "2000000",
-                    "-output",
-                    str(memory),
-                    str(source),
-                ],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            if executed.returncode:
-                raise SystemExit((executed.stdout + executed.stderr).strip())
-            ram = memory.read_bytes()
-            actual = ram[result_address] if len(ram) > result_address else None
-            if actual != expected:
-                raise SystemExit(
-                    f"target validator {label} returned {actual!r}, expected {expected}"
-                )
-
-
-HEADER_SECOND_FLAGS = installer_package.HEADER_SIZE + installer_package.ENTRY_SIZE + 14
-HEADER_SECOND_OFFSET = installer_package.HEADER_SIZE + installer_package.ENTRY_SIZE + 8
 
 
 def main() -> int:
@@ -211,12 +44,15 @@ def main() -> int:
         "defc RESERVEPAGE = $3E9F",
         "defc FREEPAGE = $3EA2",
         "defc SRAM_WINDOW = $1000",
-        "defc VERIFY_BUFFER = $5B00",
-        "ld bc,256",
-        "ld de,VERIFY_BUFFER",
-        "ld hl,VERIFY_BUFFER",
+        "defc WORK_BASE = $7000",
+        "defc IO_CHUNK = 1024",
+        "ld de,OUT_BASE\n    ld hl,READ",
         "call sram_reserve",
         "call sram_release",
+        "call validate_package",
+        "jp validate_layout",
+        "call dzx0_standard",
+        "call crc_table_init",
         # RESERVEPAGE consumes A as the owner tag it writes into the ROM
         # allocation table, where zero means "free".
         "ld a,SRAM_OWNER_TAG",
@@ -227,6 +63,10 @@ def main() -> int:
     ):
         if contract not in text:
             raise SystemExit(f"installer SRAM contract is missing: {contract}")
+    # SPXI v2 stages only in SRAM: no package copy is ever written to XFS.
+    for forbidden in ("INSTALL_TEMP_PATH", "COPY_BUFFER", "VERIFY_BUFFER"):
+        if forbidden in text:
+            raise SystemExit(f"installer still stages through XFS or RAM: {forbidden}")
     for forbidden in ("jp PUSHPAGEA", "jp POPPAGEA", "SRAM_FIRST_PAGE"):
         if forbidden in text:
             raise SystemExit(f"installer SRAM contract is violated: {forbidden}")
@@ -250,49 +90,46 @@ def main() -> int:
         if not binary.is_file() or binary.stat().st_size < 256:
             raise SystemExit("installer artifact is missing or implausibly small")
         size = binary.stat().st_size
-        capacity = installer_package.copy_buffer_for_package(0) - 0x6000
+        capacity = installer_package.WORK_BASE - installer_package.INSTALLER_ADDR
         if size > capacity:
             raise SystemExit(
-                f"installer artifact exceeds {capacity}-byte staging capacity: {size}"
+                f"installer artifact exceeds its {capacity}-byte image budget: {size}"
             )
         map_text = (Path(work) / "installer.map").read_text(encoding="utf-8")
         package_path = map_symbol(map_text, "INSTALL_PACKAGE_PATH")
-        temp_path = map_symbol(map_text, "INSTALL_TEMP_PATH")
         replace_path = map_symbol(map_text, "INSTALL_REPLACE_PATH")
         data_tail = map_symbol(map_text, "__data_user_tail")
-        copy_buffer = map_symbol(map_text, "COPY_BUFFER")
-        copy_primary_size = map_symbol(map_text, "COPY_PRIMARY_SIZE")
-        copy_spill_size = map_symbol(map_text, "COPY_SPILL_SIZE")
         if "bar_targets" in text or "bar_targets" in map_text:
             raise SystemExit("installer still exposes the fixed bar_targets contract")
-        if package_path < 0x4000 or temp_path < 0x4000 or replace_path < 0x4000:
+        if package_path < 0x4000 or replace_path < 0x4000:
             raise SystemExit(
                 "installer paths must live in Spectrum RAM "
-                f"(${package_path:04X}, ${temp_path:04X}, ${replace_path:04X})"
+                f"(${package_path:04X}, ${replace_path:04X})"
             )
-        if data_tail > copy_buffer:
+        if data_tail > installer_package.WORK_BASE:
             raise SystemExit(
-                f"installer image ${data_tail:04X} overlaps COPY_BUFFER ${copy_buffer:04X}"
+                f"installer image ${data_tail:04X} overlaps the work area "
+                f"${installer_package.WORK_BASE:04X}"
             )
         expected_geometry = (
-            installer_package.copy_buffer_for_package(0),
-            installer_package.primary_size_for_package(0),
-            installer_package.SRAM_STAGING_SIZE,
+            installer_package.WORK_BASE,
+            installer_package.CRC_TABLE,
+            installer_package.OUT_BASE,
+            installer_package.BLOCK_CAPACITY,
         )
-        actual_geometry = (
-            copy_buffer,
-            copy_primary_size,
-            copy_spill_size,
+        actual_geometry = tuple(
+            map_symbol(map_text, name)
+            for name in ("WORK_BASE", "CRC_TABLE", "OUT_BASE", "BLOCK_CAPACITY")
         )
         if actual_geometry != expected_geometry:
             raise SystemExit(
-                "installer runtime staging geometry differs from host package geometry: "
+                "installer RAM map differs from the host package geometry: "
                 f"{actual_geometry!r} != {expected_geometry!r}"
             )
     for required in (
         "ld hl,install_identity\n    call ui_status",
-        "progress_prepared:",
-        "progress_cached:",
+        "call fetch_progress",
+        "ld a,PROGRESS_FETCHED_TARGET\n    call progress_set_target",
         "progress_entry:",
         "call progress_complete\n    ld hl,status_ready",
         "call ui_status\n    call ready_hold",
@@ -307,7 +144,6 @@ def main() -> int:
     ):
         if forbidden in text:
             raise SystemExit(f"installer exposes internal progress state: {forbidden}")
-    target_validator_gate(assembler)
     counts = ", ".join(
         f"{path.name}={len(path.read_text(encoding='ascii').splitlines())} lines"
         for path in (SOURCE,) + MODULES

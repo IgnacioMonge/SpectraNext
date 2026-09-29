@@ -232,16 +232,30 @@ class BuildInstallerTests(unittest.TestCase):
             self.assertEqual(inputs.bar_palette, "black-on-white")
             self.assertEqual(inputs.text_palette, "black-on-white")
 
-    def test_assembles_split_staging_installer_without_screen_backup(self) -> None:
-        package = bytes(installer_package.PRIMARY_PACKAGE_SIZE + 1)
+    def test_assembles_largest_staging_installer_below_work_area(self) -> None:
+        package = bytes(installer_package.MAX_PACKAGE_SIZE)
         image = build_installer.assemble_installer(
             build_installer._config_text(package, "bottom"),
-            build_installer._paths_text("LONGNAME.PKG", "LONGNAME.$$$"),
+            build_installer._paths_text("LONGNAME.PKG"),
         )
         self.assertGreater(len(image), 2700)
+        self.assertLessEqual(
+            installer_package.INSTALLER_ADDR + len(image), installer_package.WORK_BASE
+        )
 
-    def test_split_build_computes_the_package_sram_tail(self) -> None:
-        self.assertEqual(installer_package.sram_tail_size(43287), 5815)
+    def test_rejects_package_beyond_sram_staging(self) -> None:
+        with self.assertRaisesRegex(build_installer.BuildError, "SPXI package"):
+            build_installer._config_text(
+                bytes(installer_package.MAX_PACKAGE_SIZE + 1), "bottom"
+            )
+
+    def test_config_binds_fetch_progress(self) -> None:
+        config = build_installer._config_text(b"package", "bottom")
+        self.assertIn(
+            "defc PROGRESS_FETCHED_TARGET = "
+            f"{build_installer.fetched_progress_target()}",
+            config,
+        )
 
     def test_force_install_is_an_explicit_development_build_option(self) -> None:
         normal = build_installer._config_text(b"package", "bottom")
@@ -266,9 +280,7 @@ class BuildInstallerTests(unittest.TestCase):
             config = build_installer._config_text(
                 b"package", "bottom", panel_width=inputs.panel_width
             )
-            paths = build_installer._paths_text(
-                "DEMO.PKG", "DEMO.$$$", identity=inputs.identity
-            )
+            paths = build_installer._paths_text("DEMO.PKG", identity=inputs.identity)
             self.assertIn(f"defc PROGRESS_WIDTH = {inputs.panel_width}", config)
             self.assertIn(
                 f"defc PROGRESS_X = {spectrum_screen.installer_panel_x(inputs.panel_width)}",
@@ -414,21 +426,21 @@ class BuildInstallerTests(unittest.TestCase):
     def test_progress_targets_weight_real_installed_bytes(self) -> None:
         def entry(name: str, size: int) -> installer_package.PackedEntry:
             return installer_package.PackedEntry(
-                b"DATA", name, bytes(size), b"x", 0, 0, 0, 0
+                b"DATA", name, bytes(size), (), 0, 0, 0, 0
             )
 
         targets = build_installer.entry_progress_targets(
             (entry("LARGE", 70), entry("MEDIUM", 20), entry("SMALL", 10))
         )
 
-        self.assertEqual(targets, (39, 46, 50))
+        self.assertEqual(targets, (41, 47, 50))
         self.assertEqual(targets[-1], build_installer.PROGRESS_INSTALLED_TARGET)
         self.assertEqual(
             build_installer.entry_progress_targets(
                 (entry("LARGE", 70), entry("MEDIUM", 20), entry("SMALL", 10)),
                 panel_width=10,
             ),
-            (50, 61, 66),
+            (54, 62, 66),
         )
 
 

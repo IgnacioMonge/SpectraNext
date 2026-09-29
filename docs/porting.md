@@ -438,40 +438,60 @@ TNFS `OPEN` timed out before any request reached the server.
 An automatic installer therefore uses two strict phases and never returns to
 the network after its first XFS operation:
 
-1. read and close one complete, integrity-checked package from the network;
-2. write that package to an uncommitted product temporary on XFS;
-3. seek, read, expand and CRC-check each entry locally, then write it to a
-   distinct reserved replace temporary (`SPXI.TMP`), close, commit that
-   temporary once, and verify its exact size (`LSEEK_END` DEHL, high word
-   zero) plus CRC **before** `RENAME` over the final path (existing
-   destination included; Q13). Do not `O_TRUNC` the final path and never
-   probe EOF with an extra `READ` (carry on hardware, Q11). `SPXI.TMP` is
-   reserved and must not appear as a package entry. A leftover committed
-   `SPXI.TMP` cannot be unlinked (`EIO` `$03`): `OPEN` it with
-   `O_WRONLY|O_TRUNC` (`$0202`), skip a second `CHMOD`, verify, and
-   `RENAME`. A missing or RAM-layer leftover still `UNLINK`s (ENOENT is
-   ignored) then uses `OPEN $0302` and one `CHMOD`. Any other leftover
-   `UNLINK` error fails closed;
-4. unlink the package temporary on success or failure. Cleanup `UNLINK` of
-   a committed replace temporary is also EIO and leaves the leftover for
-   the retry path above.
+1. open the package on the resource mount, reserve one cartridge SRAM page
+   per started 4 KiB of it from the ROM allocator, read it whole into those
+   pages and close it;
+2. read the package back from SRAM to check its CRC, so a page that did not
+   keep its bytes fails here, then check the header, every table record and
+   every block header, all before any XFS call;
+3. expand each entry block by block, appending each block to a distinct
+   reserved replace temporary (`SPXI.TMP`), then close, commit that
+   temporary once, and verify its exact size (`LSEEK_END` DEHL) plus CRC
+   **before** `RENAME` over the final path (existing destination included;
+   Q13). Do not `O_TRUNC` the final path and never probe EOF with an extra
+   `READ` (carry on hardware, Q11). `SPXI.TMP` is reserved and must not
+   appear as a package entry. A leftover committed `SPXI.TMP` cannot be
+   unlinked (`EIO` `$03`): `OPEN` it with `O_WRONLY|O_TRUNC` (`$0202`), skip
+   a second `CHMOD`, verify, and `RENAME`. A missing or RAM-layer leftover
+   still `UNLINK`s (ENOENT is ignored) then uses `OPEN $0302` and one
+   `CHMOD`. Any other leftover `UNLINK` error fails closed. Cleanup `UNLINK`
+   of a committed replace temporary is also EIO and leaves the leftover for
+   this retry path;
+4. release every SRAM page on success and on failure.
 
-The raw TAP/OVL/DAT set may exceed the installer's contiguous high-memory
-staging area. Independently compressed ZX0 entries solve that without host
-banking: the packed package is the network-stage payload, and one entry at a
-time expands into the reusable output buffer after the package has moved to
-XFS. Packages up to 37,888 bytes use `$6C00..$FFFF`. Larger packages use
-`$6DA0..$FFFF`; the installer temporarily preserves its first 1 KiB and the
-package tail in as many SRAM pages as the package needs, obtained from the
-Spectranext ROM with `RESERVEPAGE` under a non-zero owner tag and released on
-every exit. It never assumes that developer pages are free, contiguous or
-tagged by someone else. Page A is mapped only for bounded copies, between a
-matched `PUSHPAGEA`/`POPPAGEA` pair in one stack frame (`memory.md`). ROM
-file I/O still uses Spectrum RAM as required by the VFS ABI. Package bytes
-never enter `$4000..$5AFF`, so the supplied 6912-byte SCR remains visible and
-unchanged except for the configured two-row status panel. No compressed screen
-copy is embedded in `.INS`. A manual one-file transfer can still stage bytes
-directly through RAM:
+No copy of the package is ever written to XFS, so the only local writes are
+the installed files themselves. SPXI v1 staged the package in high RAM, wrote
+it to a product temporary on XFS and read each entry back; that capped both the
+package (48,128 bytes) and each expanded file (37,470 bytes) and doubled the
+flash traffic.
+
+The raw TAP/OVL/DAT set may exceed the Spectrum RAM left above the installer.
+Each entry is therefore stored as independently compressed ZX0 blocks of at
+most 32 KiB, the reach of a ZX0 offset, so splitting costs no compression. The
+installer RAM map is fixed:
+
+| Range | Use |
+| --- | --- |
+| `$6000..$6FFF` | installer image (code and data) |
+| `$7000..$71FF` | header and table copy |
+| `$7200..$73FF` | CRC-16 lookup table, built at start |
+| `$7400..$FFFF` | 1 KiB network bounce buffer, then the block output window |
+
+A block's packed bytes are copied from SRAM so that they end at `$FFFF` and
+expand in place to `$7400`; the builder replays that expansion byte for byte
+and the runtime rejects any block whose raw size plus in-place delta exceeds
+the 35,840-byte window. Files and the package use 24-bit sizes. The package is
+limited only by staging: 23 pages (94,208 bytes), all of the developer SRAM
+the allocator manages. The runtime obtains pages with `RESERVEPAGE` under a
+non-zero owner tag and never assumes that developer pages are free,
+contiguous or tagged by someone else; if the allocator cannot supply every
+page, the installer closes the package and stops with `ERROR P FD`. Page A is
+mapped only for bounded copies, between a matched `PUSHPAGEA`/`POPPAGEA` pair
+in one stack frame (`memory.md`). ROM file I/O still uses Spectrum RAM as
+required by the VFS ABI. Package bytes never enter `$4000..$5AFF`, so the
+supplied 6912-byte SCR remains visible and unchanged except for the configured
+two-row status panel. No compressed screen copy is embedded in `.INS`. A
+manual one-file transfer can still stage bytes directly through RAM:
 
 ```
 %fs 3
@@ -481,14 +501,24 @@ directly through RAM:
 %chmod "APP.OVL", 32768
 ```
 
+Failures render `ERROR <stage> <code>`. Stage `P` is download and package
+validation, `V` the check of an existing installation and `I` the local
+transaction. Codes below `$24` are Spectranet ROM errno bytes, `FE` a failed
+integrity or structure check, `FD` too few free SRAM pages and `01` a file that
+failed its post-write verification. Before its first ROM call the installer
+disarms the programmable trap (`DISABLETRAP`, `$3E7B`), which an earlier `%tapein` in the
+same session leaves armed (`memory.md`); the product's own `%tapein` launch
+arms it again.
+
 The installer exposes user work, not ROM calls. Its initial status is the exact
 uppercase `<STEM> <VERSION>` identity generated from the manifest; it remains
-visible through package download, validation and caching instead of a generic
-`PREPARING` message. `INSTALLING` advances by cumulative raw bytes published and
-verified; `READY` is rendered only after cleanup, with a full bar held briefly
-before launch. Internal `OPEN`, `CHMOD`, `RENAME` and cleanup calls never create
+visible through package download and validation instead of a generic
+`PREPARING` message, while the bar advances with each staged SRAM page up to
+two fifths of its span. `INSTALLING` advances by cumulative raw bytes published
+and verified; `READY` is rendered only after the SRAM pages are released, with
+a full bar held briefly before launch. Internal `OPEN`, `CHMOD`, `RENAME` and cleanup calls never create
 transient status messages. The product cannot launch unless all final entries
-pass their post-write size/integrity checks and the temporary has been removed.
+pass their post-write size/integrity checks.
 The generated SPXV marker remains the final entry, so a stale TAP, overlay atlas
 or data file stops the transaction before its completion receipt is written.
 
@@ -594,7 +624,7 @@ tools/dev installer packaging/spectranext/installer.json public-resource \
 
 On Windows PowerShell use `tools\dev.cmd`. The output is already the flat
 publishable resource: reserved remote `boot.zx`, product-named installer code,
-`SPXI v1` package, compiled `.SCR`, `package.json`, `index.txt`, plus host-root
+`SPXI v2` package, compiled `.SCR`, `package.json`, `index.txt`, plus host-root
 `index.html` and `.nojekyll`. The preview is a local review artifact and is not
 added to the resource.
 
@@ -705,24 +735,26 @@ The manifest owns only product data: an uppercase 1-8 character stem, version,
 minimum firmware, loading screen, panel placement/style, launch TAP and the
 immutable files installed beside it. Installed names are flat ASCII names of
 at most 15 bytes. The compiler rejects duplicate names, `boot.zx`, paths,
-missing launch payloads, `/CFG` targets by construction, oversized 16-bit
-entries, unsafe in-place ZX0 deltas and packages larger than the 48,128-byte
-RAM-plus-cartridge-SRAM staging window. It generates the local product-named `.ZX` launcher and
+missing launch payloads, `/CFG` targets by construction, entries beyond 24-bit
+sizes, blocks whose in-place expansion would overrun unread input, and packages
+larger than the 94,208-byte cartridge SRAM staging limit. It generates the local product-named `.ZX` launcher and
 standardized seven-byte `SPXV` version marker automatically and places it last.
 The runtime rejects any package where that marker is not the final entry, so a
 later entry cannot fail after publishing the version that declares the
 installation complete. Older product-specific marker formats therefore force a
 clean update instead of comparing as a false newer release.
 
-`SPXI v1` keeps target parsing fixed and bounded: a 12-byte header followed by
-1-15 fixed 32-byte records, then independently decodable classic ZX0 streams.
-Each record carries a four-byte role, raw/packed sizes, absolute offset,
-CRC-16/CCITT, proven in-place delta, flags and a NUL-padded installed name. The
-host decodes every emitted stream and checks its CRC before assembling the
-resource. The generic Z80 runtime stays below its enforced 3,072-byte size cap,
-validates the whole package and table before the first XFS mutation, then
-follows the two-phase installation rule above. No product name or file count is
-compiled into its logic.
+`SPXI v2` keeps target parsing fixed and bounded: a 12-byte header (format 2)
+followed by 1-15 fixed 32-byte records, then every entry's blocks in table
+order. Each record carries a four-byte role, a 24-bit raw size, a block count,
+the CRC-16/CCITT of the raw bytes, four reserved zero bytes, flags and a
+NUL-padded installed name. Each block is a six-byte header (raw size, packed
+size, in-place delta) followed by a classic ZX0 stream. The host decodes every
+block by replaying the in-place expansion and checks each entry's CRC before
+assembling the resource. The generic Z80 runtime must end below `$7000` (about
+3.2 KiB today), validates the whole package, table and block layout before the
+first XFS mutation, then follows the two-phase installation rule above. No
+product name or file count is compiled into its logic.
 
 The Index uses slot 2, but `Load Resource URL` can use another mount. The
 generic runtime inherits the current mount used by `boot.zx` to load `.INS`

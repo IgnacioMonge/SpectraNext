@@ -1,4 +1,4 @@
-; SPXI v1 installer composition. Package data lives in replaceable config.
+; SPXI v2 installer composition. Package data lives in replaceable config.
 INCLUDE "installer_config.asm"
 INCLUDE "installer_runtime.asm"
 INCLUDE "installer_table.asm"

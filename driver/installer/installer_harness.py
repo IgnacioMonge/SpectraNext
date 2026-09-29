@@ -3,10 +3,12 @@
 `harness_rom.asm` reproduces the documented jump table, trampolines and mount
 sysvars at their real addresses. This module assembles it, patches an emulated
 VFS into the low 16K, drops an unmodified installer binary at $6000 and runs the
-whole thing under `z88dk-ticks`. The journal it returns records every ROM call
-with its registers, the current mount point, the path bytes at HL and the ROM
-result, so a test can assert that the installer reaches `OPEN <PACKAGE>` with
-the right ABI instead of inferring it from the source.
+whole thing under `z88dk-ticks` with the ZX Next memory model, whose extra 8K
+pages back the cartridge SRAM pages and the files a paging run creates. The
+journal it returns records every ROM call with its registers, the current mount
+point, the path bytes at HL and the ROM result, so a test can assert that the
+installer reaches `OPEN <PACKAGE>` with the right ABI instead of inferring it
+from the source.
 
 Only the emulated ROM is scaffolding: the installer bytes are the candidate's.
 """
@@ -33,21 +35,20 @@ HEAP_BASE = 0x2C00
 CUR_SLOT = 0x3F6F
 MOUNT_FLAGS = 0x3F97
 INSTALLER_ADDR = 0x6000
-SPLIT_TAIL_BASE = 0x3000
-SPLIT_PRIMARY_SIZE = 0x10000 - 0x6DA0
 LOG_BASE = 0x1000
 LOG_END = 0x2400
-LOG_PAGED_BASE = 0x0900
-LOG_PAGED_END = 0x0F00
+# A paging run creates only paged files, so its journal takes the heap.
+LOG_PAGED_BASE = 0x2C00
+LOG_PAGED_END = 0x3E00
 LOG_STRIDE = 48
-# The mock owns $1000..$1FFF as the live Page A window; $2000..$2FFF and
-# $4000..$4FFF back two more mapped pages. Paging preloads live outside them.
+# The mock owns $1000..$1FFF as the live Page A window.
 PAGE_WINDOW = 0x1000
-PAGE_SHADOW = 0x2000
-PAGE_SHADOW2 = 0x4000
 PAGE_SIZE = 0x1000
 PAGE_FIRST = 0xC1
 PAGE_COUNT = 25
+FLAG_PAGED = 0x40
+# Each paged file owns twelve 8K Next pages.
+PAGED_FILE_LIMIT = 12 * 0x2000
 
 CALL_NAMES = {
     1: "OPENDIR",
@@ -64,6 +65,7 @@ CALL_NAMES = {
     12: "SETMOUNTPOINT",
     13: "UNSUPPORTED",
     14: "RENAME",
+    15: "TRAPOFF",
 }
 
 
@@ -80,14 +82,16 @@ class MockFile:
     committed: bool = True
     capacity: int | None = None
     address: int | None = None
-    split_at: int | None = None
-    tail_address: int = SPLIT_TAIL_BASE
     # A sink keeps its preloaded readable image and records only the length and
     # CRC-16/CCITT of the byte stream written to it, so a candidate can be held
     # to files far larger than the 64K test image.
     sink: bool = False
+    # Paging runs only: the file lives in Next pages with a 24-bit size. Its
+    # preload is copied there at boot; its contents are not in the RAM dump.
+    paged: bool = False
     written: int = 0
     crc: int = 0xFFFF
+    size: int = 0
 
 
 @dataclass
@@ -121,15 +125,17 @@ class Result:
     final_iff: int = 0
     mapped_pages: tuple[int, ...] = ()
     pages: bytes = b""
+    foreign_pages: int = 0
     memory: bytes = field(repr=False, default=b"")
 
     @property
     def leaked_pages(self) -> list[int]:
-        """Allocator slots still owned after the run, excluding the ROM's own."""
+        """Allocator slots still owned after the run, excluding the ROM's own
+        and those another owner held before the candidate started."""
         return [
             PAGE_FIRST + index
             for index, owner in enumerate(self.pages)
-            if owner and index > 1
+            if owner and index > 1 + self.foreign_pages
         ]
 
     def first(self, name: str) -> Call | None:
@@ -170,7 +176,15 @@ def _assemble_mock(work: Path) -> tuple[bytes, dict[str, int]]:
     assembler = _tool("z88dk-z80asm")
     shutil.copy2(MOCK_SOURCE, work / MOCK_SOURCE.name)
     completed = subprocess.run(
-        [assembler, "-b", "-m", f"-O{work}", "-oharness", str(work / MOCK_SOURCE.name)],
+        [
+            assembler,
+            "-mz80n",
+            "-b",
+            "-m",
+            f"-O{work}",
+            "-oharness",
+            str(work / MOCK_SOURCE.name),
+        ],
         cwd=work,
         capture_output=True,
         text=True,
@@ -214,12 +228,15 @@ def _pack_files(image: bytearray, files: list[MockFile]) -> None:
             flags |= 4
             if not entry.committed:
                 flags |= 8
-        if entry.split_at is not None:
-            if entry.address is None or not 0 < entry.split_at < len(entry.data):
-                raise HarnessError("split mock files need two non-empty explicit spans")
-            flags |= 0x10
         if entry.sink:
             flags |= 0x20
+        if entry.paged:
+            if entry.sink or entry.directory:
+                raise HarnessError("a paged mock file is neither a sink nor a directory")
+            flags |= FLAG_PAGED
+            capacity = 0  # bytes 28/29 carry the 24-bit size's high byte
+        if len(entry.data) > 0xFFFF:
+            raise HarnessError("preloaded mock files are limited to 64K")
         image[base + 25] = flags
         image[base + 26] = len(entry.data) & 0xFF
         image[base + 27] = len(entry.data) >> 8
@@ -227,15 +244,7 @@ def _pack_files(image: bytearray, files: list[MockFile]) -> None:
         image[base + 29] = capacity >> 8
         image[base + 30] = where & 0xFF
         image[base + 31] = where >> 8
-        if entry.split_at is None:
-            image[where : where + len(entry.data)] = entry.data
-        else:
-            image[where : where + entry.split_at] = entry.data[: entry.split_at]
-            image[
-                entry.tail_address : entry.tail_address
-                + len(entry.data)
-                - entry.split_at
-            ] = entry.data[entry.split_at :]
+        image[where : where + len(entry.data)] = entry.data
         if entry.address is None:
             cursor += capacity
 
@@ -251,11 +260,9 @@ def _decode_files(
         flags = memory[base + 25]
         size = memory[base + 26] | (memory[base + 27] << 8)
         data_ptr = memory[base + 30] | (memory[base + 31] << 8)
-        if flags & 0x10:
-            primary = min(size, SPLIT_PRIMARY_SIZE)
-            data = bytes(memory[data_ptr : data_ptr + primary]) + bytes(
-                memory[SPLIT_TAIL_BASE : SPLIT_TAIL_BASE + size - primary]
-            )
+        if flags & FLAG_PAGED:
+            size |= memory[base + 28] << 16
+            data = b""
         else:
             data = bytes(memory[data_ptr : data_ptr + size])
         files.append(
@@ -266,8 +273,12 @@ def _decode_files(
                 directory=bool(flags & 4),
                 committed=bool(flags & 2),
                 sink=bool(flags & 0x20),
-                written=memory[written_base + index * 2]
-                | (memory[written_base + index * 2 + 1] << 8),
+                paged=bool(flags & FLAG_PAGED),
+                size=size,
+                written=int.from_bytes(
+                    memory[written_base + index * 3 : written_base + index * 3 + 3],
+                    "little",
+                ),
                 crc=memory[crc_base + index * 2]
                 | (memory[crc_base + index * 2 + 1] << 8),
             )
@@ -315,6 +326,8 @@ def run_installer(
     faults: dict[str, int] | None = None,
     paging: bool = False,
     interrupts_enabled: bool = False,
+    foreign_pages: int = 0,
+    entry: int = INSTALLER_ADDR,
     cycles: int = 400_000_000,
 ) -> Result:
     """Run `installer` (a raw $6000 image) against the emulated ROM."""
@@ -334,15 +347,10 @@ def run_installer(
             raise HarnessError("installer image does not fit in RAM")
         image[INSTALLER_ADDR:end] = installer
         _pack_files(image, files)
-        split_tail_addresses = {
-            entry.tail_address for entry in files if entry.split_at is not None
-        }
-        if len(split_tail_addresses) > 1:
-            raise HarnessError("split mock files must share one tail address")
-        if split_tail_addresses:
-            split_tail = split_tail_addresses.pop()
-            operand = symbols["split_tail_load"] + 1
-            image[operand : operand + 2] = split_tail.to_bytes(2, "little")
+        if not INSTALLER_ADDR <= entry < end:
+            raise HarnessError("the entry point lies outside the loaded image")
+        operand = symbols["harness_entry_call"] + 1
+        image[operand : operand + 2] = entry.to_bytes(2, "little")
         crc_base = symbols["harness_file_crc"]
         for index in range(len(files)):
             image[crc_base + index * 2] = 0xFF
@@ -354,14 +362,24 @@ def run_installer(
             image[symbols["harness_paging_mode"]] = 1
             for entry in files:
                 where = entry.address
-                if where is None or (
-                    PAGE_WINDOW <= where < PAGE_SHADOW + PAGE_SIZE
-                    or PAGE_SHADOW2 <= where < PAGE_SHADOW2 + PAGE_SIZE
-                ):
+                if where is None:
+                    continue
+                end = where + max(len(entry.data), entry.capacity or 1)
+                if where < PAGE_WINDOW + PAGE_SIZE and end > PAGE_WINDOW:
                     raise HarnessError(
-                        "a paging run must place every file outside "
-                        "the Page A window and its shadow banks"
+                        "a paging run must place every file outside the Page A window"
                     )
+                if where < LOG_PAGED_END and end > LOG_PAGED_BASE:
+                    raise HarnessError(
+                        "a paging run must place every file outside its journal"
+                    )
+        elif any(entry.paged for entry in files):
+            raise HarnessError("paged mock files need a paging run")
+        if not 0 <= foreign_pages <= PAGE_COUNT - 2:
+            raise HarnessError("foreign pages must leave the ROM's own two")
+        page_table = symbols["harness_page_table"]
+        for index in range(2, 2 + foreign_pages):
+            image[page_table + index] = ord("R")
         for name, code in (faults or {}).items():
             symbol = f"harness_fault_{name}"
             if symbol not in symbols:
@@ -375,7 +393,9 @@ def run_installer(
         executed = subprocess.run(
             [
                 emulator,
-                "-mz80",
+                "-mz80n",
+                "-b",
+                "zxn",
                 "-l",
                 "0x0000",
                 "-pc",
@@ -395,10 +415,13 @@ def run_installer(
         if executed.returncode:
             raise HarnessError((executed.stdout + executed.stderr).strip())
         memory = output.read_bytes()
+        if memory[symbols["harness_completed"]] != 1:
+            raise HarnessError(
+                f"the candidate did not return within {cycles} cycles"
+            )
         log_ptr = memory[symbols["harness_log_ptr"]] | (
             memory[symbols["harness_log_ptr"] + 1] << 8
         )
-        page_table = symbols["harness_page_table"]
         return Result(
             calls=_decode_log(memory, log_ptr, paging),
             files=_decode_files(
@@ -414,13 +437,13 @@ def run_installer(
             mapped_pages=tuple(
                 page
                 for page in (
+                    memory[symbols["harness_page_a"]],
                     memory[symbols["harness_page_live"]],
-                    memory[symbols["harness_page_shadow"]],
-                    memory[symbols["harness_page_shadow2"]],
                 )
                 if page
             ),
             pages=bytes(memory[page_table : page_table + PAGE_COUNT]),
+            foreign_pages=foreign_pages,
             result_bc=memory[symbols["harness_result_bc"]]
             | (memory[symbols["harness_result_bc"] + 1] << 8),
             result_hl=memory[symbols["harness_result_hl"]]

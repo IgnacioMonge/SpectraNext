@@ -14,12 +14,11 @@ ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "driver" / "build" / "installer-persistence-proof"
 SCREEN = ROOT / "docs" / "assets" / "installer-screen-template.scr"
 STEM = "UPDP"
-FILLER_SIZE = 22_500
-THREE_PAGE_MIN = (
-    installer_package.SPLIT_PRIMARY_PACKAGE_SIZE
-    + 2 * installer_package.SRAM_WINDOW
-    - 1024
-)
+# Incompressible fillers sized like a real overlay-heavy product: file A is
+# larger than the RAM output window and needs two ZX0 blocks, and the whole
+# package needs twelve staged cartridge SRAM pages.
+FILLER_SIZES = {"A": 40_000, "B": 8_000}
+STAGING_PAGES_MIN = 12
 
 
 def proof_tap(message: str) -> bytes:
@@ -30,10 +29,10 @@ def proof_tap(message: str) -> bytes:
 def manifest(root: Path, version: str, message: str) -> Path:
     (root / "VERSION").write_text(version + "\n", encoding="ascii")
     (root / f"{STEM}.tap").write_bytes(proof_tap(message))
-    for suffix in ("A", "B"):
+    for suffix, size in FILLER_SIZES.items():
         (root / f"{STEM}.{suffix}").write_bytes(
             hashlib.shake_256(f"SPXI {version} {suffix}".encode("ascii")).digest(
-                FILLER_SIZE
+                size
             )
         )
     (root / "loading.scr").write_bytes(SCREEN.read_bytes())
@@ -64,11 +63,16 @@ def manifest(root: Path, version: str, message: str) -> Path:
 def check_resource(root: Path, message: str) -> tuple[int, str]:
     package_path = root / f"{STEM}.PKG"
     package = package_path.read_bytes()
-    if not THREE_PAGE_MIN < len(package) <= installer_package.MAX_PACKAGE_SIZE:
+    pages = installer_package.sram_pages(len(package))
+    if pages < STAGING_PAGES_MIN or len(package) > installer_package.MAX_PACKAGE_SIZE:
         raise RuntimeError(
-            f"{root.name} package {len(package)} does not require exactly three SRAM pages"
+            f"{root.name} package {len(package)} stages in {pages} SRAM pages, "
+            f"wanted at least {STAGING_PAGES_MIN}"
         )
-    entries = {entry.name: entry.data for entry in installer_package.decode_package(package)}
+    decoded = installer_package.decode_package(package)
+    if max(entry.block_count for entry in decoded) < 2:
+        raise RuntimeError(f"{root.name} package has no multi-block entry")
+    entries = {entry.name: entry.data for entry in decoded}
     if entries[f"{STEM}.tap"] != proof_tap(message):
         raise RuntimeError(f"{root.name} launch TAP is stale")
     return len(package), hashlib.sha256(package).hexdigest().upper()

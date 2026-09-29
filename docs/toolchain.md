@@ -285,7 +285,7 @@ snapshots to the TNFS-served `spxn-regdump.bin`, then stops without calling ROM
 `CLOSE` or `ACCEPT`. This binds the register observation; the separate
 accepted-fd proof below binds the data path.
 
-### Installer update persistence and three-page staging proof
+### Installer update persistence and SRAM staging proof
 
 Build the two deterministic resources after the installer host gates:
 
@@ -299,10 +299,11 @@ select slot 0, `%tapein "UPDP.tap"`, then `LOAD ""`; require `BASE PASS`.
 Power off normally, then repeat with the `update` resource and require
 `UPDATE PASS` from the same direct local load. Power off once more, stop TNFS,
 and repeat only that slot-0 TAP load; `UPDATE PASS` proves the renamed update
-survived in flash. Both generated packages are statically required to exceed
-the two-page SRAM staging boundary while remaining within the declared
-three-page limit. Never pull the cartridge or connect USB-C while the Spectrum
-is powered.
+survived in flash. Both generated SPXI v2 packages are statically required to
+stage in at least twelve cartridge SRAM pages and to carry a 40,000-byte file
+that expands in two ZX0 blocks, as a real overlay-heavy product does. An
+`ERROR P FD` report means the ROM allocator could not supply every page. Never pull the cartridge or connect
+USB-C while the Spectrum is powered.
 
 ### Closed `ACCEPT` proofs
 

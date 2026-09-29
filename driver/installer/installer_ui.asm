@@ -29,22 +29,16 @@ defc BAR_INTERIOR = PROGRESS_WIDTH * 8 - 10
 defc BAR_START_X = PROGRESS_X * 8 + 5
 defc PANEL_NIBBLE_X = PROGRESS_X * 2
 defc PANEL_NIBBLE_WIDTH = PROGRESS_WIDTH * 2
-IFNDEF PROGRESS_PREPARED_TARGET
-    defc PROGRESS_PREPARED_TARGET = 8
+; Pixels the bar gains while the package is fetched into SRAM; the entry
+; targets then share the rest of the bar.
+IFNDEF PROGRESS_FETCHED_TARGET
+    defc PROGRESS_FETCHED_TARGET = 16
 ENDIF
-IFNDEF PROGRESS_CACHED_TARGET
-    defc PROGRESS_CACHED_TARGET = 12
+IF PROGRESS_FETCHED_TARGET > BAR_INTERIOR
+    ERROR "fetch progress exceeds the bar"
 ENDIF
 
-progress_prepared:
-    ld a,PROGRESS_PREPARED_TARGET
-    jr progress_set_target
-
-progress_cached:
-    ld a,PROGRESS_CACHED_TARGET
-    jr progress_set_target
-
-; entry_index is one-based after load_entry_metadata. The generated table
+; entry_index is one-based after each install_entry. The generated table
 ; weights each target by cumulative raw bytes, not internal operation count.
 progress_entry:
     ld a,(entry_index)

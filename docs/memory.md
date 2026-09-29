@@ -67,9 +67,9 @@ jump-table entries own it:
 
 | Call | Addr | Effect |
 | --- | --- | --- |
-| `SETTRAP` | `$3F78` | `HL` → 7 bytes: 5 copied to `$3F09–$3F0D`, then 2 written to port `$023B` as the trap address. Also sets `CTRLREG` bit 3. |
-| `TRAPOFF` | `$3F7B` | `in a,($033B)` / `res 3,a` / `out` — disarm |
-| `TRAPON` | `$3F7E` | `in a,($033B)` / `or $08` / `out` — arm |
+| `SETTRAP` | `$3E78` | `HL` → 7 bytes: 5 copied to `$3F09–$3F0D`, then 2 written to port `$023B` as the trap address. Also sets `CTRLREG` bit 3. |
+| `DISABLETRAP` | `$3E7B` | `in a,($033B)` / `res 3,a` / `out` — disarm |
+| `ENABLETRAP` | `$3E7E` | `in a,($033B)` / `or $08` / `out` — arm |
 
 `$3F09` is a flag, `$3F0A/$3F0B` the handler, and `$3F0C/$3F0D` the return
 address the NMI handler expects to find on the interrupted stack.
@@ -95,7 +95,7 @@ It moves between firmware builds for no reason a program can observe, so the
 driver does not rely on the layout: `spxn_rom_detect()` clears bit 3 in the
 `CTRLREG` write it already performs (`cart.md`). Nothing here arms the trap
 again. A consumer that needs the ROM's virtual tape after driver init must
-call `TRAPON` itself and accept the hazard.
+call `ENABLETRAP` itself and accept the hazard.
 
 ## Page selection
 
