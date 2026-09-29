@@ -115,6 +115,11 @@ CLOSE(listen_fd) on exit
 This sequence is hardware-proven. Keep the listener fd distinct from the fd
 returned by `ACCEPT`; data calls use only the returned fd.
 
+`spxn` serves one peer, so `spxn_accept` closes `listen_fd` right after a
+successful `ACCEPT`. The ROM re-arms the listener fd on a fresh socket bound
+to the same port; left open it would complete a second peer's handshake that
+nothing services, and hold the port and a socket bank until the next close.
+
 Connect:
 
 ```

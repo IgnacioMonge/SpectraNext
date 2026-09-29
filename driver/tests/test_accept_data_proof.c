@@ -36,6 +36,12 @@ int main(void)
     step.want_a = 0x16;
     step.out_a = 0x23;
     push(step);
+    /* One connection: accept releases the ROM's replacement listener. */
+    step = (struct rom_step){ 0 };
+    step.addr = ROM_CLOSE;
+    step.check_a = 1;
+    step.want_a = 0x16;
+    push(step);
     assert(spxn_accept() == SPXN_OK);
     assert(spxn_proof_conn_fd() == 0x23);
 

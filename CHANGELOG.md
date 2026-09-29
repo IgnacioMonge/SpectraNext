@@ -23,6 +23,12 @@
 
 ### Changed
 
+- `spxn_accept()` closes the listener after a successful ROM `ACCEPT`. The
+  ROM re-arms the listener fd on a fresh socket bound to the same port; kept
+  open, it completed a second peer's TCP handshake that nothing serviced (a
+  silent connection) and held the port and a socket bank until the next
+  `spxn_close()`. A peer that connects while the product is not listening is
+  now refused. `spxn_close()` still releases whatever remains open.
 - **Breaking for installer builds:** the SPXI installer package format is now
   version 2. The runtime stages the downloaded package only in cartridge SRAM
   pages reserved from the ROM allocator, validates the CRC, table and every
