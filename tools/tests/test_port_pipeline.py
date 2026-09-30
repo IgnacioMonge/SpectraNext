@@ -537,6 +537,21 @@ class PortPipelineTests(unittest.TestCase):
         with self.assertRaisesRegex(port_pipeline.PortError, "same role"):
             port_pipeline.load_manifest(self.manifest)
 
+    def test_intake_allows_a_declared_payload_before_it_is_built(self) -> None:
+        (self.repo / "release/SAMPLE.tap").unlink()
+        spec = port_pipeline.load_manifest(self.manifest)
+        self.assertEqual(spec.raw["artifacts"], self.raw["artifacts"])
+
+    def test_missing_payload_still_fails_build_and_final_artifact_binding(self) -> None:
+        (self.repo / "release/SAMPLE.tap").unlink()
+        spec = port_pipeline.load_manifest(self.manifest)
+        with self.assertRaisesRegex(
+            port_pipeline.build_installer.BuildError, "source file does not exist"
+        ):
+            port_pipeline.build_installer.validate_inputs(spec.installer_manifest)
+        with self.assertRaisesRegex(port_pipeline.PortError, "missing port artifact"):
+            port_pipeline.artifact_records(spec)
+
     def test_installer_source_may_not_escape_consumer(self) -> None:
         outside = self.root / "outside.scr"
         outside.write_bytes(bytes(6912))

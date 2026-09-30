@@ -51,6 +51,8 @@
 
 ### Fixed
 
+- New consumer ports can validate their intake before build artifacts exist. Installer declarations and artwork remain checked up front; compiled payloads and packaged resources still require full validation after the build.
+
 - The SPXI installer disarms the programmable trap before its first ROM call.
   A `%tapein` earlier in the session left it armed, which on firmware whose
   flash has an instruction boundary at `$0562` opens the NMI menu during a

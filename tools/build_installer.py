@@ -90,6 +90,24 @@ class InstallerInputs:
     entries: tuple[installer_package.InputEntry, ...]
 
 
+@dataclass(frozen=True)
+class InstallerMetadata:
+    manifest: dict[str, Any]
+    version_text: str
+    version: tuple[int, int, int]
+    identity: str
+    panel_width: int
+    tap_name: str
+    launch_mode: str
+    placement: str
+    row_offset: int
+    palette: str
+    bar_palette: str
+    text_palette: str
+    screen: bytes
+    screen_notice: str | None
+
+
 def _zx_integer(value: int) -> bytes:
     if not 0 <= value <= 0xFFFF:
         raise BuildError(f"integer outside ZX BASIC range: {value}")
@@ -372,8 +390,8 @@ def _source(manifest_path: Path, value: object) -> Path:
     return path
 
 
-def validate_inputs(manifest_path: Path) -> InstallerInputs:
-    """Validate every product-owned installer input without assembling it."""
+def validate_metadata(manifest_path: Path) -> InstallerMetadata:
+    """Validate installer metadata without requiring generated payloads."""
     manifest_path = manifest_path.resolve()
     manifest = load_manifest(manifest_path)
     stem = manifest["stem"]
@@ -438,13 +456,12 @@ def validate_inputs(manifest_path: Path) -> InstallerInputs:
     except ValueError as error:
         raise BuildError(f"invalid loading screen: {error}") from error
 
-    entries: list[installer_package.InputEntry] = []
-    launch_name = tap_name
-    launch_address: int | None = None
     launch_found = False
     for item in manifest["files"]:
         if not isinstance(item, dict) or set(item) != {"source", "name", "role"}:
             raise BuildError("each file needs exactly source, name and role")
+        if not isinstance(item["source"], str) or not item["source"]:
+            raise BuildError("file source must be a non-empty string")
         name = item["name"]
         role = item["role"]
         try:
@@ -452,10 +469,44 @@ def validate_inputs(manifest_path: Path) -> InstallerInputs:
             installer_package.validate_role(role)
         except (installer_package.PackageError, TypeError) as error:
             raise BuildError(str(error)) from error
-        data = _source(manifest_path, item["source"]).read_bytes()
         if name.casefold() == tap_name.casefold():
             launch_found = True
-            if launch_mode == "direct-code":
+    if not launch_found:
+        raise BuildError("launch TAP must be one of the installed files")
+
+    return InstallerMetadata(
+        manifest=manifest,
+        version_text=version_text,
+        version=version,
+        identity=identity,
+        panel_width=panel_width,
+        tap_name=tap_name,
+        launch_mode=launch_mode,
+        placement=placement,
+        row_offset=row_offset,
+        palette=palette,
+        bar_palette=bar_palette,
+        text_palette=text_palette,
+        screen=compilation.screen,
+        screen_notice=compilation.notice,
+    )
+
+
+def validate_inputs(manifest_path: Path) -> InstallerInputs:
+    """Validate every product-owned installer input without assembling it."""
+    manifest_path = manifest_path.resolve()
+    metadata = validate_metadata(manifest_path)
+    manifest = metadata.manifest
+    stem = manifest["stem"]
+    launch_name = metadata.tap_name
+    launch_address: int | None = None
+    entries: list[installer_package.InputEntry] = []
+    for item in manifest["files"]:
+        name = item["name"]
+        role = item["role"]
+        data = _source(manifest_path, item["source"]).read_bytes()
+        if name.casefold() == metadata.tap_name.casefold():
+            if metadata.launch_mode == "direct-code":
                 launch_address, data = extract_tap_code(data)
                 launch_name = f"{stem}.BIN"
                 role = "CODE"
@@ -464,18 +515,16 @@ def validate_inputs(manifest_path: Path) -> InstallerInputs:
                     installer_package.validate_name(name)
                 except installer_package.PackageError as error:
                     raise BuildError(f"invalid direct-code name: {error}") from error
-            elif launch_mode == "tape-compact":
+            elif metadata.launch_mode == "tape-compact":
                 data = compact_tap_headers(data, stem)
         entries.append(installer_package.InputEntry(role, name, data))
-    if not launch_found:
-        raise BuildError("launch TAP must be one of the installed files")
     entries.insert(
         0,
         installer_package.InputEntry(
             "LOAD",
             f"{stem}.ZX",
             build_compact_tape_launcher(launch_name, stem)
-            if launch_mode == "tape-compact"
+            if metadata.launch_mode == "tape-compact"
             else build_local_launcher(stem, launch_name, launch_address),
             installer_package.FLAG_LAUNCHER,
         ),
@@ -484,26 +533,26 @@ def validate_inputs(manifest_path: Path) -> InstallerInputs:
         installer_package.InputEntry(
             "VERS",
             f"{stem}.VER",
-            b"SPXV" + bytes(version),
+            b"SPXV" + bytes(metadata.version),
             installer_package.FLAG_VERSION,
         )
     )
     return InstallerInputs(
         manifest=manifest,
-        version_text=version_text,
-        version=version,
-        identity=identity,
-        panel_width=panel_width,
-        tap_name=tap_name,
+        version_text=metadata.version_text,
+        version=metadata.version,
+        identity=metadata.identity,
+        panel_width=metadata.panel_width,
+        tap_name=metadata.tap_name,
         launch_name=launch_name,
         launch_address=launch_address,
-        placement=placement,
-        row_offset=row_offset,
-        palette=palette,
-        bar_palette=bar_palette,
-        text_palette=text_palette,
-        screen=compilation.screen,
-        screen_notice=compilation.notice,
+        placement=metadata.placement,
+        row_offset=metadata.row_offset,
+        palette=metadata.palette,
+        bar_palette=metadata.bar_palette,
+        text_palette=metadata.text_palette,
+        screen=metadata.screen,
+        screen_notice=metadata.screen_notice,
         entries=tuple(entries),
     )
 

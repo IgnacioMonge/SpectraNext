@@ -304,10 +304,10 @@ def load_manifest(path: Path) -> PortSpec:
     for source in _installer_source_paths(installer_manifest, installer_raw):
         _inside(repo, source, "installer source")
     try:
-        installer_inputs = build_installer.validate_inputs(installer_manifest)
+        installer_metadata = build_installer.validate_metadata(installer_manifest)
     except build_installer.BuildError as error:
         raise PortError(str(error)) from error
-    if installer_inputs.manifest["stem"] != product["stem"]:
+    if installer_metadata.manifest["stem"] != product["stem"]:
         raise PortError("port and installer stems differ")
     allowed = _strings(raw["allowed_changes"], "allowed_changes", nonempty=True)
     protected = _strings(raw["protected_changes"], "protected_changes", nonempty=True)
@@ -361,7 +361,7 @@ def load_manifest(path: Path) -> PortSpec:
         seen_paths.add(path_key)
         artifact_roles[path_key] = entry["role"]
 
-    for index, item in enumerate(installer_inputs.manifest["files"]):
+    for index, item in enumerate(installer_metadata.manifest["files"]):
         source = _relative(
             installer_manifest.parent,
             item["source"],
@@ -381,7 +381,7 @@ def load_manifest(path: Path) -> PortSpec:
         installer_manifest,
         installer_output,
         installer_preview,
-        installer_inputs.manifest["minimum_firmware"],
+        installer_metadata.manifest["minimum_firmware"],
     )
 
 

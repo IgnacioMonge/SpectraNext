@@ -146,6 +146,10 @@ segment; `**` may cross `/`; input backslashes are normalized to `/`.
 `platform/*` therefore excludes `platform/sub/file.c`, while `platform/**`
 includes it.
 
+Intake validates installer declarations and artwork without requiring generated
+payloads to exist yet. The build and installer gates still require and validate
+every declared payload before a passing report can be issued.
+
 Run the intake and seam gate before a build:
 
 ```text
