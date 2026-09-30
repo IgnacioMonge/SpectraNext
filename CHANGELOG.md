@@ -54,6 +54,9 @@
 
 ### Fixed
 
+- The cartridge WiFi contract now records the vendor's extended 71-byte scan
+  result (BSSID and signed RSSI) and optional connect BSSID pointer. It specifies
+  safe handling for older name-only results and warns against inferring security.
 - New consumer ports can validate their intake before build artifacts exist. Installer declarations and artwork remain checked up front; compiled payloads and packaged resources still require full validation after the build.
 
 - The SPXI installer disarms the programmable trap before its first ROM call.

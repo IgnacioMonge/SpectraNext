@@ -45,8 +45,8 @@ One jump-table slot. Operation in `A`. Carry set is error.
 | --- | --- | --- | --- |
 | 0 | Controller status | `DE` → 4-byte IPv4 | `B` = controller status, `C` = Wi-Fi state, IPv4 **host** order at `(DE)` |
 | 1 | Wi-Fi scan | — | `A` = count |
-| 2 | Scanned SSID | `C` = index, `DE` = buffer ≥ 64 | NUL name at `(DE)` |
-| 3 | Connect AP | `HL` = SSID, `DE` = password | — |
+| 2 | Scanned AP | `C` = index, `DE` = buffer ≥ 71 | SSID bytes 0–63, BSSID bytes 64–69, signed RSSI in dBm at byte 70 |
+| 3 | Connect AP | `HL` = SSID, `DE` = password, `BC` = six-byte BSSID pointer or 0 | — |
 | 4 | Disconnect | — | — |
 | 5 | DNS | `HL` = hostname, `DE` → 4 bytes | IPv4 **host** order at `(DE)` |
 | 6 | Engine call (JSONPath) | `HL` = input path with mount prefix (`N:path`), `DE` = output path on RAM XFS, `BC` = argv operation string, space-separated; all NUL-terminated | — |
@@ -58,6 +58,22 @@ Operation `8` and above return carry immediately: the dispatcher is a
 
 C wrappers are in `spectranext.h`, linked from `libspectranet` /
 `libspectranet_np`. They are `__z88dk_callee` except detect.
+
+### Extended Wi-Fi results
+
+Verified 2026-09-30 against the vendor's
+[library API](https://docs.spectranext.net/api/libraries/spectranext#spectranext_wifi_get_access_point).
+That page documents the 71-byte result and optional BSSID argument for connect.
+The public SDK header at `0a7b10e` and the syscall overview still describe the
+older name-only result and two-argument connect wrapper; do not derive buffer
+sizes or the current register contract from those older declarations.
+
+Allocate all 71 bytes even when only the name is wanted. Zero the seven metadata
+bytes before each scan-result call so a firmware that writes only the original
+64-byte name cannot leave stale data. RSSI 0 and an all-zero BSSID mean metadata
+is unavailable. Pass `BC=0` for manual SSIDs or an unknown BSSID; a scanned BSSID
+can select the intended AP among duplicate names. This extension has no security
+or authentication-mode field: do not infer an open network from missing metadata.
 
 ### Op 6, `spectranext_enginecall()`
 
