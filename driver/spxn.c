@@ -14,12 +14,12 @@
 #define ST_CLOSED     0
 #define ST_LISTENING  1
 #define ST_CONNECTED  2
+#define ST_SINGLE     3
 
 static uint8_t state = ST_CLOSED;
 static uint8_t listen_fd;
 static uint8_t conn_fd;
 static uint8_t have_listen;
-static uint8_t have_conn;
 
 /* The latest successful POLLIN poll permits one recv. Cleared by every
    later poll and when used, so stale readiness cannot authorize RECV. */
@@ -80,7 +80,6 @@ static int16_t connect_stream(const uint8_t *ip4be, uint16_t port)
     }
 
     conn_fd = fd;
-    have_conn = 1;
     state = ST_CONNECTED;
     return SPXN_OK;
 }
@@ -171,10 +170,28 @@ int16_t spxn_accept(void)
     if (rom_failed(spxn_rom_hlcall(ROM_ACCEPT))) return SPXN_EROM;
 
     conn_fd = spxn_regs.a;
-    have_conn = 1;
     state = ST_CONNECTED;
     return SPXN_OK;
 #endif
+}
+
+/* One-client service: the listening bank is already the TCP stream after
+   POLLCON. Transfer its ownership without ROM ACCEPT opening a second listener.
+   The ordinary spxn_accept() policy remains available and unchanged. */
+int16_t spxn_accept_single(void)
+{
+    int16_t flags;
+
+    if (state != ST_LISTENING) return SPXN_EBADSTATE;
+    flags = spxn_poll();
+    if (flags < 0) return flags;
+    if ((flags & (SPXN_POLLCON | SPXN_POLLNVAL)) != SPXN_POLLCON)
+        return SPXN_EBADSTATE;
+
+    conn_fd = listen_fd;
+    have_listen = 0;
+    state = ST_SINGLE;
+    return SPXN_OK;
 }
 
 int16_t spxn_poll(void)
@@ -184,7 +201,7 @@ int16_t spxn_poll(void)
     uint8_t bits;
 
     if (state == ST_LISTENING) fd = listen_fd;
-    else if (state == ST_CONNECTED) fd = conn_fd;
+    else if (state >= ST_CONNECTED) fd = conn_fd;
     else return SPXN_EBADSTATE;
 
     poll_in = 0;
@@ -194,13 +211,16 @@ int16_t spxn_poll(void)
     if (flags & ROM_ZERO) return 0;      /* nothing ready */
 
     bits = (uint8_t)(spxn_regs.bc & 0xFFu);
-    if (state == ST_CONNECTED && (bits & SPXN_POLLIN)) poll_in = 1;
+    /* ROM ACCEPT normally clears CON. A consumed listener has no ACCEPT,
+       so suppress its persistent notification after the ownership transfer. */
+    if (state == ST_SINGLE) bits &= (uint8_t)~SPXN_POLLCON;
+    if (state >= ST_CONNECTED && (bits & SPXN_POLLIN)) poll_in = 1;
     return (int16_t)bits;
 }
 
 int16_t spxn_send(const void *buf, uint16_t len) SPXN_CALLEE
 {
-    if (state != ST_CONNECTED) return SPXN_EBADSTATE;
+    if (state < ST_CONNECTED) return SPXN_EBADSTATE;
 
     spxn_regs.a = conn_fd;
     spxn_regs.de = (uint16_t)(uintptr_t)buf;
@@ -214,7 +234,7 @@ int16_t spxn_send(const void *buf, uint16_t len) SPXN_CALLEE
 
 int16_t spxn_recv(void *buf, uint16_t max) SPXN_CALLEE
 {
-    if (state != ST_CONNECTED) return SPXN_EBADSTATE;
+    if (state < ST_CONNECTED) return SPXN_EBADSTATE;
     /* RECV blocks until data arrives, so it is only safe once poll has
        said there is some. */
     if (!poll_in) return SPXN_EPOLLIN;
@@ -231,10 +251,7 @@ int16_t spxn_recv(void *buf, uint16_t max) SPXN_CALLEE
 
 void spxn_close(void)
 {
-    if (have_conn) {
-        rom_close(conn_fd);
-        have_conn = 0;
-    }
+    if (state >= ST_CONNECTED) rom_close(conn_fd);
     if (have_listen) {
         rom_close(listen_fd);
         have_listen = 0;

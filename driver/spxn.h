@@ -18,10 +18,10 @@
    MINOR for backward-compatible surface additions, PATCH for fixes that
    restore the documented semantics without changing declarations. */
 #define SPXN_API_VERSION_MAJOR 0u
-#define SPXN_API_VERSION_MINOR 9u
+#define SPXN_API_VERSION_MINOR 10u
 #define SPXN_API_VERSION_PATCH 0u
 /* Packed as 0xMMmmpp: major, minor, patch. */
-#define SPXN_API_VERSION 0x000900UL
+#define SPXN_API_VERSION 0x000A00UL
 
 #ifdef SPXN_HOST
 #define SPXN_CALLEE
@@ -79,6 +79,13 @@ int16_t spxn_listen(uint16_t port) SPXN_FASTCALL;
 /* Accept one peer and make the returned fd the connected stream. Hardware
    proof requires a distinct listener fd and accepted fd. */
 int16_t spxn_accept(void);
+
+/* One-client alternative: after a fresh POLLCON, consume the listener as the
+   connected stream without opening a replacement listener. No ROM ACCEPT.
+   No POLLCON or POLLNVAL returns EBADSTATE and retains the listener; ROM errors
+   propagate. A new poll is still required before recv. close() closes one fd.
+   Connected polls suppress persistent POLLCON so an idle stream returns zero. */
+int16_t spxn_accept_single(void);
 
 /* Listening or connected sockets: 0 when idle, else flag bits, else SPXN_*.
    POLLCON is observable but does not by itself create a connected state.

@@ -4,6 +4,10 @@
 
 ### Added
 
+- Optional `spxn_accept_single()` consumes a connected listener without
+  opening a replacement listener. Driver API 0.10.0; ordinary accept behavior
+  remains available. Connected polls suppress the persistent CON notification
+  so single-client consumers can idle normally.
 - `tools/dev port local-test` validates an integrated consumer target from its
   integration branch without requiring a new branch, worktree, commit or push.
   It reuses the full declared gate set and generic installer, records source
@@ -23,6 +27,8 @@
 
 ### Changed
 
+- TCP connection ownership is derived from the existing state, removing a
+  redundant flag and its updates without changing socket calls or errors.
 - **Breaking for installer builds:** the SPXI installer package format is now
   version 2. The runtime stages the downloaded package only in cartridge SRAM
   pages reserved from the ROM allocator, validates the CRC, table and every

@@ -143,6 +143,8 @@ static void test_poll_idle_and_flags(void)
     idle.out_bc = 0xFF;                    /* stale flags must be ignored */
     fake_rom_expect(idle);
     assert(spxn_poll() == 0);
+    expect(ROM_POLLFD, 0, 0, SPXN_POLLCON);
+    assert(spxn_poll() == SPXN_POLLCON);
 
     expect(ROM_POLLFD, 0, 0, SPXN_POLLHUP);
     assert(spxn_poll() == SPXN_POLLHUP);
@@ -419,6 +421,58 @@ static void test_rom_error_latch_controls(void)
     assert(spxn_rom_error() == 0u);
 }
 
+static void expect_single_fd(uint16_t addr, uint16_t result)
+{
+    struct rom_step s = { 0 };
+    s.addr = addr;
+    s.check_a = 1;
+    s.want_a = 0x15;
+    s.out_bc = result;
+    fake_rom_expect(s);
+}
+
+static void test_accept_single(void)
+{
+    char byte;
+    driver_reset(1);
+    assert(spxn_accept_single() == SPXN_EBADSTATE);
+    for (int round = 0; round < 8; ++round) {
+        expect(ROM_SOCKET, 0, 0x15, 0);
+        expect(ROM_BIND, 0, 0, 0);
+        expect(ROM_LISTEN, 0, 0, 0);
+        assert(spxn_listen(2000) == SPXN_OK);
+
+        expect_single_fd(ROM_POLLFD, 0);
+        assert(spxn_accept_single() == SPXN_EBADSTATE);
+        expect_single_fd(ROM_POLLFD, SPXN_POLLIN);
+        assert(spxn_accept_single() == SPXN_EBADSTATE);
+        expect_single_fd(ROM_POLLFD, SPXN_POLLCON | SPXN_POLLNVAL);
+        assert(spxn_accept_single() == SPXN_EBADSTATE);
+        expect(ROM_POLLFD, 1, 0xef, 0);
+        assert(spxn_accept_single() == SPXN_EROM);
+        assert(spxn_rom_error() == 0xef);
+
+        expect_single_fd(ROM_POLLFD, SPXN_POLLCON | SPXN_POLLIN | SPXN_POLLHUP);
+        assert(spxn_accept_single() == SPXN_OK);
+        assert(spxn_accept_single() == SPXN_EBADSTATE);
+        assert(spxn_recv(&byte, 1) == SPXN_EPOLLIN);
+        expect_single_fd(ROM_POLLFD, SPXN_POLLCON);
+        assert(spxn_poll() == 0);
+        assert(spxn_recv(&byte, 1) == SPXN_EPOLLIN);
+        expect_single_fd(ROM_POLLFD, SPXN_POLLCON | SPXN_POLLIN | SPXN_POLLHUP);
+        assert(spxn_poll() == (SPXN_POLLIN | SPXN_POLLHUP));
+        expect_single_fd(ROM_RECV, 1);
+        assert(spxn_recv(&byte, 1) == 1);
+        expect_single_fd(ROM_SEND, 1);
+        assert(spxn_send("R", 1) == 1);
+        expect_single_fd(ROM_CLOSE, 0);
+        spxn_close();
+        spxn_close();
+        assert(fake_rom_drained());
+        fake_rom_reset(1);
+    }
+}
+
 int main(void)
 {
     test_detect_gates_everything();
@@ -429,6 +483,7 @@ int main(void)
     test_failed_connect_leaks_nothing();
     test_failed_bind_closes_socket();
     test_listen_accept_and_stream();
+    test_accept_single();
     test_failed_accept_keeps_listener();
     test_state_gating();
     test_offloaded_ports_refused();

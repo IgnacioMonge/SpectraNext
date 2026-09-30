@@ -171,6 +171,23 @@ call has no capacity argument and its variable-output bound is not yet proven.
 The tree keeps `transport/link.h` verbatim. It is the contract, not a
 file to edit.
 
+### Single-client listeners
+
+`spxn_accept_single()` is an opt-in alternative to `spxn_accept()`: it checks
+fresh POLLCON readiness and transfers the listener descriptor to the connected
+stream. It does not call ROM ACCEPT or allocate a replacement listener. Existing
+users of `spxn_accept()` keep their two-descriptor behavior. Both paths still
+require a fresh poll before each receive; close releases only owned descriptors.
+For the consumed-listener stream only, poll suppresses the persistent POLLCON
+bit left uncleared without ROM ACCEPT. Idle polls therefore return zero and do
+not prevent consumers from yielding. Other poll flags and old paths are unchanged.
+
+On 2026-09-30 an isolated cartridge diagnostic completed eight Q/R/FIN/CLOSE
+cycles on the original listener without ACCEPT. This establishes the underlying
+ROM data path, not physical validation of this new C entry point or any consumer
+integration. Separate ACCEPT and pending-retry phases also completed eight cycles
+each, so the isolated diagnostic did not reproduce the consumer's orphan socket.
+
 ## Compatibility surface
 
 The driver exports product-neutral `spxn_*`. A consumer adapts its existing
@@ -428,6 +445,7 @@ int16_t spxn_resolve(const char *name, uint8_t ip4be[4]); /* callee */
 int16_t spxn_connect(const uint8_t ip4be[4], uint16_t port); /* callee */
 int16_t spxn_listen(uint16_t port); /* fastcall */
 int16_t spxn_accept(void);
+int16_t spxn_accept_single(void); /* consumes listener; no replacement */
 int16_t spxn_poll(void);
 int16_t spxn_send(const void *buf, uint16_t len); /* callee */
 int16_t spxn_recv(void *buf, uint16_t max); /* callee */
@@ -481,7 +499,7 @@ Do not link `libsocket` in v0. The body is an ASM jump-table shim.
 intended semantics; minor changes only add backward-compatible surface; patches
 preserve declarations and may correct behavior that violated the documented
 semantics. The
-current contract is **0.9.0**, for firmware `0.9-6fc153a3` or later. Source files remain selectively linkable: DNS
+current contract is **0.10.0**, for firmware `0.9-6fc153a3` or later. Source files remain selectively linkable: DNS
 is `spxresolve.c`, not part of the TCP state machine.
 
 ```
