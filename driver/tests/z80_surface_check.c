@@ -14,8 +14,8 @@
 #include "../spxtls.h"
 #include "../spxengine.h"
 
-#if SPXN_API_VERSION_MAJOR != 0u || SPXN_API_VERSION_MINOR != 9u || \
-    SPXN_API_VERSION_PATCH != 0u || SPXN_API_VERSION != 0x000900UL
+#if SPXN_API_VERSION_MAJOR != 0u || SPXN_API_VERSION_MINOR != 10u || \
+    SPXN_API_VERSION_PATCH != 0u || SPXN_API_VERSION != 0x000A00UL
 #error unexpected public API version
 #endif
 
@@ -37,6 +37,8 @@ int main(void)
     int16_t result = spxn_send_all(0, 0u, 0u);
     struct spxinfo info;
 
+    result = (int16_t)(result + spxn_accept());
+    result = (int16_t)(result + spxn_accept_single());
     result = (int16_t)(result + spxudp_open(0));
     result = (int16_t)(result + spxtime_sntp(0));
     result = (int16_t)(result + spxmount_mount(4u, &mount_spec));

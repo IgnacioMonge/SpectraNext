@@ -29,6 +29,7 @@
 
 - TCP connection ownership is derived from the existing state, removing a
   redundant flag and its updates without changing socket calls or errors.
+- The Z80 interface gate tracks API 0.10.0 and links both accept modes.
 - **Breaking for installer builds:** the SPXI installer package format is now
   version 2. The runtime stages the downloaded package only in cartridge SRAM
   pages reserved from the ROM allocator, validates the CRC, table and every
