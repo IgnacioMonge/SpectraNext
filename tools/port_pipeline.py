@@ -52,6 +52,10 @@ CAPABILITY_HARDWARE_CASES = {
     "network": ("two-instance-session",),
     "clock": ("clock-source",),
 }
+NETWORK_HARDWARE_CASES = {
+    "session": ("two-instance-session",),
+    "wifi-management": ("wifi-scan", "wifi-join", "wifi-disconnect"),
+}
 CAPABILITY_CHECK_STAGES = tuple(CAPABILITY_HARDWARE_CASES)
 SCRIPT_SUFFIXES = {".bat", ".cmd", ".mk", ".ps1", ".py", ".sh"}
 SCRIPT_NAMES = {"makefile", "gnumakefile"}
@@ -237,12 +241,16 @@ def load_manifest(path: Path) -> PortSpec:
         "checks",
         "artifacts",
     }
+    allowed = required | {"network_mode"}
     if not isinstance(raw, dict):
         raise PortError("port manifest must be a JSON object")
     if raw.get("schema") != SCHEMA:
         raise PortError(f"unsupported port manifest schema: {raw.get('schema')!r}")
-    if set(raw) != required:
-        raise PortError(f"port manifest needs exactly {sorted(required)!r}")
+    if not required <= set(raw) or not set(raw) <= allowed:
+        raise PortError(
+            f"port manifest needs {sorted(required)!r}; "
+            "network_mode is the only optional field"
+        )
 
     product = _object(raw["product"], "product", {"name", "slug", "stem"})
     if not isinstance(product["name"], str) or not product["name"].strip():
@@ -278,6 +286,13 @@ def load_manifest(path: Path) -> PortSpec:
     )
     if not all(type(value) is bool for value in capabilities.values()):
         raise PortError("capabilities values must be booleans")
+    network_mode = raw.get("network_mode", "session")
+    if not isinstance(network_mode, str) or network_mode not in NETWORK_HARDWARE_CASES:
+        raise PortError(
+            "network_mode must be 'session' or 'wifi-management'"
+        )
+    if "network_mode" in raw and not capabilities["network"]:
+        raise PortError("network_mode requires capabilities.network=true")
 
     installer = _object(
         raw["installer"], "installer", {"manifest", "output", "preview"}
@@ -686,7 +701,11 @@ def required_hardware_cases(spec: PortSpec) -> list[str]:
     capabilities = spec.raw["capabilities"]
     for capability, extra_cases in CAPABILITY_HARDWARE_CASES.items():
         if capabilities[capability]:
-            cases.extend(extra_cases)
+            cases.extend(
+                NETWORK_HARDWARE_CASES[spec.raw.get("network_mode", "session")]
+                if capability == "network"
+                else extra_cases
+            )
     return cases
 
 

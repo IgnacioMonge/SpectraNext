@@ -153,6 +153,58 @@ class PortPipelineTests(unittest.TestCase):
             ],
         )
 
+    def test_explicit_session_keeps_default_hardware_cases(self) -> None:
+        default = port_pipeline.required_hardware_cases(
+            port_pipeline.load_manifest(self.manifest)
+        )
+        self.raw["network_mode"] = "session"
+        self.write_manifest()
+        explicit = port_pipeline.required_hardware_cases(
+            port_pipeline.load_manifest(self.manifest)
+        )
+        self.assertEqual(explicit, default)
+
+    def test_wifi_management_replaces_the_session_hardware_case(self) -> None:
+        self.raw["network_mode"] = "wifi-management"
+        self.write_manifest()
+        spec = port_pipeline.load_manifest(self.manifest)
+        self.assertEqual(
+            port_pipeline.required_hardware_cases(spec),
+            [
+                "resource-install",
+                "launch",
+                "configuration-save",
+                "configuration-power-cycle",
+                "update-preserves-configuration",
+                "wifi-scan",
+                "wifi-join",
+                "wifi-disconnect",
+            ],
+        )
+        self.assertIn("network", spec.raw["checks"])
+
+    def test_network_mode_rejects_invalid_values_and_types(self) -> None:
+        for value in ("wifi", "", True, 1, None):
+            with self.subTest(value=value):
+                self.raw["network_mode"] = value
+                self.write_manifest()
+                with self.assertRaisesRegex(port_pipeline.PortError, "network_mode"):
+                    port_pipeline.load_manifest(self.manifest)
+
+    def test_explicit_network_mode_requires_network_capability(self) -> None:
+        self.raw["network_mode"] = "session"
+        self.raw["capabilities"]["network"] = False
+        del self.raw["checks"]["network"]
+        self.write_manifest()
+        with self.assertRaisesRegex(port_pipeline.PortError, "network.*true"):
+            port_pipeline.load_manifest(self.manifest)
+
+    def test_unknown_top_level_field_remains_rejected(self) -> None:
+        self.raw["unknown"] = "value"
+        self.write_manifest()
+        with self.assertRaisesRegex(port_pipeline.PortError, "only optional"):
+            port_pipeline.load_manifest(self.manifest)
+
     def local_spec(self):
         git(self.repo, "switch", "main")
         return port_pipeline.load_manifest(self.manifest)

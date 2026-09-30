@@ -4,6 +4,9 @@
 
 ### Added
 
+- Port manifests can select `network_mode: wifi-management` for physical scan,
+  join and disconnect checks. Existing network consumers retain their required
+  two-instance session; both modes keep the network command gate.
 - `tools/dev port local-test` validates an integrated consumer target from its
   integration branch without requiring a new branch, worktree, commit or push.
   It reuses the full declared gate set and generic installer, records source

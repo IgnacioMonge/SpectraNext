@@ -229,9 +229,14 @@ SPXN_DEV port hardware-template packaging/spectranext/port.json \
 The capabilities derive the required cases. Every product installs and
 launches. Configuration adds save, physical power-cycle reload and
 update-preservation. Mutable storage adds save/load and power-cycle persistence.
-Network adds a real two-instance session; clock use adds an authoritative-source
-check. Fill in the tested firmware and change
-each result from `PENDING` to `PASS` only against the bound artifact set. The
+Network adds a real two-instance session by default. A WiFi management product
+can declare top-level `"network_mode": "wifi-management"` to require physical
+`wifi-scan`, `wifi-join` and `wifi-disconnect` cases instead: discover real access
+points, obtain IPv4 after a real join, then verify disconnection. This optional
+field requires `capabilities.network: true`; its other accepted value is
+`"session"`, which preserves the default. Both modes retain the network command
+gate. Clock use adds an authoritative-source check. Fill in the tested firmware
+and change each result from `PENDING` to `PASS` only against the bound artifact set. The
 firmware identity must start with `MAJOR.MINOR[.PATCH]`; its numeric prefix must
 be at least the installer manifest's `minimum_firmware`. The generated report
 also binds that declared minimum so it cannot be silently edited later.
