@@ -47,9 +47,40 @@ Capture the full screen, including the register table and final close result.
 `ICMPPROBE DONE` means execution returned; only `ICMP ECHO VERIFIED` proves an
 echo exchange. Host mocks and checksums do not prove cartridge behavior.
 FuseX cannot execute the RAW path (unsupported socket mode `03`); no successful
-emulator echo is claimed. Physical execution of this new probe is pending.
+emulator echo is claimed.
+
+## Observed cartridge result — 2026-10-02
+
+The physical probe opened descriptor `15` with `CF=0` and recorded these
+hexadecimal register values:
+
+| Bank | Before MR/SR/PROTO | After MR/SR/PROTO |
+| --- | --- | --- |
+| 0 | `02 22 00` | `02 22 00` |
+| 1 | `00 00 00` | `03 13 00` |
+| 2 | `00 00 00` | `00 00 00` |
+| 3 | `00 00 00` | `00 00 00` |
+
+It printed `ICMP MODE NOT CONFIRMED`, `NO PACKET SENT`, closed with
+`CF=0 A=13`, printed `ICMPPROBE DONE` and returned to BASIC. Thus physical
+execution and the no-send path are confirmed; an ICMP echo is not.
+
+The selected bank advertises mode `03`, but status `13` is the W5100 TCP INIT
+code rather than IPRAW `32`, and protocol remains `00` rather than ICMP `01`.
+The tested `SOCKET(C=3, DE=1)` sequence therefore does not establish ICMP mode
+through this emulated register interface. This prevents promoting this route
+to a Sampleip Ping feature; it does not prove that the controller could never
+implement ICMP. The next prerequisite is a verified ICMP-selection contract,
+not another identical echo attempt or a guessed register write.
+
+Source commit: `74975ef59c770d6c16c8ff2a01e121f0a39bea4d`.
+TAP SHA-256:
+`77b59cf8eebdbfdf6fb5d7b1e178f67f2e81e1e18f99df238bc0a255304a0273`.
+User-supplied evidence image SHA-256:
+`acb256bc1524a98323e5ead27c1cea104e0b39062928098b9d5fc7a21919bede`.
 
 Sources: [original socket allocation](https://github.com/spectrumero/spectranet/blob/12c167d99e1fd5bfd04f50da6cf4a062285e138b/rom/w5100_sockalloc.asm),
 [original send/receive](https://github.com/spectrumero/spectranet/blob/12c167d99e1fd5bfd04f50da6cf4a062285e138b/rom/w5100_rxtx.asm),
 [WIZnet IPRAW framing](https://github.com/Wiznet/ioLibrary_Driver/blob/master/Ethernet/socket.c),
+[WIZnet socket states and protocol identifiers](https://github.com/Wiznet/ioLibrary_Driver/blob/master/Ethernet/W5100/w5100.h),
 [ICMP Echo](https://www.rfc-editor.org/rfc/rfc792).
