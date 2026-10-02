@@ -21,11 +21,12 @@ is called, and no WiFi setting, file, flash or firmware is changed.
 Protocol 1 is an experimental argument: the original Spectranet ROM ignores
 it, and RAW allocation does not prove that ICMP is selected or usable.
 
-Serve `driver/build/raw-proof.tap` on the existing development TNFS lease.
+Serve `driver/build/raw-proof.tap` as `/diagnostics/RAWPROBE.TAP` on the
+existing development TNFS lease.
 From that mount on the Spectrum:
 
 ```text
-%tapein "RAWPROBE.TAP"
+%tapein "/diagnostics/RAWPROBE.TAP"
 LOAD ""
 ```
 
@@ -50,7 +51,16 @@ ownership. Emulator results do not certify the installed cartridge firmware.
 FuseX 1.8.0-fusex-0.7 boots the TAP and completes the UDP control, but reports
 `unsupported mode 0x03 set on socket 0` at RAW allocation without reaching
 `RAWPROBE DONE`. This is an incomplete emulator run, not a RAW capability
-result. Physical cartridge validation is pending.
+result.
+
+The user's physical cartridge subsequently completed the allocation probe:
+controller `2`, WiFi `3`; UDP open `CF=0 A=16`, close `CF=0 A=00`;
+RAW open `CF=0 A=16`, close `CF=0 A=13`; `RAWPROBE DONE` and return to BASIC.
+This proves allocation and closure for that cartridge session only. ICMP
+selection, sending and receiving remain unproven. TAP SHA-256:
+`8900647b65452cbd333bce06e23d41822ab5428b07aa29c24da3c8ed0815b9c1`.
+Evidence image SHA-256:
+`803cbfa8b2ab0b8a4276db5d87d2ae770dff9e553c2b5ef742bd4f5b50af0ead`.
 
 References: [SDK socket types](https://github.com/spectranext/spectranext-sdk/blob/0a7b10e6c3ce4e92ad4a3150366f04d136ada6c4/include/sys/socket.h),
 [documented socket API](https://docs.spectranext.net/development/socket-apis),

@@ -116,6 +116,23 @@ raw-proof: raw-check $(RAW_TAP)
 raw-check: $(TEST_RAW)
 	@./$(TEST_RAW)
 
+.PHONY: icmp-proof icmp-check
+icmp-proof: icmp-check $(BUILD)/icmp-proof.tap
+
+icmp-check: $(BUILD)/test_icmp_packet.exe $(BUILD)/test_icmp_proof.exe
+	@./$(BUILD)/test_icmp_packet.exe
+	@./$(BUILD)/test_icmp_proof.exe
+
+$(BUILD)/test_icmp_packet.exe: tests/test_icmp_packet.c icmp_proof/icmp_packet.h | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) -I. tests/test_icmp_packet.c -o $@
+
+$(BUILD)/test_icmp_proof.exe: tests/test_icmp_proof.c icmp_proof/main.c icmp_proof/icmp_packet.h spxn_rom.h | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) -I. tests/test_icmp_proof.c -o $@
+
+$(BUILD)/icmp-proof.tap: Makefile icmp_proof/main.c icmp_proof/icmp_packet.h icmp_proof/probe.asm spxn_rom.asm console.asm spxn_rom.h | $(BUILD)
+	$(CC) $(CFLAGS) -pragma-define:CRT_ENABLE_EIDI=0x03 icmp_proof/main.c icmp_proof/probe.asm spxn_rom.asm console.asm -o $(BUILD)/icmp-proof -create-app
+	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/icmp-proof.map').read_text(); v=next(x for x in t.splitlines() if x.startswith('__crt_enable_eidi ')); assert int(v.split('=')[1].split(';')[0].strip()[1:],16) & 2, 'ICMP frame timeout requires interrupts enabled'"
+
 $(TEST_RAW): tests/test_raw_proof.c raw_proof/main.c spxn_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) -I. tests/test_raw_proof.c -o $@
 

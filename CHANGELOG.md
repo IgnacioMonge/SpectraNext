@@ -4,6 +4,9 @@
 
 ### Added
 
+- A standalone `icmp-proof.tap` checks the emulated socket mode before sending
+  one experimental ICMP echo, validates framed replies, and closes its owned
+  socket. Unconfirmed mode sends nothing; timeouts do not claim lack of support.
 - A standalone `raw-proof.tap` diagnoses experimental RAW socket allocation
   after a UDP open/close control, reports ROM errors, and
   closes only descriptors it owns. Opening RAW does not certify ICMP support;
