@@ -20,6 +20,7 @@ IFDEF SPXN_XFS_KEEP_HANDLES
 EXTERN _spxn_xfs_open_keep
 EXTERN _spxn_xfs_use_keep
 EXTERN _spxn_xfs_release_keep
+EXTERN _spxn_xfs_close_active
 IFDEF SPXN_ROM_HELD
 EXTERN _spxn_rom_held
 ENDIF
@@ -335,6 +336,8 @@ IFDEF SPXN_ROM_HELD
     ld (_spxn_rom_held),a
     ld a,(xfs_test_mode)
 ENDIF
+    cp 18
+    jp z,xfs_keep_cleanup_start
     cp 10
     jp z,xfs_keep_invalid_start
     cp 13
@@ -450,6 +453,46 @@ ENDIF
     jp nz,fail
     jp done
 
+xfs_keep_cleanup_start:
+    call _spxn_xfs_close_active
+    ld a,l
+    or a
+    jp nz,fail
+    ld hl,remote_ovl
+    call _spxn_xfs_open_keep
+    ld a,l
+    or a
+    jp z,fail
+    ld (keep_ovl),a
+    call _spxn_xfs_close_active
+    ld a,l
+    or a
+    jp nz,fail
+    call _spxn_xfs_close_active
+    ld a,l
+    or a
+    jp nz,fail
+    ld hl,cfg_path
+    call _esx_fopen
+    ld a,(_esx_handle)
+    or a
+    jp z,fail
+    call _spxn_xfs_close_active
+    ld a,l
+    or a
+    jp nz,fail
+    call _spxn_xfs_close_active
+    ld a,l
+    or a
+    jp nz,fail
+    ld a,(keep_ovl)
+    ld l,a
+    call _spxn_xfs_release_keep
+    ld a,l
+    or a
+    jp nz,fail
+    jp done
+
 xfs_keep_invalid_bind:
     ld hl,0
     call _spxn_xfs_use_keep
@@ -560,7 +603,7 @@ xfs_keep_predecessor_checked:
     call _esx_fread
     call result_zero
     jp nz,fail
-    call _esx_fclose
+    call _spxn_xfs_close_active
     ld a,l
     or a
     jp nz,fail
@@ -578,7 +621,7 @@ xfs_keep_ff_start:
     ld a,(xfs_test_mode)
     cp 16
     jp nz,done
-    call _esx_fclose
+    call _spxn_xfs_close_active
     ld a,l
     or a
     jp nz,fail

@@ -126,6 +126,16 @@ IFDEF SPXN_XFS_KEEP_HANDLES
     PUBLIC _spxn_xfs_open_keep
     PUBLIC _spxn_xfs_use_keep
     PUBLIC _spxn_xfs_release_keep
+    PUBLIC _spxn_xfs_close_active
+
+; Idempotent cleanup also reaches owned descriptors hidden by a failed OPEN.
+; Returns 0 / $FF, preserving the ordinary CLOSE retry semantics.
+_spxn_xfs_close_active:
+    ld hl, 0
+    ld a, (active_kind)
+    or a
+    ret z
+    jp _esx_fclose
 
 ; Caller-owned read-only descriptors. OPEN inherits the current mount; the
 ; regular close only detaches. Only release_keep physically closes these fds.

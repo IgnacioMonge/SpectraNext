@@ -259,13 +259,14 @@ overlapping backup. A consumer gate must bind the linked
 symbols to its documented map. Protecting only its file browser is insufficient:
 `esx_freplace()` also scans the parent during configuration or game saves.
 
-Define `SPXN_XFS_KEEP_HANDLES` to add three optional compact-adapter calls,
+Define `SPXN_XFS_KEEP_HANDLES` to add four optional compact-adapter calls,
 without changing its 20-byte state layout or adding BSS:
 
 ```c
 uint8_t spxn_xfs_open_keep(const char *path) __z88dk_fastcall;
 uint8_t spxn_xfs_use_keep(uint8_t encoded) __z88dk_fastcall;
 uint8_t spxn_xfs_release_keep(uint8_t encoded) __z88dk_fastcall;
+uint8_t spxn_xfs_close_active(void);
 ```
 
 `open_keep` opens read-only on the current mount and returns/publishes `fd+1`,
@@ -281,6 +282,11 @@ returning failure; a failed predecessor close still preserves that predecessor.
 ROM fd `$FF` is physically closed and rejected because it cannot be encoded.
 If that rejection CLOSE fails, the public handle stays zero and READ/WRITE are disabled,
 while private ownership remains available for an `esx_fclose()` retry.
+`close_active()` returns zero without a ROM call when no descriptor is active;
+otherwise it delegates to the ordinary close, returning zero or `$FF`. Use it
+for idempotent cleanup even when `esx_handle` is zero: failed predecessor closes
+and rejected fd `$FF` may retain private ownership. A borrowed descriptor only
+detaches; its caller must still release the retained ID.
 A failed predecessor close blocks retained opens/binds and preserves the
 predecessor's private descriptor and mode. Existing path APIs still pin slot 0.
 
@@ -298,7 +304,7 @@ retain the existing outer DI, paging and buffer contracts.
 The executable adapter gate checks retained remote handles across local
 configuration writes, descriptor seeks, detachment, release retry, invalid
 handles and OPEN/LSEEK/predecessor-close failures in both ROM bridge modes.
-The optional extension adds 163 bytes CODE and zero BSS in the isolated
+The optional extension adds 174 bytes CODE and zero BSS in the isolated
 adapter composition; the option-off artifact and fixed state ABI are unchanged.
 
 Native close calls reject unknown handles and wrong handle kinds locally; they

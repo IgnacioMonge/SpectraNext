@@ -428,7 +428,8 @@ def case_seek_uses_live_file_descriptor(image, symbols) -> None:
 
 def case_retained_handles(held=False) -> None:
     base, base_symbols = build_driver()
-    check("_spxn_xfs_open_keep" not in base_symbols,
+    check(not any(name in base_symbols for name in
+                  ("_spxn_xfs_open_keep", "_spxn_xfs_close_active")),
           "optional retained API leaked into the default build")
     image, symbols = build_driver((
         "SPXN_XFS_STATE_BASE=$5B30",
@@ -461,9 +462,9 @@ def case_retained_handles(held=False) -> None:
     for mode, faults in ((10, {"open": 1}), (11, {"close": 1}),
                          (12, {"seek": 1}), (13, {"close": 1}),
                          (14, {"fd_base": 255}), (15, {"close": 1}),
-                         (16, {"fd_base": 255, "close": 1}), (17, {})):
+                         (16, {"fd_base": 255, "close": 1}), (17, {}), (18, {})):
         fault_files = files + ([MockFile(CFG_PATH, 0, b"OLD")]
-                               if mode in (13, 15) else [])
+                               if mode in (13, 15, 18) else [])
         run, stage, failed = save(image, symbols, fault_files, mode=mode, faults=faults)
         check(failed == 0 and stage == STAGE_OK,
               f"retained fault mode {mode} failed at stage {stage}")
@@ -494,7 +495,15 @@ def case_retained_handles(held=False) -> None:
         elif mode == 17:
             check(not run.named("READ") and len(run.named("VCLOSE")) == 1,
                   "invalid binding did not detach while preserving caller ownership")
-    added = ((symbols["xfs_adapter_end"] - symbols["_spxn_xfs_open_keep"]) -
+        elif mode == 18:
+            opens = run.named("OPEN")
+            closes = run.named("VCLOSE")
+            check(len(opens) == 2 and len(closes) == 2 and
+                  [c.a for c in closes] == [opens[1].out_a, opens[0].out_a] and
+                  closes[0].index > opens[1].index and
+                  all(not c.failed for c in closes),
+                  "idempotent cleanup closed a borrow or called ROM when empty")
+    added = ((symbols["xfs_adapter_end"] - symbols["_spxn_xfs_close_active"]) -
              (base_symbols["xfs_adapter_end"] - base_symbols["_esx_fopen"]))
     check(symbols["_spxn_xfs_state_end"] == base_symbols["_spxn_xfs_state_end"],
           "retained extension moved fixed state ABI")
