@@ -115,9 +115,18 @@ estados para imitar el backend antiguo.
 - Limpie solo temporales creados por la operación fallida. No borre estado
   preexistente durante rollback.
 
-Cuando un producto usa TAP, OVL y DAT, el instalador descarga y cierra primero
-el paquete remoto. Después opera solo contra el temporal XFS: seek, lectura,
-expansión, CRC, escritura y commit. No intercala handles TNFS y XFS.
+En el modelo instalado, el instalador descarga el paquete a SRAM y cierra
+su handle remoto. Valida y expande desde SRAM hacia temporales XFS de cada
+archivo; los cierra, hace commit, verifica y promueve con RENAME.
+No intercala handles TNFS y XFS.
+
+El [arranque directo HTTP(S)](porting.md#direct-https-launch-without-installation)
+es otra opción: abrir los assets antes del primer acceso local o de la sesión
+de red, conservar sus descriptores y reutilizar READ/SEEK. El adaptador compacto
+ofrece `SPXN_XFS_KEEP_HANDLES`; configuración y partidas siguen en slot 0.
+La guía incluye empaquetado, errores, límite de cuatro handles y prueba real
+apagando solo el servidor. Los assets se descargan de nuevo tras apagar el
+Spectrum; su caché de sesión no es persistencia de partidas.
 
 ## Pipeline de un consumidor
 
@@ -191,9 +200,10 @@ GitHub Pages no 404 la raíz HTTPS que monta el cartucho; no entra en
 paquete. La URL canónica es la raíz HTTPS con barra final; un acortador solo
 es alias de tecleo y no se envía al Resource Index.
 
-El recurso publicado vive en slot 2 de solo lectura. El programa instalado y
-su estado viven en slot 0. `boot.zx` es remoto y reservado; no se instala como
-autoboot local.
+El recurso publicado es de solo lectura y usa el montaje heredado del launcher
+(el Index usa slot 2). En el modelo instalado, programa y estado viven en
+slot 0; en el directo, solo el estado necesita almacenamiento local.
+`boot.zx` es remoto y reservado; no se instala como autoboot local.
 
 ## Operación
 

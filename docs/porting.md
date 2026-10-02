@@ -394,9 +394,9 @@ rest are properties the tree must already satisfy.
 ## Storage migration recipe
 
 1. Split the file layer into read-only assets and writable state.
-2. Read-only assets (overlay atlas, font, help, data blobs): ship them
-   on XFS slot 0, or mount them over HTTP during development
-   (`toolchain.md`). No code change beyond the ROM calls.
+2. Read-only assets (overlay atlas, font, help, data blobs): install them on
+   XFS slot 0, or use the direct HTTP(S) launch recipe below. Direct launch
+   requires explicit resource lifetime management, not just replacing ROM calls.
 3. Writable state (config, saved games): XFS RAM layer, then commit.
    Never on an HTTP mount. If the first write or close fails, unlink the new
    RAM-layer path before returning the error; otherwise a retry can mistake an
@@ -414,7 +414,114 @@ rest are properties the tree must already satisfy.
    `SETMOUNTPOINT`, `$3EE7`) instead of trusting the current one. A compact
    compatibility adapter may pin before every path lookup. This is the same
    trap that sends a `%save` to a TNFS server instead of the cart, seen from
-   inside a program.
+   inside a program. For direct launch, first open all remote assets on the
+   inherited launch mount; subsequent local path operations may select slot 0.
+
+### Direct HTTP(S) launch without installation
+
+Use this optional product mode when read-only assets fit the controller's
+memory and the four-handle budget. The source must be available at each launch;
+an installed package remains the option for launching without that source.
+This recipe does not change the existing port or installer acceptance gates.
+A self-contained TAP needs only the remote launcher; retain descriptors only
+for files the application actually reads during its session.
+
+The [vendor HTTP(S) filesystem documentation](https://docs.spectranext.net/filesystem/https-fs)
+places downloads at OPEN. Repeated physical OPEN/CLOSE therefore costs network
+access. Retaining the descriptor lets runtime READ/SEEK reuse the open resource;
+the cartridge server-off test is recorded in
+[status](status.md#direct-http-launch-and-local-persistence-2026-10-02).
+Do not generalize that result to TNFS or add an application cache, RAM-XFS copy,
+HTTP client, or `spxtls` dependency: HTTPS mounts already own their transport.
+
+For an existing compact `esx_*` consumer:
+
+1. Link the canonical adapter and define `SPXN_XFS_KEEP_HANDLES` when assembling
+   it (`-Ca-DSPXN_XFS_KEEP_HANDLES` through z88dk). Preserve its required state
+   and scratch bindings. Use a driver revision containing the optional API and
+   `spxn_xfs_close_active` (both present in `477615f`); see the exact signatures,
+   return values and failure rules in
+   [retained resources](storage.md#retained-read-only-resources).
+2. Detect the cartridge and initialize the adapter once. Before configuration,
+   directory lookups, any slot-0 path operation, or opening the network session,
+   call `spxn_xfs_open_keep("APP.OVL")` and the equivalent for each immutable
+   resource. Use paths relative to the inherited launch mount; do not assume
+   that the launcher chose slot 2 or 3. Each nonzero result is an encoded
+   `fd+1`; keep it in consumer-owned storage for the session.
+3. Change only the asset open/close boundaries. Before each logical asset
+   read, require `spxn_xfs_use_keep(id) == 1`, then explicitly seek to the
+   required offset (zero when replacing an ordinary reopen). Binding does not
+   rewind. Reuse the existing READ/SEEK, exact-length and format checks.
+   Ordinary close detaches the borrowed descriptor; it must not physically
+   release the retained resource after each overlay or data read.
+4. Keep configuration, bookmarks and saved games on local slot 0 using the
+   existing durable-write transaction and unchanged formats. A logical asset
+   read after a local save rebinds its retained descriptor; it does not reopen
+   the remote filename. No mount-variable scraping or remount is needed.
+5. On partial startup failure or actual application exit, call
+   `spxn_xfs_close_active()` even if `esx_handle` is zero, then attempt
+   `spxn_xfs_release_keep(id)` for every acquired ID. Clear an ID only after
+   release returns zero. Preserve/report failed cleanup and keep ownership for
+   retry; initialization is not cleanup. A network disconnect alone does not
+   end the lifetime of resources still needed by the running application.
+
+Native `spxf_*` consumers already receive independent descriptors: keep their
+read-only descriptors open and use native READ/SEEK/CLOSE consistently, selecting
+slot 0 explicitly for local path operations. Do not add the compact adapter or
+mix its encoded IDs with native fds. The two surfaces do not share accounting.
+
+Count retained assets, transient files/directories and any ROM-owned tape or
+loader descriptor together: **at most four**. Two assets plus one transient
+handle leave only one for the loader. The optional adapter adds no BSS; the
+consumer stores one byte per retained ID. It does not remove the controller's
+memory limit or the per-call cartridge I/O cost. Measure larger asset sets on
+hardware; consolidate compatible assets in an atlas or retain the installed
+model when the budget cannot be met. Do not unmount while descriptors are live.
+
+Build a direct resource in the consumer using existing platform helpers:
+
+- Generate remote `boot.zx` with
+  `tools/build_installer.py`'s `build_compact_tape_launcher("APP.TAP", "APP")`.
+  Import that function from the external checkout in the consumer's packaging
+  step. It emits tokenized BASIC `%tapein"APP.TAP":LOAD ""` with autostart and
+  preserves the mount. `build_local_launcher` selects slot 0 for TAPs and is
+  therefore not the direct remote entry point.
+- Give `tools/package_resource.py` a consumer-owned manifest containing that
+  boot file and matching TAP/OVL/DAT inputs. Adapt the
+  [resource manifest](resource-package.example.json) to the actual file set;
+  a direct resource needs no installed `APP.ZX` or SPXI package. The packager
+  produces metadata, hashes, `index.txt`, `index.html` and `.nojekyll` in a new
+  or empty output directory. Do not hand-encode BASIC or copy the installer.
+- Publish a coherent, versioned directory only through the authorized release
+  process. HTTP is for LAN tests; the public resource uses HTTPS. Keep remote
+  `boot.zx` out of the owner's local slot-0 autoboot file.
+
+Validate each consumer independently; another product's PASS is not inherited:
+
+1. Run its build/memory/overlay and storage gates. Check partial OPEN failure,
+   failed bind/seek/close, repeated resource use across local saves, and cleanup.
+2. From the consumer root, serve the staged resource with
+   `<SpectraNext>/tools/dev http --root <resource> --port 8000`. Record the
+   firmware, source revisions, payload hashes and access log. On the cartridge,
+   use the printed URL in `%mount 3,"http://<host>:8000/"`, then `%fs 3` and
+   `%load "boot.zx"`. Use an available slot; do not unmount live handles.
+3. Require direct startup and one download per retained asset. Stop only the
+   HTTP server and verify it is unreachable. Without resetting the cartridge
+   or disabling its network, repeatedly load all relevant overlays/data while
+   exercising the application's live network session and local state screens.
+4. Restore the same HTTP resource. Save a recognizable setting and a disposable
+   bookmark or game save, wait for successful completion, then power-cycle
+   normally and reload from HTTP. Check those local values survived. Repeat
+   with an update and deletion to catch stale persistent state. Asset downloads
+   after a power cycle are expected; retained resource data is session-only.
+5. Repeat direct launch over the intended HTTPS endpoint and exercise failure
+   recovery and installed-launch compatibility. Follow the hardware procedure
+   in [toolchain](toolchain.md#hardware-safety); record only observed results.
+
+Sampleport and sampleboard can use this recipe at their own resource boundary;
+their asset counts, writable paths and loader lifetimes still need inspection.
+No changes to their game/session rules or copies of another consumer's code
+are needed to establish the storage pattern.
 
 ### Multi-file applications (TAP + OVL + DAT)
 
@@ -425,7 +532,8 @@ they live at run time.
 
 | Model | Where OVL/DAT live | Cost |
 | --- | --- | --- |
-| Development | On the network mount, slot 3 | Change an asset on the host and the next load has it. Every overlay open crosses the network, and these apps open overlays constantly |
+| Reopening remote assets | On the selected network mount | Each physical HTTP(S) OPEN downloads again; expensive when repeated for every overlay |
+| Direct launch with retained assets | HTTP(S), inherited launch mount | Download once per asset at startup; keep descriptors for READ/SEEK, writable state on slot 0. Requires controller memory and handle budget |
 | Standalone | Committed to XFS flash, slot 0 | Local opens, no host, no network. What the SD card does today |
 
 Installing to flash without USB: paths carry no slot prefix and `%cp` is
@@ -773,9 +881,11 @@ installer/launcher:
 5. Select slot 0 and launch the product-named local loader. Runtime overlay,
    asset, save and configuration lookups pin slot 0 independently.
 
-This first-run copy is required for overlay-heavy products: HTTP(S) is
-read-only, cannot hold saves or configuration, and network-backed overlay
-loads would remain slow on every run.
+This first-run copy belongs to the installed model and enables startup without
+the remote source. Overlay-heavy products may instead use
+[direct launch with retained resources](#direct-https-launch-without-installation),
+keeping only writable state on slot 0. Repeated physical HTTP(S) opens remain
+expensive; retaining descriptors removes that repeated download from the session.
 
 #### Standard USB installation
 

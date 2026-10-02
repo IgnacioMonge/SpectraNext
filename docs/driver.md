@@ -132,8 +132,12 @@ path, output path and argv-shaped operation through `$3EF0` operation 6.
 JSONPath therefore costs no parser, result tree or 256-byte command buffer on
 the Z80; applications pay only for the wrapper when they select it.
 
-The compatibility adapter deliberately owns one live file-or-directory handle.
-Opening another closes the previous handle first. Absolute seek uses the
+The compatibility adapter has one active file-or-directory binding. By default,
+opening another closes its owned predecessor. The optional
+[retained-resource API](storage.md#retained-read-only-resources) can instead
+borrow a caller-owned read-only descriptor; replacing or closing that binding
+only detaches it. See the [direct launch recipe](porting.md#direct-https-launch-without-installation).
+Absolute seek uses the
 native ROM `LSEEK` ABI (`A=fd`, `C=SEEK_SET`, `DEHL=offset`) and therefore
 preserves the live descriptor and open mode in one jump-table call. It does
 not close, reopen or read through the skipped prefix. Because compatibility

@@ -176,9 +176,13 @@ For storage, choose one seam:
   consumer;
 - `adapters/xfs_compat.asm` for an existing compact `esx_*` ABI.
 
+For remote assets without installation, follow the
+[direct HTTP(S) launch recipe](docs/porting.md#direct-https-launch-without-installation):
+retain resource descriptors for the session and keep writable state on local XFS.
+
 Do not keep native `spxf_*` and compact-adapter handles live together. Close a
-native batch with `spxf_close_all()` before entering the adapter, and close the
-adapter-owned handle before returning to native calls.
+native batch with `spxf_close_all()` before entering the adapter, and close its
+active handle and release every retained ID before returning to native calls.
 
 Only build variables, source lists, the storage backend, and seam `#ifdef`s
 belong in a normal port. Application rules, UI, session, and protocol stay

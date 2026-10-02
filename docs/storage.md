@@ -259,6 +259,11 @@ overlapping backup. A consumer gate must bind the linked
 symbols to its documented map. Protecting only its file browser is insufficient:
 `esx_freplace()` also scans the parent during configuration or game saves.
 
+### Retained read-only resources
+
+For startup order, consumer integration, packaging and cartridge tests, see
+[direct HTTP(S) launch](porting.md#direct-https-launch-without-installation).
+
 Define `SPXN_XFS_KEEP_HANDLES` to add four optional compact-adapter calls,
 without changing its 20-byte state layout or adding BSS:
 
@@ -307,6 +312,8 @@ handles and OPEN/LSEEK/predecessor-close failures in both ROM bridge modes.
 The optional extension adds 174 bytes CODE and zero BSS in the isolated
 adapter composition; the option-off artifact and fixed state ABI are unchanged.
 
+### Native and compact handle ownership
+
 Native close calls reject unknown handles and wrong handle kinds locally; they
 never hand an arbitrary descriptor from another owner to `VCLOSE` or
 `CLOSEDIR`.
@@ -314,7 +321,8 @@ never hand an arbitrary descriptor from another owner to `VCLOSE` or
 The native `spxf_*` table and compact `esx_*` adapter do not share host-side
 handle accounting. A product must not keep handles from both surfaces live at
 once: close the native batch with `spxf_close_all()` before entering the compact
-adapter, and close the adapter-owned handle before returning to native calls.
+adapter, then close its active handle and release every retained ID before
+returning to native calls.
 The physical ROM limit remains four combined file/directory handles.
 
 The compact adapter exposes read-only opens, write-only create/truncate opens

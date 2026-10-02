@@ -4,6 +4,10 @@
 
 ### Added
 
+- A reusable direct HTTP(S) launch recipe covers retained assets, local durable
+  state, loader packaging, handle limits and real-cartridge validation. It
+  corrects the former requirement to install every overlay-heavy product and
+  records the bounded HTTP/server-off and power-cycle consumer observations.
 - Optional `SPXN_XFS_KEEP_HANDLES` lets the compact storage adapter retain
   caller-owned read-only VFS descriptors across local configuration operations,
   borrow them for its existing READ/SEEK calls, and release them explicitly.
