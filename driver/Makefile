@@ -24,6 +24,7 @@ ACCEPT_TAP := $(BUILD)/accept-proof.tap
 ACCEPT_DATA_TAP := $(BUILD)/accept-data-proof.tap
 MOUNT_TAP := $(BUILD)/mount-proof.tap
 INFO_TAP := $(BUILD)/info-proof.tap
+RAW_TAP := $(BUILD)/raw-proof.tap
 TLS_TAP := $(BUILD)/tls-proof.tap
 ENGINE_TAP := $(BUILD)/engine-proof.tap
 VFS_TAP := $(BUILD)/vfs-proof.tap
@@ -95,6 +96,7 @@ TEST_TIME_UDP := $(BUILD)/test_spxtime_udp.exe
 TEST_STREAM := $(BUILD)/test_spxn_stream.exe
 TEST_ACCEPT := $(BUILD)/test_accept_proof.exe
 TEST_ACCEPT_DATA := $(BUILD)/test_accept_data_proof.exe
+TEST_RAW := $(BUILD)/test_raw_proof.exe
 
 .PHONY: all check proof mount-proof info-proof tls-proof engine-proof vfs-proof seek-proof rename-proof atomic-replace-proof commit-proof installer-persistence-proof xfs-adapter-proof adapter-check z80-check installer-check accept-proof accept-check accept-data-proof accept-data-check run test test-tools check-collector FORCE clean
 
@@ -107,6 +109,18 @@ proof: check $(TAP)
 mount-proof: check $(MOUNT_TAP)
 
 info-proof: check $(INFO_TAP)
+
+.PHONY: raw-proof raw-check
+raw-proof: raw-check $(RAW_TAP)
+
+raw-check: $(TEST_RAW)
+	@./$(TEST_RAW)
+
+$(TEST_RAW): tests/test_raw_proof.c raw_proof/main.c spxn_rom.h | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) -I. tests/test_raw_proof.c -o $@
+
+$(RAW_TAP): raw_proof/main.c spxn_rom.asm console.asm spxn_rom.h | $(BUILD)
+	$(CC) $(CFLAGS) raw_proof/main.c spxn_rom.asm console.asm -o $(BUILD)/raw-proof -create-app
 
 tls-proof: check $(TLS_TAP)
 

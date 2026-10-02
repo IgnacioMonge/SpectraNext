@@ -4,6 +4,10 @@
 
 ### Added
 
+- A standalone `raw-proof.tap` diagnoses experimental RAW socket allocation
+  after a UDP open/close control, reports ROM errors, and
+  closes only descriptors it owns. Opening RAW does not certify ICMP support;
+  the probe sends no packets and changes no firmware or stored configuration.
 - Optional `spxn_accept_single()` consumes a connected listener without
   opening a replacement listener. Driver API 0.10.0; ordinary accept behavior
   remains available. Connected polls suppress the persistent CON notification
