@@ -121,6 +121,86 @@ ENDIF
 ENDIF
 defc KIND_FILE   = 1
 defc KIND_DIR    = 2
+IFDEF SPXN_XFS_KEEP_HANDLES
+    defc KIND_BORROWED = 3
+    PUBLIC _spxn_xfs_open_keep
+    PUBLIC _spxn_xfs_use_keep
+    PUBLIC _spxn_xfs_release_keep
+
+; Caller-owned read-only descriptors. OPEN inherits the current mount; the
+; regular close only detaches. Only release_keep physically closes these fds.
+_spxn_xfs_open_keep:
+    ld a, 3
+    ld de, XFS_RDONLY_DE
+    ld bc, 0
+    call xfs_open
+    ld a, (_esx_handle)
+    ld l, a
+    ld h, 0
+    ret
+
+; L = encoded fd+1. Close/detach any predecessor before borrowing this fd.
+; Returns 1 on success, 0 on failure. The caller must own the encoded handle.
+_spxn_xfs_use_keep:
+    push hl
+    ld a, (active_kind)
+    or a
+    jr z, xfs_keep_bind
+    call _esx_fclose
+    ld a, l
+    or a
+    jr nz, xfs_keep_bind_close_fail
+xfs_keep_bind:
+    pop hl
+    ld a, l
+    or a
+    jr z, xfs_keep_bind_invalid
+    ld (_esx_handle), a
+    dec a
+    ld (active_fd), a
+    ld a, KIND_BORROWED
+    ld (active_kind), a
+    ld a, 1
+    ld (active_mode), a
+    ld hl, 1
+    ret
+xfs_keep_bind_close_fail:
+    pop hl
+    xor a
+    ld (_esx_handle), a
+    ld hl, 0
+    ret
+xfs_keep_bind_invalid:
+    call xfs_clear_state
+    ld hl, 0
+    ret
+
+; L = encoded fd+1. Returns 0 / $FF; failure leaves caller ownership intact.
+; A successful close detaches this fd if it is currently borrowed.
+_spxn_xfs_release_keep:
+    ld a, l
+    or a
+    jp z, xfs_close_fail
+    push hl
+    dec a
+    ld (_spxn_regs), a
+    call _spxn_rom_error_clear
+    ld hl, ROM_VCLOSE
+    call _spxn_rom_hlcall
+    pop de
+    bit 0, l
+    jp nz, xfs_close_fail
+    ld a, (active_kind)
+    cp KIND_BORROWED
+    jr nz, xfs_keep_released
+    ld a, (active_fd)
+    inc a
+    cp e
+    call z, xfs_clear_state
+xfs_keep_released:
+    ld hl, 0
+    ret
+ENDIF
 
 ; void esx_fopen(const char *path) __z88dk_fastcall
 _esx_fopen:
@@ -419,7 +499,15 @@ xfs_open_restore_args:
     pop de
     pop hl
     ld (active_path), hl
+IFDEF SPXN_XFS_KEEP_HANDLES
+    ld a, (active_mode)
+    cp 3
+    jr z, xfs_open_selected
+ENDIF
     call xfs_select_slot0
+IFDEF SPXN_XFS_KEEP_HANDLES
+xfs_open_selected:
+ENDIF
     ld hl, (active_path)
     ld (_spxn_regs + 5), hl
     ld (_spxn_regs + 3), de
@@ -432,7 +520,18 @@ xfs_open_restore_args:
     jr nz, xfs_open_fail
     ld a, (_spxn_regs)
     ld (active_fd), a
+IFDEF SPXN_XFS_KEEP_HANDLES
+    ld a, (active_mode)
+    cp 3
     ld a, KIND_FILE
+    jr nz, xfs_open_kind_ready
+    ld a, 1
+    ld (active_mode), a
+    ld a, KIND_BORROWED
+xfs_open_kind_ready:
+ELSE
+    ld a, KIND_FILE
+ENDIF
     ld (active_kind), a
     jp xfs_publish_handle
 xfs_open_fail:
@@ -443,6 +542,11 @@ xfs_open_fail:
 _esx_fread:
     ld a, (active_kind)
     cp KIND_FILE
+IFDEF SPXN_XFS_KEEP_HANDLES
+    jr z, esx_fread_file_kind
+    cp KIND_BORROWED
+esx_fread_file_kind:
+ENDIF
     jr nz, xfs_io_fail
     ld a, (active_mode)
     cp 1
@@ -495,6 +599,10 @@ _esx_fclose:
     ld a, (active_kind)
     or a
     jr z, xfs_close_fail
+IFDEF SPXN_XFS_KEEP_HANDLES
+    cp KIND_BORROWED
+    jr z, xfs_close_detach
+ENDIF
     cp KIND_DIR
     ld hl, ROM_VCLOSE
     jr nz, xfs_close_call
@@ -506,6 +614,9 @@ xfs_close_call:
     call _spxn_rom_hlcall
     bit 0, l
     jr nz, xfs_close_fail
+IFDEF SPXN_XFS_KEEP_HANDLES
+xfs_close_detach:
+ENDIF
     call xfs_clear_state
     ld hl, 0
     ret
@@ -612,6 +723,11 @@ xfs_unlink_fail:
 _spxn_xfs_fseek:
     ld a, (active_kind)
     cp KIND_FILE
+IFDEF SPXN_XFS_KEEP_HANDLES
+    jr z, spxn_xfs_fseek_file_kind
+    cp KIND_BORROWED
+spxn_xfs_fseek_file_kind:
+ENDIF
     jr nz, xfs_seek_pre_fail
     ld (_spxn_regs + 5), hl       ; low word of the signed offset
     ld a, (active_fd)
@@ -730,6 +846,11 @@ xfs_readdir_fail:
 _esx_fseek_end:
     ld a, (active_kind)
     cp KIND_FILE
+IFDEF SPXN_XFS_KEEP_HANDLES
+    jr z, esx_fseek_end_file_kind
+    cp KIND_BORROWED
+esx_fseek_end_file_kind:
+ENDIF
     jr nz, xfs_seek_end_fail
     ld a, (active_fd)
     ld (_spxn_regs), a            ; A = fd
@@ -819,8 +940,17 @@ xfs_publish_handle:
     ld a, (active_fd)
     inc a
     jr nz, xfs_publish_store
+IFDEF SPXN_XFS_KEEP_HANDLES
+    ; Even a borrowed OPEN must physically release unrepresentable fd $FF.
+    ld a, KIND_FILE
+    ld (active_kind), a
+ENDIF
     call _esx_fclose
     xor a
+IFDEF SPXN_XFS_KEEP_HANDLES
+    ; If rejecting fd $FF cannot close it, retain only CLOSE-retry ownership.
+    ld (active_mode), a
+ENDIF
 xfs_publish_store:
     ld (_esx_handle), a
     ret

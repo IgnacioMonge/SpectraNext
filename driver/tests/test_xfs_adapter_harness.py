@@ -426,6 +426,81 @@ def case_seek_uses_live_file_descriptor(image, symbols) -> None:
           f"seek registers are not fd/SEEK_SET/DEHL=2: {seek}")
 
 
+def case_retained_handles(held=False) -> None:
+    base, base_symbols = build_driver()
+    check("_spxn_xfs_open_keep" not in base_symbols,
+          "optional retained API leaked into the default build")
+    image, symbols = build_driver((
+        "SPXN_XFS_STATE_BASE=$5B30",
+        "SPXN_XFS_DIR_SCRATCH=$7000",
+        "SPXN_XFS_SCRATCH_PRESERVE_SIZE=0",
+        "SPXN_XFS_KEEP_HANDLES=1",
+    ) + (("SPXN_ROM_HELD=1",) if held else ()))
+    files = [MockFile("APP.OVL", 2, b"OVLY"),
+             MockFile("APP.DAT", 2, b"DATA"),
+             MockFile(CFG_DIR, 0, b"", directory=True)]
+    result, stage, failed = save(image, symbols, files, mode=9)
+    check(failed == 0 and stage == STAGE_OK,
+          f"retained files/local config failed at stage {stage}")
+    opens = result.named("OPEN")
+    check([(c.path, c.slot) for c in opens] ==
+          [("APP.OVL", 2), ("APP.DAT", 2), (CFG_PATH, 0)],
+          f"retained asset/local OPEN routing changed: {opens}")
+    asset_fds = [c.out_a for c in opens[:2]]
+    closes = result.named("VCLOSE")
+    check([c.a for c in closes] == [opens[2].out_a, *asset_fds],
+          "detaching or replacing a borrow physically closed a retained file")
+    check(all(c.slot == 0 for c in result.named("OPENDIR") +
+              result.named("WRITE") + result.named("CHMOD")),
+          "local configuration operation escaped slot 0")
+    check(len(result.named("WRITE")) == 1,
+          "a borrowed read-only file reached ROM WRITE")
+    check([c.a for c in result.named("READ")] ==
+          [asset_fds[0], asset_fds[1], asset_fds[1]],
+          "retained reads used a stale descriptor or read after release")
+    for mode, faults in ((10, {"open": 1}), (11, {"close": 1}),
+                         (12, {"seek": 1}), (13, {"close": 1}),
+                         (14, {"fd_base": 255}), (15, {"close": 1}),
+                         (16, {"fd_base": 255, "close": 1}), (17, {})):
+        fault_files = files + ([MockFile(CFG_PATH, 0, b"OLD")]
+                               if mode in (13, 15) else [])
+        run, stage, failed = save(image, symbols, fault_files, mode=mode, faults=faults)
+        check(failed == 0 and stage == STAGE_OK,
+              f"retained fault mode {mode} failed at stage {stage}")
+        if mode == 10:
+            check(not run.named("READ") and not run.named("VCLOSE"),
+                  "invalid retained handle reached ROM I/O")
+        elif mode == 11:
+            closes = run.named("VCLOSE")
+            check(len(closes) == 2 and closes[0].failed and not closes[1].failed,
+                  "failed release did not preserve caller ownership for retry")
+            check(len(run.named("READ")) == 1,
+                  "release failure lost the borrow or success kept it active")
+        elif mode == 12:
+            check(len(run.named("LSEEK")) == 1 and run.named("LSEEK")[0].failed,
+                  "seek failure was not propagated")
+        elif mode in (13, 15):
+            check(len(run.named("OPEN")) == 1 and not run.named("READ"),
+                  "failed predecessor close permitted replacement OPEN or READ")
+            check(len(run.named("VCLOSE")) == 2,
+                  "failed predecessor close lost its owned descriptor")
+        elif mode in (14, 16):
+            check(run.named("OPEN")[0].out_a == 255 and
+                  len(run.named("VCLOSE")) == (2 if mode == 16 else 1) and
+                  run.named("VCLOSE")[0].a == 255 and
+                  run.named("VCLOSE")[0].failed == (mode == 16) and
+                  not run.named("VCLOSE")[-1].failed and not run.named("READ"),
+                  "unrepresentable fd $FF was not physically closed/rejected")
+        elif mode == 17:
+            check(not run.named("READ") and len(run.named("VCLOSE")) == 1,
+                  "invalid binding did not detach while preserving caller ownership")
+    added = ((symbols["xfs_adapter_end"] - symbols["_spxn_xfs_open_keep"]) -
+             (base_symbols["xfs_adapter_end"] - base_symbols["_esx_fopen"]))
+    check(symbols["_spxn_xfs_state_end"] == base_symbols["_spxn_xfs_state_end"],
+          "retained extension moved fixed state ABI")
+    print(f"Retained adapter gate: PASS (+{added} CODE, +0 BSS bytes)")
+
+
 def reject_memory_layout(defines: tuple[str, ...], message: str) -> None:
     try:
         build_driver(defines)
@@ -495,6 +570,8 @@ def main() -> int:
     case_failed_predecessor_close_preserves_mode(image, symbols)
     case_seek_uses_live_file_descriptor(image, symbols)
     case_relative_replace_uses_current_directory()
+    case_retained_handles()
+    case_retained_handles(held=True)
     unguarded_image, unguarded_symbols = build_driver(
         (
             "SPXN_XFS_STATE_BASE=$5B30",

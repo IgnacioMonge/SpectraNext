@@ -259,6 +259,48 @@ overlapping backup. A consumer gate must bind the linked
 symbols to its documented map. Protecting only its file browser is insufficient:
 `esx_freplace()` also scans the parent during configuration or game saves.
 
+Define `SPXN_XFS_KEEP_HANDLES` to add three optional compact-adapter calls,
+without changing its 20-byte state layout or adding BSS:
+
+```c
+uint8_t spxn_xfs_open_keep(const char *path) __z88dk_fastcall;
+uint8_t spxn_xfs_use_keep(uint8_t encoded) __z88dk_fastcall;
+uint8_t spxn_xfs_release_keep(uint8_t encoded) __z88dk_fastcall;
+```
+
+`open_keep` opens read-only on the current mount and returns/publishes `fd+1`,
+or zero on failure. The caller owns that retained descriptor; `use_keep`
+borrows one caller-owned encoded handle for ordinary `esx_fread`, absolute
+seek and end seek, returning 1 or zero. The ordinary close and replacement
+open detach a borrow without physically closing it. WRITE rejects a borrow.
+`release_keep` physically closes the supplied descriptor, returning zero or
+`$FF`; only success detaches a matching current borrow. A failed release
+preserves ownership and the active borrow for retry. Encoded zero is invalid.
+`use_keep(0)` closes/detaches its predecessor before
+returning failure; a failed predecessor close still preserves that predecessor.
+ROM fd `$FF` is physically closed and rejected because it cannot be encoded.
+If that rejection CLOSE fails, the public handle stays zero and READ/WRITE are disabled,
+while private ownership remains available for an `esx_fclose()` retry.
+A failed predecessor close blocks retained opens/binds and preserves the
+predecessor's private descriptor and mode. Existing path APIs still pin slot 0.
+
+Keep the retained IDs separately; assigning `esx_handle` does not bind one.
+Initialize the adapter only before opening handles: init clears private state,
+it does not close descriptors. On partial startup failure release already
+opened retained files, and release every retained descriptor before returning
+to BASIC or unmounting its source. Count ROM-owned launch/tape descriptors too:
+two retained assets plus the compact transient file/directory consume three of
+the four VFS slots. Socket descriptors belong to another namespace. Hardware
+must establish the post-launch budget and controller cache lifetime; this API
+does not promise that any particular protocol caches files. ROM-held builds
+retain the existing outer DI, paging and buffer contracts.
+
+The executable adapter gate checks retained remote handles across local
+configuration writes, descriptor seeks, detachment, release retry, invalid
+handles and OPEN/LSEEK/predecessor-close failures in both ROM bridge modes.
+The optional extension adds 163 bytes CODE and zero BSS in the isolated
+adapter composition; the option-off artifact and fixed state ABI are unchanged.
+
 Native close calls reject unknown handles and wrong handle kinds locally; they
 never hand an arbitrary descriptor from another owner to `VCLOSE` or
 `CLOSEDIR`.

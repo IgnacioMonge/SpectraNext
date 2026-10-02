@@ -16,6 +16,14 @@ PUBLIC xfs_existed
 PUBLIC xfs_record
 PUBLIC xfs_test_mode
 
+IFDEF SPXN_XFS_KEEP_HANDLES
+EXTERN _spxn_xfs_open_keep
+EXTERN _spxn_xfs_use_keep
+EXTERN _spxn_xfs_release_keep
+IFDEF SPXN_ROM_HELD
+EXTERN _spxn_rom_held
+ENDIF
+ENDIF
 EXTERN _esx_freplace
 EXTERN _esx_fopen
 EXTERN _esx_fcreate
@@ -51,6 +59,10 @@ defc PRESERVE_SIZE     = 64
 
 xfs_test_start:
     ld a,(xfs_test_mode)
+IFDEF SPXN_XFS_KEEP_HANDLES
+    cp 9
+    jp nc,xfs_keep_start
+ENDIF
     cp 1
     jp z,xfs_missing_parent_start
     cp 2
@@ -315,6 +327,280 @@ xfs_seek_start:
     or a
     jp z,done
     jp fail
+
+IFDEF SPXN_XFS_KEEP_HANDLES
+xfs_keep_start:
+IFDEF SPXN_ROM_HELD
+    ld a,1
+    ld (_spxn_rom_held),a
+    ld a,(xfs_test_mode)
+ENDIF
+    cp 10
+    jp z,xfs_keep_invalid_start
+    cp 13
+    jp z,xfs_keep_predecessor_start
+    cp 15
+    jp z,xfs_keep_predecessor_start
+    cp 14
+    jp z,xfs_keep_ff_start
+    cp 16
+    jp z,xfs_keep_ff_start
+    ld hl,remote_ovl
+    call _spxn_xfs_open_keep
+    ld a,l
+    or a
+    jp z,fail
+    ld (keep_ovl),a
+    ld a,(xfs_test_mode)
+    cp 11
+    jp z,xfs_keep_release_failure
+    cp 12
+    jp z,xfs_keep_seek_failure
+    cp 17
+    jp z,xfs_keep_invalid_bind
+    ld hl,remote_dat
+    call _spxn_xfs_open_keep
+    ld a,l
+    or a
+    jp z,fail
+    ld (keep_dat),a
+    ; Regular local lookups detach the borrowed fd without closing it.
+    ld hl,cfg_path
+    call _esx_freplace
+    ld a,(_esx_handle)
+    or a
+    jp z,fail
+    ld hl,xfs_record
+    ld (_esx_buf),hl
+    ld hl,RECORD_SIZE
+    ld (_esx_count),hl
+    call _esx_fwrite
+    ld hl,(_esx_result)
+    ld de,RECORD_SIZE
+    or a
+    sbc hl,de
+    jp nz,fail
+    call _esx_fclose
+    ld a,l
+    or a
+    jp nz,fail
+    ld hl,cfg_path
+    call _esx_commit
+    call result_zero
+    jp z,fail
+    ld a,(keep_ovl)
+    ld l,a
+    call _spxn_xfs_use_keep
+    ld a,l
+    cp 1
+    jp nz,fail
+    ld hl,0
+    call _spxn_xfs_fseek
+    ld a,l
+    cp 1
+    jp nz,fail
+    call xfs_keep_read
+    jp nz,fail
+    ld a,(xfs_record)
+    cp 'O'
+    jp nz,fail
+    call _esx_fwrite
+    call result_zero
+    jp nz,fail
+    call _esx_fclose
+    ld a,l
+    or a
+    jp nz,fail
+    ld a,(keep_dat)
+    ld l,a
+    call _spxn_xfs_use_keep
+    ld a,l
+    cp 1
+    jp nz,fail
+    ld hl,0
+    call _spxn_xfs_fseek
+    ld a,l
+    cp 1
+    jp nz,fail
+    call xfs_keep_read
+    jp nz,fail
+    ld a,(xfs_record)
+    cp 'D'
+    jp nz,fail
+    ; Releasing a different retained fd must leave the active borrow intact.
+    ld a,(keep_ovl)
+    ld l,a
+    call _spxn_xfs_release_keep
+    ld a,l
+    or a
+    jp nz,fail
+    call xfs_keep_read
+    jp nz,fail
+    ld a,(xfs_record)
+    cp 'T'
+    jp nz,fail
+    ld a,(keep_dat)
+    ld l,a
+    call _spxn_xfs_release_keep
+    ld a,l
+    or a
+    jp nz,fail
+    call _esx_fread
+    call result_zero
+    jp nz,fail
+    jp done
+
+xfs_keep_invalid_bind:
+    ld hl,0
+    call _spxn_xfs_use_keep
+    ld a,l
+    or a
+    jp nz,fail
+    call _esx_fread
+    call result_zero
+    jp nz,fail
+    ld a,(keep_ovl)
+    ld l,a
+    call _spxn_xfs_release_keep
+    ld a,l
+    or a
+    jp nz,fail
+    jp done
+
+xfs_keep_invalid_start:
+    ld hl,remote_missing
+    call _spxn_xfs_open_keep
+    ld a,l
+    or a
+    jp nz,fail
+    call _esx_fread
+    call result_zero
+    jp nz,fail
+    ld hl,0
+    call _spxn_xfs_use_keep
+    ld a,l
+    or a
+    jp nz,fail
+    call _esx_fread
+    call result_zero
+    jp nz,fail
+    ld hl,0
+    call _spxn_xfs_release_keep
+    ld a,l
+    cp $FF
+    jp nz,fail
+    jp done
+
+xfs_keep_release_failure:
+    ld a,(keep_ovl)
+    ld l,a
+    call _spxn_xfs_release_keep
+    ld a,l
+    cp $FF
+    jp nz,fail
+    call xfs_keep_read
+    jp nz,fail
+    ld a,(xfs_record)
+    cp 'O'
+    jp nz,fail
+    ld a,(keep_ovl)
+    ld l,a
+    call _spxn_xfs_release_keep
+    ld a,l
+    or a
+    jp nz,fail
+    call _esx_fread
+    call result_zero
+    jp nz,fail
+    jp done
+
+xfs_keep_seek_failure:
+    ld hl,0
+    call _spxn_xfs_fseek
+    ld a,l
+    or a
+    jp nz,fail
+    call xfs_keep_read
+    jp nz,fail
+    ld a,(xfs_record)
+    cp 'O'
+    jp nz,fail
+    ld a,(keep_ovl)
+    ld l,a
+    call _spxn_xfs_release_keep
+    ld a,l
+    or a
+    jp nz,fail
+    jp done
+
+xfs_keep_predecessor_start:
+    ; Failed local CLOSE blocks both binding and new retained OPEN, retaining
+    ; its private write-only mode until an explicit retry succeeds.
+    ld hl,cfg_path
+    call _esx_fcreate
+    ld a,(_esx_handle)
+    or a
+    jp z,fail
+    ld a,(xfs_test_mode)
+    cp 15
+    jr z,xfs_keep_predecessor_open
+    ld hl,1
+    call _spxn_xfs_use_keep
+    ld a,l
+    or a
+    jp nz,fail
+    jr xfs_keep_predecessor_checked
+xfs_keep_predecessor_open:
+    ld hl,remote_ovl
+    call _spxn_xfs_open_keep
+    ld a,l
+    or a
+    jp nz,fail
+xfs_keep_predecessor_checked:
+    call _esx_fread
+    call result_zero
+    jp nz,fail
+    call _esx_fclose
+    ld a,l
+    or a
+    jp nz,fail
+    jp done
+
+xfs_keep_ff_start:
+    ld hl,remote_ovl
+    call _spxn_xfs_open_keep
+    ld a,l
+    or a
+    jp nz,fail
+    call _esx_fread
+    call result_zero
+    jp nz,fail
+    ld a,(xfs_test_mode)
+    cp 16
+    jp nz,done
+    call _esx_fclose
+    ld a,l
+    or a
+    jp nz,fail
+    jp done
+
+xfs_keep_read:
+    ld hl,xfs_record
+    ld (_esx_buf),hl
+    ld hl,2
+    ld (_esx_count),hl
+    call _esx_fread
+    ld hl,(_esx_result)
+    ld de,2
+    or a
+    sbc hl,de
+    ret
+remote_ovl: defm "APP.OVL",0
+remote_dat: defm "APP.DAT",0
+remote_missing: defm "MISSING.OVL",0
+keep_ovl: defb 0
+keep_dat: defb 0
+ENDIF
 
 xfs_guard_fill:
     ld hl,_spxn_xfs_scratch_preserve_base

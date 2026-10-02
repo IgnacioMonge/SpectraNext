@@ -507,7 +507,8 @@ alloc_fd:
     pop hl
     ld ix,fd_table
     ld b,FD_COUNT
-    ld c,FD_BASE
+    ld a,(fd_base)
+    ld c,a
 alloc_fd_loop:
     ld a,(ix+0)
     or a
@@ -533,7 +534,13 @@ alloc_fd_free:
 
 ; A = fd. Returns IX = descriptor slot, carry set when unknown.
 find_fd:
-    sub FD_BASE
+    push bc
+    ld c,a
+    ld a,(fd_base)
+    ld b,a
+    ld a,c
+    sub b
+    pop bc
     jr c,find_fd_bad
     cp FD_COUNT
     jr nc,find_fd_bad
@@ -908,6 +915,9 @@ crc_stream_next:
 
 do_lseek:
     ld (sv_seek),hl
+    ld hl,fault_seek
+    call fault_hit
+    jp c,finish_err
     ld a,(sv_a)
     call find_fd
     jp c,finish_err
@@ -1856,6 +1866,8 @@ fault_chmod:   defb 0
 fault_rename:  defb 0
 fault_short:   defb 0
 fault_sram:    defb 0
+fault_seek:    defb 0
+fd_base:       defb FD_BASE
 log_ptr:       defw 0
 log_last:      defw 0
 log_res_ptr:   defw 0
@@ -1972,3 +1984,6 @@ stub_unsupported:
     jp rom_hlcall                 ; $3FFA HLCALL
     defs $3FFD - ASMPC
     jp rom_ixcall                 ; $3FFD IXCALL
+
+defc harness_fault_seek = fault_seek
+defc harness_fault_fd_base = fd_base

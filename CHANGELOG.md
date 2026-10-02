@@ -4,6 +4,11 @@
 
 ### Added
 
+- Optional `SPXN_XFS_KEEP_HANDLES` lets the compact storage adapter retain
+  caller-owned read-only VFS descriptors across local configuration operations,
+  borrow them for its existing READ/SEEK calls, and release them explicitly.
+  The option adds no BSS and keeps ordinary path operations on slot 0.
+
 - A standalone `icmp-proof.tap` checks the emulated socket mode before sending
   one experimental ICMP echo, validates framed replies, and closes its owned
   socket. Unconfirmed mode sends nothing; timeouts do not claim lack of support.
