@@ -38,9 +38,10 @@ first and falls back to `py -3`.
 | `bootstrap-fusex` | Download, verify and extract pinned FuseX into ignored `tools/fusex/` (Windows x64). |
 | `build` | Run host tests and build the proof TAP for this host's collector IP; `--listen-port` can separate a same-host FuseX listener. |
 | `installer MANIFEST OUTPUT` | Compile a generic application installer, loading screen and publishable HTTPS resource. |
+| `direct [MANIFEST] [--output DIR]` | Stage the direct HTTP(S) launch resource from the same installer manifest: `boot.zx`, launch TAP with the loading screen, OVL/DAT, listing and metadata; no installer, no local copy. |
 | `build-accept` | Run host tests, both TAP builds, and static gates for the separate unsafe `ACCEPT` diagnostic. |
 | `build-accept-data` | Build and gate the bounded accepted-fd Q→R validation TAP. |
-| `deploy PATH` | Atomically copy a build to a selected serve root (default `serve/`), regenerate its `index.txt`, and copy to FuseX RAMFS when found. |
+| `deploy PATH` | Atomically copy a build to a selected serve root (default `serve/`), regenerate its `index.txt` (kept as generated when the root is a packaged resource), and copy to FuseX RAMFS when found. |
 | `tnfs` | Serve `serve/` read-write over UDP 16384. |
 | `probe` | Mount, list, write and delete against a running TNFS daemon. |
 | `http` | Serve `serve/` read-only over TCP 8000. |
@@ -216,6 +217,11 @@ LOAD ""
 
 HTTP(S) fetches on open, so rebuilding and deploying does not require a
 remount. `%fs n` only selects a slot; it never mounts one.
+
+`tools/dev http --root <resource>` serves a packaged resource (a directory
+holding `package.json`) byte for byte: its generated `index.txt` is kept, so
+the folder tested over LAN is the folder published over HTTPS and the port
+gates still recognise it. Loose build folders get their listing regenerated.
 
 ## Optional power-on mount
 

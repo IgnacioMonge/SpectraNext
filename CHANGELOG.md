@@ -4,6 +4,14 @@
 
 ### Added
 
+- `tools/dev direct [installer.json] [--output DIR] [--preview PNG]` stages the
+  direct HTTP(S) launch resource from the installer manifest: the compact
+  remote `boot.zx`, the launch TAP with its CODE block byte-identical and the
+  installer loading screen appended as SCREEN$ behind a rewritten
+  `CLEAR/BORDER 0/LOAD CODE/LOAD SCREEN$/PAUSE 100/USR` loader, the declared
+  OVL/DAT files, `index.txt`, `package.json` and host-root extras, then
+  verifies the staged bytes. Only the canonical z88dk loader is rewritten;
+  other loaders and `direct-code` launches fail closed. (`tools/direct_resource.py`)
 - A reusable direct HTTP(S) launch recipe covers retained assets, local durable
   state, loader packaging, handle limits and real-cartridge validation. It
   corrects the former requirement to install every overlay-heavy product and
@@ -77,6 +85,37 @@
 
 ### Fixed
 
+- `port run` hashed the declared artifacts before building the resource, so a
+  fresh checkout that declares `boot.zx`/`package.json` as artifacts could
+  never pass and every changed input needed two full gate runs. `run_gates`
+  now builds between the gates and the artifact fingerprint.
+- `tools/dev http --root` and `dev deploy` rewrote the generated `index.txt`
+  of a packaged resource (alphabetical, with `.nojekyll`/`index.html`), which
+  broke `port check`/`run` identity validation and made the served folder
+  differ from the published one. Packaged resources are now served byte for
+  byte; loose folders still get a regenerated listing that skips dotfiles,
+  `index.html` and names the cart's listing cannot carry.
+- `package_resource` rejected neither `.`/`..` names (a copy outside the
+  output directory) nor a `BOOT.ZX` case variant of the reserved launcher,
+  which case-sensitive hosts serve as a missing `boot.zx`.
+- The compact `esx_freplace` adapter published a live directory handle with
+  `esx_result` 0 when the CLOSEDIR after a positive scan failed, which is the
+  documented new-file signature: the consumer's unlink-if-new path could then
+  delete the existing file. The handle is now hidden while the descriptor
+  stays privately owned for a close retry; the adapter gate covers the case.
+- The SPXI installer's `HLCALL`/`IXCALL` wrappers and SRAM page copy preserve
+  IX and IY across ROM calls, as the driver bridge already does: with
+  interrupts restored, IM1 writes through IY, so a ROM call that changed it
+  corrupted RAM on the next keypress.
+- The compact adapter without `SPXN_XFS_KEEP_HANDLES` left READ/WRITE enabled
+  on an unrepresentable fd `$FF` whose rejection close failed, and the
+  installer progress bar could paint across the row when a target fell
+  behind the bar; both are guarded.
+- Non-ASCII version or listing files now report an error instead of a
+  traceback; `installer_screen_template.py` honours `--placement`;
+  `tools/dev.cmd` no longer mangles arguments containing `!`.
+- `docs/driver.md` lists every `IXCALL` user (`OPENDIR`, `MKDIR`, `RMDIR`,
+  `RENAME`, `LSEEK`, `SENDTO`, `RECVFROM` were missing).
 - The SPXI installer disarms the programmable trap before its first ROM call.
   A `%tapein` earlier in the session left it armed, which on firmware whose
   flash has an instruction boundary at `$0562` opens the NMI menu during a

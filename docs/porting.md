@@ -478,30 +478,44 @@ memory limit or the per-call cartridge I/O cost. Measure larger asset sets on
 hardware; consolidate compatible assets in an atlas or retain the installed
 model when the budget cannot be met. Do not unmount while descriptors are live.
 
-Build a direct resource in the consumer using existing platform helpers:
+Build the direct resource from the consumer root with the same installer
+manifest the installed resource uses; nothing else is declared:
 
-- Generate remote `boot.zx` with
-  `tools/build_installer.py`'s `build_compact_tape_launcher("APP.TAP", "APP")`.
-  Import that function from the external checkout in the consumer's packaging
-  step. It emits tokenized BASIC `%tapein"APP.TAP":LOAD ""` with autostart and
-  preserves the mount. `build_local_launcher` selects slot 0 for TAPs and is
-  therefore not the direct remote entry point.
-- Give `tools/package_resource.py` a consumer-owned manifest containing that
-  boot file and matching TAP/OVL/DAT inputs. Adapt the
-  [resource manifest](resource-package.example.json) to the actual file set;
-  a direct resource needs no installed `APP.ZX` or SPXI package. The packager
-  produces metadata, hashes, `index.txt`, `index.html` and `.nojekyll` in a new
-  or empty output directory. Do not hand-encode BASIC or copy the installer.
-- Publish a coherent, versioned directory only through the authorized release
-  process. HTTP is for LAN tests; the public resource uses HTTPS. Keep remote
-  `boot.zx` out of the owner's local slot-0 autoboot file.
+```
+<SpectraNext>/tools/dev direct packaging/spectranext/installer.json
+```
+
+The default output is `build/spectranext-direct/` (`--output` selects another
+new or empty directory; `--preview PNG` renders the loading screen). The
+command stages, verifies and reports:
+
+- remote `boot.zx`: the canonical compact tape launcher
+  (`%tapein"APP.TAP":LOAD ""`, autostart, inherited mount). `build_local_launcher`
+  selects slot 0 and is therefore never the direct remote entry point;
+- the launch TAP with the header compaction of the declared launch mode and the
+  installer loading screen (`screen.source`, without the installer status
+  panel) appended as a SCREEN$ block. Its one-line z88dk loader becomes
+  `CLEAR n: BORDER 0: LOAD ""CODE: LOAD ""SCREEN$: PAUSE 100: RANDOMIZE USR m`,
+  so the picture covers the ROM's `Bytes:` line and any key skips the pause.
+  The CODE block stays byte-identical. Only the canonical
+  `CLEAR n: LOAD ""CODE: RANDOMIZE USR m` loader is rewritten; another loader
+  or a `direct-code` launch fails closed instead of being silently replaced;
+- every other declared file (OVL, DAT) unchanged, plus `index.txt`,
+  `package.json`, `index.html` and `.nojekyll` from `tools/package_resource.py`.
+  No installed `APP.ZX`, SPXI package or version marker is included.
+
+Publish a coherent, versioned directory only through the authorized release
+process, separately from the installer resource. HTTP is for LAN tests; the
+public resource uses HTTPS. Keep remote `boot.zx` out of the owner's local
+slot-0 autoboot file. Do not hand-encode BASIC or copy the installer.
 
 Validate each consumer independently; another product's PASS is not inherited:
 
 1. Run its build/memory/overlay and storage gates. Check partial OPEN failure,
    failed bind/seek/close, repeated resource use across local saves, and cleanup.
 2. From the consumer root, serve the staged resource with
-   `<SpectraNext>/tools/dev http --root <resource> --port 8000`. Record the
+   `<SpectraNext>/tools/dev http --root build/spectranext-direct --port 8000`;
+   a packaged resource is served byte for byte, listing included. Record the
    firmware, source revisions, payload hashes and access log. On the cartridge,
    use the printed URL in `%mount 3,"http://<host>:8000/"`, then `%fs 3` and
    `%load "boot.zx"`. Use an available slot; do not unmount live handles.
@@ -514,6 +528,9 @@ Validate each consumer independently; another product's PASS is not inherited:
    normally and reload from HTTP. Check those local values survived. Repeat
    with an update and deletion to catch stale persistent state. Asset downloads
    after a power cycle are expected; retained resource data is session-only.
+   Before the first run, confirm slot 0 holds no `APP.OVL`/`APP.DAT` from an
+   earlier installation: a retained open that runs after a slot-0 operation
+   resolves on slot 0 and would load the stale local copy without error.
 5. Repeat direct launch over the intended HTTPS endpoint and exercise failure
    recovery and installed-launch compatibility. Follow the hardware procedure
    in [toolchain](toolchain.md#hardware-safety); record only observed results.
