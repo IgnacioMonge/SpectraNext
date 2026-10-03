@@ -1,0 +1,14 @@
+# Line endings: LF in repo and on checkout (z88dk, make, Python, pwsh all accept LF).
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.tap -text
+*.TAP -text
+*.scr -text
+*.SCR -text
+*.png -text
+*.zx -text
+*.ZX -text
+*.bin -text
+*.BIN -text
+*.rom -text
+*.o -text
