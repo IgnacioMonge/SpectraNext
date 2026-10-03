@@ -15,7 +15,7 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 try:
     from tools import build_installer, installer_package
@@ -677,7 +677,11 @@ def validate_resource_identity(spec: PortSpec, output: Path | None = None) -> No
     ) + (
         f"type=file name=package.json size={(output / 'package.json').stat().st_size}\n"
     )
-    if (output / "index.txt").read_text(encoding="ascii") != expected_index:
+    try:
+        current_index = (output / "index.txt").read_text(encoding="ascii")
+    except (OSError, UnicodeDecodeError) as error:
+        raise PortError(f"generated index.txt is unreadable: {error}") from error
+    if current_index != expected_index:
         raise PortError("generated index.txt is stale")
 
 
@@ -763,12 +767,25 @@ def _validate_gate_commands(
     return commands
 
 
-def run_gates(spec: PortSpec) -> GateRun:
+def run_gates(
+    spec: PortSpec, build: Callable[[], object] | None = None
+) -> GateRun:
+    """Execute the declared gates and bind the evidence to the artifacts.
+
+    ``build`` runs after the gates and before the artifacts are hashed, so
+    installer outputs declared as artifacts (``boot.zx``, ``package.json``)
+    are produced by this very candidate instead of a previous run. Hashing
+    before the build rejected a fresh checkout outright and made every
+    changed input need two full gate runs.
+    """
     _require_clean_seam(spec, "port run requires a committed, clean product worktree")
     authority = authority_commit()
     commit = _git(spec, "rev-parse", "HEAD")
     base_commit = _git(spec, "rev-parse", spec.repository["base"])
     run = _execute_gate_commands(spec)
+    if build is not None:
+        build()
+        _require_clean_seam(spec, "the resource build left the product worktree dirty")
     artifacts = artifact_records(spec)
     if (
         authority_commit() != authority
@@ -968,7 +985,12 @@ def local_test(spec: PortSpec, output: Path, *, zx0: str, assembler: str) -> Non
     output = _validate_report_output(spec, output, "local-test report output")
     relative = output.relative_to(spec.repo).as_posix()
     # An ignored report cannot enter its own source fingerprint on the next run.
-    _git(spec, "check-ignore", "--", relative)
+    try:
+        _git(spec, "check-ignore", "--", relative)
+    except PortError as error:
+        raise PortError(
+            f"local-test report must be a Git-ignored path inside the consumer: {relative}"
+        ) from error
     authority = authority_commit(require_clean=True)
     head = _git(spec, "rev-parse", "HEAD")
     sources = _local_sources(spec)

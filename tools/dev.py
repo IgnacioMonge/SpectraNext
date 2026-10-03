@@ -25,8 +25,10 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Iterable, Optional
 
 try:
+    from tools import package_resource as _package_resource
     from tools import port_pipeline as _port_pipeline
 except ImportError:  # Direct execution from tools/.
+    import package_resource as _package_resource  # type: ignore[no-redef]
     import port_pipeline as _port_pipeline  # type: ignore[no-redef]
 
 
@@ -527,12 +529,29 @@ def resolve_root(value: Optional[str]) -> Path:
     return root
 
 
+def generated_resource(root: Path) -> bool:
+    """A packaged resource carries package.json and its own index.txt."""
+    return (root / "package.json").is_file() and (root / "index.txt").is_file()
+
+
+def refresh_http_index(root: Path) -> Path:
+    """Keep a packaged resource byte-identical; index loose build folders."""
+    index = root / "index.txt"
+    if generated_resource(root):
+        print(f"index     : {index} (packaged resource, kept)")
+        return index
+    return write_http_index(root)
+
+
 def write_http_index(root: Path) -> Path:
     """Write the flat manifest consumed by the cart's HTTP filesystem."""
     entries = []
     for path in sorted(root.iterdir(), key=lambda item: item.name.lower()):
-        if path.is_file() and path.name != "index.txt":
-            entries.append(f"type=file name={path.name} size={path.stat().st_size}")
+        if not path.is_file() or path.name in ("index.txt", "index.html"):
+            continue
+        if path.name.startswith(".") or not _package_resource.valid_remote_name(path.name):
+            continue  # dotfiles, spaces and '=' cannot travel in the listing
+        entries.append(f"type=file name={path.name} size={path.stat().st_size}")
 
     index = root / "index.txt"
     with tempfile.NamedTemporaryFile(
@@ -568,6 +587,10 @@ def safe_deploy_name(value: str) -> str:
         or len(windows.parts) != 1
     ):
         raise RuntimeError(f"deployment name must be a single filename: {value!r}")
+    if not _package_resource.valid_remote_name(value):
+        raise RuntimeError(
+            f"deployment name cannot be listed by the HTTP filesystem: {value!r}"
+        )
     return value
 
 
@@ -604,7 +627,7 @@ def deploy(
     destination = copy_deployment(source, root, name)
     if source.stat().st_size != destination.stat().st_size:
         raise RuntimeError(f"short copy to {destination}")
-    index = write_http_index(root)
+    index = refresh_http_index(root)
     print(f"deployed  : {destination} ({destination.stat().st_size} bytes)")
     print(f"index     : {index}")
     print(f"sha256   : {sha256(destination)}")
@@ -620,7 +643,7 @@ def deploy(
 
 def serve_http(root_value: Optional[str], port: int, ip_value: Optional[str]) -> None:
     root = resolve_root(root_value)
-    write_http_index(root)
+    refresh_http_index(root)
     ip = lan_ip(ip_value)
     print(f"Serving {root} at http://{ip}:{port}/")
     print(f'%mount 3, "http://{ip}:{port}/"')
@@ -899,6 +922,27 @@ def require_clean_port_authority() -> str:
     return _port_pipeline.authority_commit(require_clean=True)
 
 
+def direct_build(manifest: str, output: str, preview: Optional[str]) -> None:
+    """Stage and verify the direct HTTP(S) resource; serve it with `dev http`."""
+    try:
+        from tools import direct_resource
+    except ImportError:  # Direct execution from tools/.
+        import direct_resource  # type: ignore[no-redef]
+
+    manifest_path = Path(manifest).resolve()
+    output_path = Path(output).resolve()
+    written = direct_resource.build(
+        manifest_path, output_path,
+        preview=Path(preview).resolve() if preview else None,
+    )
+    direct_resource.verify(manifest_path, output_path)
+    for path in written:
+        print(f"{path.name}: {path.stat().st_size} bytes")
+    print(f"resource  : {output_path}")
+    print(f"serve     : tools/dev http --root {output_path} --port 8000")
+    print('Spectrum  : %mount 3,"http://<host>:8000/"  then  %fs 3  then  %load "boot.zx"')
+
+
 def port_request(manifest: str) -> None:
     """Route a consumer port request without creating consumer state."""
     consumer = Path.cwd().resolve()
@@ -971,8 +1015,13 @@ def port_check(manifest: str) -> None:
 def port_run(manifest: str, report: str, zx0: str, assembler: str) -> None:
     require_clean_port_authority()
     spec = _port_pipeline.load_manifest(Path(manifest))
-    run = _port_pipeline.run_gates(spec)
-    written = _port_pipeline.build_resource(spec, zx0=zx0, assembler=assembler)
+    written: list[Path] = []
+    run = _port_pipeline.run_gates(
+        spec,
+        build=lambda: written.extend(
+            _port_pipeline.build_resource(spec, zx0=zx0, assembler=assembler)
+        ),
+    )
     for path in written:
         print(f"{path.name}: {path.stat().st_size} bytes")
     require_clean_port_authority()
@@ -1069,6 +1118,20 @@ def parser() -> argparse.ArgumentParser:
     installer_template.add_argument(
         "--placement", choices=("top", "bottom"), default="bottom"
     )
+
+    direct = commands.add_parser(
+        "direct",
+        help="stage a direct HTTP(S) launch resource from the installer manifest",
+    )
+    direct.add_argument(
+        "manifest", nargs="?", default="packaging/spectranext/installer.json"
+    )
+    direct.add_argument(
+        "--output",
+        default="build/spectranext-direct",
+        help="new or empty resource directory (default: build/spectranext-direct)",
+    )
+    direct.add_argument("--preview", help="256x192 PNG of the loading screen")
 
     port = commands.add_parser(
         "port", help="run the fail-closed application porting pipeline"
@@ -1221,6 +1284,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             print("artwork   : full 256x192 source; never modified on disk")
             print(f"overlay   : {args.placement}, centred, 64x16 px")
             print("style     : black PAPER, bright-white INK, condensed Ikkle font")
+        elif args.command == "direct":
+            direct_build(args.manifest, args.output, args.preview)
         elif args.command == "port":
             if args.port_command == "request":
                 port_request(args.manifest)

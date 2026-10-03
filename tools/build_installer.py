@@ -318,7 +318,7 @@ def _read_version(
             raise BuildError("version source must be a non-empty string")
         try:
             text = (manifest_path.parent / source).read_text(encoding="ascii").strip()
-        except OSError as error:
+        except (OSError, UnicodeDecodeError) as error:
             raise BuildError(f"cannot read version source: {error}") from error
     elif isinstance(value, str):
         text = value

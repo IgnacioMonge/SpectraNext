@@ -58,7 +58,7 @@ def load_manifest(path: Path) -> dict[str, Any]:
         version_path = (path.resolve().parent / source).resolve()
         try:
             version = version_path.read_text(encoding="ascii").strip()
-        except OSError as error:
+        except (OSError, UnicodeDecodeError) as error:
             raise RuntimeError(
                 f"cannot read version source {version_path}: {error}"
             ) from error
@@ -73,6 +73,8 @@ def load_manifest(path: Path) -> dict[str, Any]:
 def valid_remote_name(name: str) -> bool:
     return (
         bool(name)
+        and name not in (".", "..")
+        and not name.startswith(".")
         and all(0x21 <= ord(char) <= 0x7E for char in name)
         and "/" not in name
         and "\\" not in name
@@ -103,7 +105,8 @@ def stage(manifest_path: Path, output: Path) -> list[Path]:
             raise RuntimeError(f"source file does not exist: {source}")
         sources.append((source, name))
 
-    if "boot.zx" not in seen:
+    if not any(name == "boot.zx" for _, name in sources):
+        # Case-sensitive hosts (GitHub Pages) serve exactly this spelling.
         raise RuntimeError("published resource must contain remote boot.zx")
     if len(sources) + 1 > 128:
         raise RuntimeError("HTTP filesystem directories support at most 128 entries")

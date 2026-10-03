@@ -105,9 +105,13 @@ def main(argv: Iterable[str] | None = None) -> int:
     parser.add_argument("output", type=Path, help="6912-byte SCR template")
     parser.add_argument("--preview", type=Path, help="256x192 PNG template")
     parser.add_argument("--title", default="APPLICATION")
+    parser.add_argument(
+        "--placement", choices=("top", "bottom"), default="bottom",
+        help="status panel rows at the top or bottom of the screen",
+    )
     args = parser.parse_args(argv)
     try:
-        write_template(args.output, args.preview, args.title)
+        write_template(args.output, args.preview, args.title, args.placement)
     except (OSError, ValueError) as error:
         parser.error(str(error))
     return 0

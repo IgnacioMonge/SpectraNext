@@ -445,6 +445,40 @@ class PortPipelineTests(unittest.TestCase):
         self.assertEqual(written, [self.repo / "build/public/fresh.bin"])
         self.assertEqual(written[0].read_bytes(), b"fresh")
 
+    def test_run_gates_builds_before_hashing_declared_artifacts(self) -> None:
+        # Installer outputs live under the ignored build/ tree and only exist
+        # once this candidate's build has run (docs/port-manifest.example.json).
+        self.raw["artifacts"].append({"path": "build/public/boot.zx", "role": "BOOT"})
+        git(self.repo, "switch", "main")
+        self.write_manifest()
+        git(self.repo, "commit", "-am", "declare generated launcher artifact")
+        git(self.repo, "branch", "-f", "port/sample-app-spectranext", "main")
+        git(self.repo, "switch", "port/sample-app-spectranext")
+        spec = port_pipeline.load_manifest(self.manifest)
+        events: list[str] = []
+        artifact = self.repo / "build/public/boot.zx"
+        with self.assertRaisesRegex(port_pipeline.PortError, "missing port artifact"):
+            port_pipeline.artifact_records(spec)
+
+        def execute(candidate):
+            events.append("gates")
+            return port_pipeline.GateRun(
+                port_pipeline._expected_gate_commands(candidate),
+                "", "", "", [], port_pipeline._GATE_RUN_TOKEN,
+            )
+
+        def build():
+            events.append("build")
+            artifact.parent.mkdir(parents=True)
+            artifact.write_bytes(b"built by this candidate")
+
+        with patch.object(port_pipeline, "_execute_gate_commands", side_effect=execute):
+            run = port_pipeline.run_gates(spec, build=build)
+        self.assertEqual(events, ["gates", "build"])
+        built = [r for r in run.artifacts if r["path"] == "build/public/boot.zx"]
+        self.assertEqual(len(built), 1)
+        self.assertEqual(built[0]["size"], len(b"built by this candidate"))
+
     def test_run_requires_a_committed_candidate(self) -> None:
         (self.repo / "platform/backend.c").write_text(
             "int backend = 1;\n", encoding="utf-8"

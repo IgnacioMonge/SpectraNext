@@ -132,6 +132,30 @@ class ResourcePackageTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "unsafe"):
                 package_resource.stage(manifest, root / "public")
 
+    def test_rejects_parent_names_and_case_variant_boot(self) -> None:
+        self.assertFalse(package_resource.valid_remote_name(".."))
+        self.assertFalse(package_resource.valid_remote_name("."))
+        self.assertFalse(package_resource.valid_remote_name(".nojekyll"))
+        self.assertTrue(package_resource.valid_remote_name("APP.tap"))
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "entry.zx").write_bytes(b"ZX")
+            manifest = root / "resource.json"
+            manifest.write_text(
+                json.dumps(
+                    {
+                        "resource": "Bad",
+                        "version": "1",
+                        "minimum_firmware": "0.8",
+                        "files": [{"source": "entry.zx", "name": "BOOT.ZX"}],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(RuntimeError, "must contain remote boot.zx"):
+                package_resource.stage(manifest, root / "public")
+            self.assertFalse((root / "public").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

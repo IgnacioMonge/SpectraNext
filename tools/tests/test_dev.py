@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
+import json
 import os
 import subprocess
 import tempfile
@@ -606,6 +609,90 @@ class DeployTests(unittest.TestCase):
                 (root / "index.txt").read_text(encoding="ascii"),
                 "type=file name=a.txt size=1\ntype=file name=z.tap size=3\n",
             )
+
+    def test_http_index_skips_names_the_listing_cannot_carry(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            (root / "APP.tap").write_bytes(b"123")
+            (root / ".DS_Store").write_bytes(b"x")
+            (root / ".nojekyll").write_bytes(b"")
+            (root / "index.html").write_text("<html></html>", encoding="ascii")
+            (root / "my app.tap").write_bytes(b"x")
+            (root / "a=b.tap").write_bytes(b"x")
+
+            dev.write_http_index(root)
+
+            self.assertEqual(
+                (root / "index.txt").read_text(encoding="ascii"),
+                "type=file name=APP.tap size=3\n",
+            )
+
+    def test_packaged_resource_index_is_kept_byte_identical(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            (root / "boot.zx").write_bytes(b"ZX")
+            (root / "package.json").write_text("{}", encoding="ascii")
+            listing = "type=file name=boot.zx size=2\ntype=file name=package.json size=2\n"
+            (root / "index.txt").write_text(listing, encoding="ascii")
+
+            index = dev.refresh_http_index(root)
+
+            self.assertEqual(index, root / "index.txt")
+            self.assertEqual(index.read_text(encoding="ascii"), listing)
+            (root / "package.json").unlink()
+            dev.refresh_http_index(root)
+            self.assertEqual(
+                index.read_text(encoding="ascii"), "type=file name=boot.zx size=2\n"
+            )
+
+    def test_direct_command_stages_and_verifies_the_resource(self) -> None:
+        fixture_spec = importlib.util.spec_from_file_location(
+            "spxn_test_direct_resource",
+            Path(__file__).resolve().parent / "test_direct_resource.py",
+        )
+        fixture = importlib.util.module_from_spec(fixture_spec)
+        fixture_spec.loader.exec_module(fixture)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir).resolve()
+            (root / "packaging/spectranext").mkdir(parents=True)
+            (root / "release").mkdir()
+            (root / "packaging/spectranext/loading.scr").write_bytes(bytes(6912))
+            (root / "release/APP.tap").write_bytes(fixture.program_tap(fixture.VAL_LOADER))
+            (root / "release/APP.OVL").write_bytes(b"OVL")
+            manifest = root / "packaging/spectranext/installer.json"
+            manifest.write_text(json.dumps({
+                "resource": "Sample", "stem": "APP", "version": "1.0.0",
+                "minimum_firmware": "0.9-6fc153a3",
+                "screen": {"source": "loading.scr"},
+                "launch": {"tap": "APP.tap", "mode": "tape-compact"},
+                "files": [
+                    {"source": "../../release/APP.tap", "name": "APP.tap", "role": "TAPE"},
+                    {"source": "../../release/APP.OVL", "name": "APP.OVL", "role": "OVLY"},
+                ],
+            }), encoding="utf-8")
+            output = root / "build/spectranext-direct"
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                code = dev.main(["direct", str(manifest), "--output", str(output)])
+            self.assertEqual(code, 0, stdout.getvalue())
+            self.assertTrue((output / "boot.zx").is_file())
+            self.assertTrue((output / "package.json").is_file())
+            self.assertIn("dev http --root", stdout.getvalue())
+            # The packaged listing survives a development HTTP serve/deploy.
+            listing = (output / "index.txt").read_bytes()
+            dev.refresh_http_index(output)
+            self.assertEqual((output / "index.txt").read_bytes(), listing)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(
+                    dev.main(["direct", str(manifest), "--output", str(output)]), 1
+                )
+
+    def test_deploy_name_must_be_listable(self) -> None:
+        self.assertEqual(dev.safe_deploy_name("APP.tap"), "APP.tap")
+        for value in ("my app.tap", "a=b.tap", ".hidden.tap"):
+            with self.assertRaisesRegex(RuntimeError, "listed|single filename"):
+                dev.safe_deploy_name(value)
 
 
 if __name__ == "__main__":
