@@ -208,6 +208,8 @@ installer_hlcall_iff_enabled:
 installer_hlcall_iff_stored:
     ld (rom_iff_state),a
     pop af
+    push iy
+    push ix
     call ROM_HLCALL
     jr installer_rom_return
 
@@ -226,8 +228,14 @@ installer_ixcall_iff_enabled:
 installer_ixcall_iff_stored:
     ld (rom_iff_state),a
     pop af
+    push iy
+    push ix
     call ROM_IXCALL
 installer_rom_return:
+    ; The ROM promises neither IX nor IY (spxn_rom.asm). IM1 KEYBOARD writes
+    ; through IY once interrupts return, so restore both before any EI.
+    pop ix
+    pop iy
     ld (rom_result_hl),hl
     push af
     pop hl

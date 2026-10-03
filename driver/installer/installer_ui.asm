@@ -56,6 +56,7 @@ progress_fill:
     ld a,(bar_target)
     cp b
     jr z,progress_filled
+    ret c                       ; target behind the bar: never paint backwards
     ld a,b
     call progress_fill_pixel
     ld a,(bar_pixels)

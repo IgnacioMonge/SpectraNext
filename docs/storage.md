@@ -309,7 +309,7 @@ retain the existing outer DI, paging and buffer contracts.
 The executable adapter gate checks retained remote handles across local
 configuration writes, descriptor seeks, detachment, release retry, invalid
 handles and OPEN/LSEEK/predecessor-close failures in both ROM bridge modes.
-The optional extension adds 174 bytes CODE and zero BSS in the isolated
+The optional extension adds 171 bytes CODE and zero BSS in the isolated
 adapter composition; the option-off artifact and fixed state ABI are unchanged.
 
 ### Native and compact handle ownership

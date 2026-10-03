@@ -535,8 +535,10 @@ driver/
 
 The network and ordinary VFS surfaces share the two trampolines. Which one a ROM call
 uses is decided by whether it wants a pointer in HL: `HLCALL` needs HL for the
-entry point, so `OPEN`, `WRITE`, `STAT`, `CHMOD`, `UNLINK` and
-`GETHOSTBYNAME` go through `IXCALL`, and the rest through `HLCALL`. With the
+entry point, so every call that carries a pointer or the low offset word in HL
+(`OPEN`, `OPENDIR`, `MKDIR`, `RMDIR`, `RENAME`, `WRITE`, `LSEEK`, `STAT`,
+`CHMOD`, `UNLINK`, `SENDTO`, `RECVFROM`, `GETHOSTBYNAME`) goes through
+`IXCALL`, and the rest through `HLCALL`. With the
 `SPXN_ROM_HELD` opt-in, the same two functions select direct `JP (HL)` or
 `JP (IX)` dispatch when `spxn_rom_held` is non-zero; no consumer call sites
 change.

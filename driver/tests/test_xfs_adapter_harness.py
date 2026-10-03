@@ -268,6 +268,27 @@ def case_close_failure(image, symbols) -> None:
     )
 
 
+def case_scan_close_failure_keeps_existing_file(image, symbols) -> None:
+    """A failed CLOSEDIR after the positive scan must not look like a new file."""
+    files = [
+        MockFile(CFG_DIR, 0, b"", directory=True),
+        MockFile(CFG_PATH, 0, b"OLD"),
+    ]
+    # The first CLOSEDIR is the harness's own /CFG probe; the second is the
+    # adapter's scan close inside esx_freplace.
+    result, stage, failed = save(image, symbols, files, faults={"closedir": 2})
+    check(failed == 1 and stage == STAGE_FILE_CREATE,
+          f"failed scan close did not fail the replace (stage {stage})")
+    check(not [c for c in result.named("OPEN") if c.path == CFG_PATH],
+          "a failed scan close still opened the target for writing")
+    check(not result.named("WRITE") and not result.named("UNLINK"),
+          "a failed scan close reached WRITE/UNLINK through the new-file path")
+    stored = result.file(CFG_PATH)
+    check(stored is not None and stored.data == b"OLD"
+          and not stored.name.startswith("(unlinked)"),
+          "failed scan close lost the existing file")
+
+
 def case_commit_failure(image, symbols) -> None:
     files = [MockFile(CFG_DIR, 0, b"", directory=True)]
     result, stage, failed = save(image, symbols, files, faults={"chmod": 1})
@@ -569,6 +590,7 @@ def main() -> int:
     case_existing_dir_missing_file(image, symbols)
     case_write_failure(image, symbols)
     case_close_failure(image, symbols)
+    case_scan_close_failure_keeps_existing_file(image, symbols)
     case_commit_failure(image, symbols)
     case_missing_dir_open_fails(image, symbols)
     case_created_dir_must_verify(image, symbols)

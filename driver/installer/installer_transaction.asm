@@ -654,12 +654,16 @@ sram_copy:
 sram_copy_iff_ok:
     di
     push af
+    push iy
+    push ix
     call PAGEIN
     ld a,(sram_current)
     call PUSHPAGEA
     ldir
     call POPPAGEA
     call PAGEOUT
+    pop ix
+    pop iy
     pop af
     ret po
     ei

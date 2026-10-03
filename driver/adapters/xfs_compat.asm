@@ -353,7 +353,7 @@ xfs_replace_read_next:
     call _esx_fclose
     ld a, l
     or a
-    jr nz, xfs_replace_result_zero
+    jp nz, xfs_replace_close_fail
     ld hl, (replace_path)
     call _esx_fopen_write_trunc
     ld a, (_esx_handle)
@@ -372,13 +372,13 @@ xfs_replace_end_or_error:
     call _esx_fclose
     pop hl
     call _spxn_rom_error_set
-    jr xfs_replace_result_zero
+    jp xfs_replace_close_fail
 
 xfs_replace_missing:
     call _esx_fclose
     ld a, l
     or a
-    jr nz, xfs_replace_result_zero
+    jp nz, xfs_replace_close_fail
 
     ; A committed directory is visible in the merged XFS tree but has no RAM
     ; parent node for a new child. Hardware returns ENOENT from OPEN|O_CREAT
@@ -428,6 +428,13 @@ xfs_replace_parent_ready_for_create:
     call _esx_fcreate
     jr xfs_replace_result_zero
 
+; A failed CLOSEDIR leaves the scan directory live. Publishing esx_handle
+; (dir fd+1) with esx_result 0 would be the documented new-file signature and
+; the consumer's unlink-if-new path would delete the existing file. Hide the
+; handle and keep fd/kind private so esx_fclose() can retry the close.
+xfs_replace_close_fail:
+    xor a
+    ld (_esx_handle), a
 xfs_replace_result_zero:
     ld hl, 0
     ld (_esx_result), hl
@@ -957,10 +964,9 @@ IFDEF SPXN_XFS_KEEP_HANDLES
 ENDIF
     call _esx_fclose
     xor a
-IFDEF SPXN_XFS_KEEP_HANDLES
-    ; If rejecting fd $FF cannot close it, retain only CLOSE-retry ownership.
+    ; If rejecting fd $FF cannot close it, retain only CLOSE-retry ownership:
+    ; READ/WRITE must not reach that descriptor through a zero public handle.
     ld (active_mode), a
-ENDIF
 xfs_publish_store:
     ld (_esx_handle), a
     ret
