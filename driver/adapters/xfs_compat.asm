@@ -6,20 +6,34 @@
 SECTION code_user
 
 PUBLIC _esx_fopen
+IFNDEF SPXN_XFS_NO_UPDATE
 PUBLIC _esx_fopen_update
+ENDIF
+IFNDEF SPXN_XFS_NO_UPDATE
 PUBLIC _esx_fseek_end
+ENDIF
+IFNDEF SPXN_XFS_NO_CREATE
 PUBLIC _esx_fcreate
+ENDIF
+IFNDEF SPXN_XFS_NO_REPLACE
 PUBLIC _esx_freplace
+ENDIF
 PUBLIC _esx_fopen_write_trunc
 PUBLIC _esx_fread
 PUBLIC _esx_fwrite
 PUBLIC _esx_fclose
 PUBLIC _esx_funlink
 PUBLIC _esx_frename
+IFNDEF SPXN_XFS_NO_DIR
 PUBLIC _esx_opendir
+ENDIF
+IFNDEF SPXN_XFS_NO_DIR
 PUBLIC _esx_readdir
+ENDIF
 PUBLIC _esx_mkdir
+IFNDEF SPXN_XFS_NO_COMMIT
 PUBLIC _esx_commit
+ENDIF
 PUBLIC _spxn_xfs_fseek
 PUBLIC _spxn_xfs_init
 PUBLIC _spxn_xfs_dir_scratch
@@ -121,6 +135,18 @@ ENDIF
 ENDIF
 defc KIND_FILE   = 1
 defc KIND_DIR    = 2
+; Optional size gates, all off by default (full adapter, unchanged bytes):
+; SPXN_XFS_NO_REPLACE drops esx_freplace, SPXN_XFS_NO_DIR opendir/readdir,
+; SPXN_XFS_NO_CREATE fcreate, SPXN_XFS_NO_UPDATE fopen_update/fseek_end and
+; SPXN_XFS_NO_COMMIT commit. Replace scans directories and may create.
+IFNDEF SPXN_XFS_NO_REPLACE
+IFDEF SPXN_XFS_NO_DIR
+    ERROR "SPXN_XFS_NO_DIR requires SPXN_XFS_NO_REPLACE"
+ENDIF
+IFDEF SPXN_XFS_NO_CREATE
+    ERROR "SPXN_XFS_NO_CREATE requires SPXN_XFS_NO_REPLACE"
+ENDIF
+ENDIF
 IFDEF SPXN_XFS_KEEP_HANDLES
     defc KIND_BORROWED = 3
     PUBLIC _spxn_xfs_open_keep
@@ -219,13 +245,16 @@ _esx_fopen:
     ld bc, 0
     jp xfs_open
 
+IFNDEF SPXN_XFS_NO_CREATE
 ; void esx_fcreate(const char *path) __z88dk_fastcall
 _esx_fcreate:
     ld a, 2
     ld de, XFS_CREATE_DE
     ld bc, XFS_CREATE_BC
     jp xfs_open
+ENDIF
 
+IFNDEF SPXN_XFS_NO_UPDATE
 ; Open an existing file for update without creating or truncating it.
 ; Hardware-proven semantics of DE=$0002: append via LSEEK_END keeps the
 ; prefix intact, a missing path stays absent, and opening another file
@@ -236,7 +265,9 @@ _esx_fopen_update:
     ld de, XFS_WRITE_UPDATE_DE
     ld bc, 0
     jp xfs_open
+ENDIF
 
+IFNDEF SPXN_XFS_NO_REPLACE
 ; Positive new/existing discriminator for persistent files. Scan the parent
 ; directory for the basename instead of probing a missing child with OPEN or
 ; trusting O_EXCL (the physical RP2350 firmware accepts O_EXCL on an existing
@@ -486,6 +517,7 @@ xfs_replace_readdir_raw:
     ld hl, 1
     ld (_esx_result), hl
     ret
+ENDIF
 
 _esx_fopen_write_trunc:
     ld a, 2
@@ -711,6 +743,7 @@ _esx_mkdir:
     call _spxn_rom_ixcall
     jr xfs_path_result
 
+IFNDEF SPXN_XFS_NO_COMMIT
 ; void esx_commit(const char *path) __z88dk_fastcall
 ; Output: esx_result = 1 on success, 0 on error.
 _esx_commit:
@@ -721,6 +754,7 @@ _esx_commit:
     call _spxn_rom_error_clear
     ld hl, ROM_CHMOD
     call _spxn_rom_ixcall
+ENDIF
 xfs_path_result:
     ld a, l
     and 1
@@ -765,6 +799,7 @@ xfs_seek_pre_fail:
     ld hl, 0
     ret
 
+IFNDEF SPXN_XFS_NO_DIR
 _esx_opendir:
     push hl
     ; Release the one compatibility handle before opening a directory.
@@ -854,7 +889,9 @@ xfs_readdir_fail:
     ld hl, 0
     ld (_esx_result), hl
     ret
+ENDIF
 
+IFNDEF SPXN_XFS_NO_UPDATE
 ; Seek the active file handle to end-of-file with a zero offset, so a caller
 ; can append with esx_fopen_update(). Returns L = 0 on success / $00FF on
 ; failure; on success the ROM's resulting position (the file size) remains in
@@ -889,6 +926,7 @@ ENDIF
 xfs_seek_end_fail:
     ld hl, $00FF
     ret
+ENDIF
 
 ; Pin every path lookup to the application's XFS slot. Slot 0 is the local
 ; XFS mount (`xfs://ram/`): the ROM's boot automount config carries exactly

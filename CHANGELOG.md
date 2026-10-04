@@ -4,6 +4,12 @@
 
 ### Added
 
+- Optional size gates for the compact `esx_*` adapter: `SPXN_XFS_NO_REPLACE`,
+  `SPXN_XFS_NO_DIR`, `SPXN_XFS_NO_UPDATE`, `SPXN_XFS_NO_COMMIT` and
+  `SPXN_XFS_NO_CREATE` leave unused calls out of each copy a consumer links
+  (up to 623 of 1114 bytes). With none defined the adapter bytes are
+  unchanged; `adapter-check` also links and checks the smallest surface.
+  (`driver/adapters/xfs_compat.asm`, `docs/storage.md`)
 - `tools/dev direct [installer.json] [--output DIR] [--preview PNG]` stages the
   direct HTTP(S) launch resource from the installer manifest: the compact
   remote `boot.zx`, the launch TAP with its CODE block byte-identical and the

@@ -72,6 +72,10 @@ XFS_ADAPTER_DEFS = -DSPXN_XFS_STATE_BASE=0x5B30 \
                    -DSPXN_XFS_DIR_SCRATCH=0x662B \
                    -DSPXN_XFS_SCRATCH_PRESERVE_SIZE=0
 XFS_ADAPTER_CFLAGS = $(addprefix -Ca,$(XFS_ADAPTER_DEFS))
+# Every optional size gate on: the smallest supported adapter surface.
+XFS_ADAPTER_MIN_DEFS = -DSPXN_XFS_NO_REPLACE -DSPXN_XFS_NO_DIR \
+                       -DSPXN_XFS_NO_CREATE -DSPXN_XFS_NO_UPDATE \
+                       -DSPXN_XFS_NO_COMMIT
 ACCEPT_CFLAGS = $(PROOF_CFLAGS) -DSPXN_ACCEPT_PROOF
 ACCEPT_DATA_CFLAGS = $(CFLAGS) $(PROOF_NET_CFLAGS) -DSPXN_ACCEPT_DATA_PROOF
 
@@ -283,6 +287,8 @@ $(ACCEPT_DATA_TAP): $(ACCEPT_DATA_SRCS) $(ACCEPT_DATA_ASMS) spxn.h spxf.h spxn_r
 $(ADAPTER_CHECK): spxn_rom.asm adapters/xfs_compat.asm tests/check_adapter_artifact.py tests/test_xfs_adapter_harness.py tests/harness_xfs_driver.asm installer/harness_rom.asm installer/installer_harness.py | $(BUILD)
 	$(CC) -vn $(TARGET) -clib=$(CLIB) --no-crt -m $(XFS_ADAPTER_CFLAGS) spxn_rom.asm adapters/xfs_compat.asm -o $(ADAPTER_CHECK)
 	@$(PYTHON) tests/check_adapter_artifact.py --map $(BUILD)/adapter_check.map --bin $(ADAPTER_CHECK) --state-base 0x5B30 --dir-scratch 0x662B
+	$(CC) -vn $(TARGET) -clib=$(CLIB) --no-crt -m $(XFS_ADAPTER_CFLAGS) $(addprefix -Ca,$(XFS_ADAPTER_MIN_DEFS)) spxn_rom.asm adapters/xfs_compat.asm -o $(ADAPTER_CHECK)_min
+	@$(PYTHON) -c "import re; from pathlib import Path; t=Path('$(BUILD)/adapter_check_min.map').read_text(encoding='utf-8', errors='replace'); has=lambda s: re.search('^'+s+r'\s*=', t, re.M); gone=('_esx_freplace','_esx_opendir','_esx_readdir','_esx_fcreate','_esx_fopen_update','_esx_fseek_end','_esx_commit'); kept=('_esx_fopen','_esx_fopen_write_trunc','_esx_fread','_esx_fwrite','_esx_fclose','_esx_funlink','_esx_frename','_esx_mkdir','_spxn_xfs_fseek','_spxn_xfs_init'); assert not [s for s in gone if has(s)] and all(has(s) for s in kept), 'XFS adapter size gates leave the wrong surface'"
 	@$(PYTHON) tests/test_xfs_adapter_harness.py
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ADAPTER_CHECK)'); print(p, p.stat().st_size, 'bytes')"
 

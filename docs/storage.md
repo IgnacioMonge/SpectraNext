@@ -259,6 +259,28 @@ overlapping backup. A consumer gate must bind the linked
 symbols to its documented map. Protecting only its file browser is insufficient:
 `esx_freplace()` also scans the parent during configuration or game saves.
 
+### Optional size gates
+
+The adapter is one code section, so a consumer that links it into several
+small overlays pays for every call in each copy. Define any of these when
+assembling it to leave unused calls out; with none defined the bytes are
+unchanged:
+
+| Define | Removes |
+|---|---|
+| `SPXN_XFS_NO_REPLACE` | `esx_freplace()` and its parent scan (375 bytes) |
+| `SPXN_XFS_NO_DIR` | `esx_opendir()`, `esx_readdir()` (150 bytes) |
+| `SPXN_XFS_NO_UPDATE` | `esx_fopen_update()`, `esx_fseek_end()` (66 bytes) |
+| `SPXN_XFS_NO_COMMIT` | `esx_commit()` (21 bytes) |
+| `SPXN_XFS_NO_CREATE` | `esx_fcreate()` (11 bytes) |
+
+`esx_freplace()` scans directories and may create, so `NO_DIR` and
+`NO_CREATE` require `NO_REPLACE`; assembly fails otherwise. With all five the
+adapter keeps read, write-truncate, close, seek, unlink, rename, mkdir and init
+in 491 bytes (1114 in full; both without `SPXN_XFS_KEEP_HANDLES` and with a
+zero preserve size). `make adapter-check` links that smallest surface and
+checks which symbols remain.
+
 ### Retained read-only resources
 
 For startup order, consumer integration, packaging and cartridge tests, see
