@@ -8,6 +8,7 @@
 #include "spxn.h"
 
 #define SPXINFO_TEXT_SIZE 128u
+#define SPXINFO_VERSION_SIZE 32u
 
 struct spxinfo {
     uint8_t status;
@@ -17,5 +18,11 @@ struct spxinfo {
 /* Read the controller's opaque identity string and status byte. The driver
    guarantees text[127] == '\0' but deliberately does not parse the text. */
 int16_t spxinfo_read(struct spxinfo *out) SPXN_FASTCALL;
+
+/* Read the firmware build version through SPECTRANEXT operation 15, such as
+   "1.0-35711222". out holds SPXINFO_VERSION_SIZE bytes outside Page B and is
+   NUL-terminated on success. Firmware older than 1.0 lacks the operation and
+   reports carry; that returns SPXN_ENOTSUP with out[0] == '\0'. */
+int16_t spxinfo_version(char *out) SPXN_FASTCALL;
 
 #endif

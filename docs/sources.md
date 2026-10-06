@@ -64,6 +64,15 @@ document instead.
    `POPPAGEA $3E84` (`$0F71`) consumes it. `SETPAGEA $3E33` (`$0F4C`) writes
    the live page byte at `$3F06`, not `$3F05`.
 
+   Firmware 1.0 (`1.0-35711222`, in FuseX `1.10.0-fusex-0.1`, released
+   2026-10-06 with SDK 0.1.3 at `d03fe7e3`) adds SPECTRANEXT operation 15,
+   `spectranext_get_version()`: HL points to a 32-byte buffer outside Page B
+   and receives the NUL-terminated build version. Checked 2026-10-06 in FuseX:
+   1.0 returns no carry and `1.0-35711222`; `0.8-f15fefb8` returns carry with
+   A unchanged (15) and the buffer untouched. The 1.0 ROM no longer contains
+   the SN Index module (`$DB`). The firmware author reports that 1.0 also
+   fixes LSEEK on a retained HTTPS descriptor; that needs cartridge evidence.
+
    No `0.9-6fc153a3` image is available in this workspace, so the register
    conventions above are the 0.8 evidence for entries whose names alone are
    ambiguous. Anything that depends on a 0.9-only behaviour must say so.

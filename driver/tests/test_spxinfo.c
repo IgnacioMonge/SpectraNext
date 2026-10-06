@@ -14,6 +14,51 @@ static void fill_info(void *unused)
     strcpy(fill_target->text, "Build: 0.8-test");
 }
 
+static char version[SPXINFO_VERSION_SIZE];
+
+static void fill_version(void *unused)
+{
+    (void)unused;
+    memset(version, 'x', sizeof version);
+    memcpy(version, "1.0-35711222", 13);
+}
+
+static void test_version_contract(void)
+{
+    struct rom_step s = { 0 };
+
+    fake_rom_reset(1);
+    s.addr = ROM_SPECTRANEXT;
+    s.check_a = 1;
+    s.want_a = 15u;
+    s.check_hl = 1;
+    s.want_hl = (uint16_t)(uintptr_t)version;
+    s.fill = fill_version;
+    fake_rom_expect(s);
+    assert(spxinfo_version(version) == SPXN_OK);
+    assert(strcmp(version, "1.0-35711222") == 0);
+    assert(version[SPXINFO_VERSION_SIZE - 1u] == '\0');
+    assert(fake_rom_drained());
+
+    /* Firmware 0.8 answers operation 15 with carry and leaves A at 15. */
+    memset(version, 'x', sizeof version);
+    fake_rom_reset(1);
+    s.fill = 0;
+    s.out_a = 15u;
+    s.carry = 1u;
+    fake_rom_expect(s);
+    assert(spxinfo_version(version) == SPXN_ENOTSUP);
+    assert(version[0] == '\0');
+    assert(fake_rom_drained());
+
+    fake_rom_reset(0);
+    assert(spxinfo_version(version) == SPXN_ENOTSUP);
+    assert(fake_rom_position() == 0);
+    fake_rom_reset(1);
+    assert(spxinfo_version(0) == SPXN_EINVAL);
+    assert(fake_rom_position() == 0);
+}
+
 static void test_info_contract(void)
 {
     struct spxinfo info;
@@ -70,6 +115,7 @@ int main(void)
 {
     test_info_contract();
     test_guards_and_rom_error();
+    test_version_contract();
     puts("all controller info rules hold");
     return 0;
 }

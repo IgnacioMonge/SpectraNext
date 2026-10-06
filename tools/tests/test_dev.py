@@ -19,9 +19,10 @@ dev = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(dev)
 
 
-def fusex_rom(*, autoboot=None) -> bytes:
+def fusex_rom(*, autoboot=None, index=True) -> bytes:
     rom = bytearray(b"\xff" * dev.SPECTRANET_ROM_LENGTH)
-    rom[0xD438 : 0xD441] = dev.SPECTRANET_INDEX_HANDLER
+    if index:
+        rom[0xD438 : 0xD441] = dev.SPECTRANET_INDEX_HANDLER
     section_data = bytearray(b"\x00xfs://ram/\0")
     if autoboot is not None:
         section_data.extend((dev.SPECTRANET_AUTO_BOOT_ITEM, autoboot))
@@ -106,6 +107,17 @@ class PlatformTests(unittest.TestCase):
         self.assertIn("autoload=0\n", config)
         self.assertIn("autosavesettings=0\n", config)
         self.assertNotIn("tapefile=", config)
+
+    def test_fusex_profile_keeps_rom_without_index_module(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            binary = root / "distribution/fuse.exe"
+            source = binary.parent / "roms/spectranet.rom"
+            source.parent.mkdir(parents=True)
+            source.write_bytes(fusex_rom(index=False))
+            profile = dev.prepare_fusex_profile(binary, root / "profile")
+            local = (profile / "spectranet.rom").read_bytes()
+        self.assertEqual(local[16:], fusex_rom(index=False))
 
     def test_fusex_profile_rejects_index_autoboot(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

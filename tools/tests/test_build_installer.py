@@ -90,6 +90,7 @@ class BuildInstallerTests(unittest.TestCase):
                 "0.9-6fc153a3",
                 "0.9-9cca51b2",
                 "0.9-a08ce27e",
+                "1.0-35711222",
                 "0.10",
                 "1.0.0",
             ):
@@ -103,6 +104,14 @@ class BuildInstallerTests(unittest.TestCase):
         self.assertLess(
             build_installer.firmware_version("0.9-9cca51b2", "previous"),
             build_installer.firmware_version("0.9-a08ce27e", "actual"),
+        )
+        self.assertLess(
+            build_installer.firmware_version("0.9-a08ce27e", "previous"),
+            build_installer.firmware_version("1.0-35711222", "actual"),
+        )
+        self.assertLess(
+            build_installer.firmware_version("1.0", "minimum"),
+            build_installer.firmware_version("1.0-35711222", "actual"),
         )
 
     def test_builds_complete_publishable_resource(self) -> None:

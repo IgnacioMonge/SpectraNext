@@ -26,7 +26,7 @@ live in [the status ledger](docs/status.md).
 | Native VFS | `spxf.c`, `spxf_replace.asm` | XFS files, directories, seek, persistence, and atomic replacement |
 | VFS compatibility | `adapters/xfs_compat.asm` | Compact, parameterized `esx_*` seam for existing consumers |
 | Mount management | `spxmount.c`, `spxmount_rom.asm` | Optional XFS, HTTP(S), and TNFS slot bindings |
-| Controller services | `spxinfo.c`, `spxengine.c` | Opaque controller identity and zero-copy engine calls such as JSONPath |
+| Controller services | `spxinfo.c`, `spxengine.c` | Opaque controller identity, firmware version (1.0+) and zero-copy engine calls such as JSONPath |
 | Proofs and tests | `driver/tests/`, `driver/*_proof/` | Host logic, real Z80 ABI/artifact gates, emulator checks, and bounded hardware proofs |
 | Port and delivery tools | `tools/dev.py`, `tools/port_pipeline.py` | Consumer gates, installer generation, deployment, TNFS, HTTP, and FuseX |
 

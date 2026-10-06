@@ -31,10 +31,11 @@ STEM_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,7}$")
 DEFAULT_INSTALL_IDENTITY = "PACKAGE 0.0.0"
 MINIMUM_FIRMWARE = "0.9-6fc153a3"
 # Chronological evidence in docs/status.md, not lexical ordering of hashes.
-KNOWN_BETA_FIRMWARE = (
+KNOWN_FIRMWARE_BUILDS = (
     MINIMUM_FIRMWARE,
     "0.9-9cca51b2",
     "0.9-a08ce27e",
+    "1.0-35711222",
 )
 FIRMWARE_RE = re.compile(r"^(\d+)\.(\d+)(?:\.(\d+))?([-+][0-9A-Za-z.-]+)?$")
 
@@ -60,8 +61,8 @@ def firmware_version(value: object, name: str) -> tuple[int, int, int, int]:
     if match is None:
         raise BuildError(f"{name} must be a firmware version MAJOR.MINOR[.PATCH][-BUILD]")
     version = tuple(int(part or 0) for part in match.groups()[:3])
-    if value in KNOWN_BETA_FIRMWARE:
-        return (*version, KNOWN_BETA_FIRMWARE.index(value) + 1)
+    if value in KNOWN_FIRMWARE_BUILDS:
+        return (*version, KNOWN_FIRMWARE_BUILDS.index(value) + 1)
     if version == (0, 9, 0) or (version > (0, 9, 0) and match[4]):
         raise BuildError(
             f"{name} has an unverified firmware build: {value}; "

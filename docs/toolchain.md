@@ -336,18 +336,22 @@ run's later red was only a failed trace overwrite; carry/A were unknown there.
 
 FuseX is SpectraNext-owned test infrastructure, not consumer setup. On Windows
 x64, `bootstrap-fusex` downloads the official Spectranext-enabled
-`1.8.0-fusex-0.7` release, verifies its pinned SHA-256 and extracts it under the
-ignored `tools/fusex/` tree. It does not run the installer or use the global
+`1.10.0-fusex-0.1` release (firmware image `1.0-35711222`), verifies its pinned
+SHA-256 and extracts it under the ignored `tools/fusex/` tree. It does not run the installer or use the global
 FuseX installation. On macOS or Linux, supply a platform-native build through
 `FUSEX_EXE` until a local bootstrap is available.
 
-The pinned Windows 1.8 build is not valid for installer
+Firmware 1.0 has no SN Index ROM module, so the launch-site patch below only
+applies to older images. Earlier builds stay usable through `--exe`, for
+example `tools/fusex/1.8.0-fusex-0.7/win32/fuse.exe` (firmware `0.8-f15fefb8`)
+to exercise a pre-1.0 firmware path.
+
+The Windows 1.8 build is not valid for installer
 update-over-existing acceptance: its CRT `rename()` cannot replace an existing
 destination and reports installer `I03`. For that discriminator, use the
 patched FuseX `1.9.1-fusex-0.1` built by ZXESPEmu commit `14ef10e` and pass its
 absolute `vendor/fusex/1.9.1-fusex-0.1/win32/fuse.exe` path through
-`fusex-test --exe`. Other FuseX tests may continue to use the repo-private 1.8
-bootstrap; physical cartridge behavior remains binding.
+`fusex-test --exe`. Physical cartridge behavior remains binding.
 
 On Windows, every normal launch resets the repo-private mutable
 `spectranet.rom`, disables
@@ -359,7 +363,7 @@ unrelated profile settings and XFS contents are preserved. The bootstrap and eve
 parse the ROM configuration and fail unless slot 0 is
 `xfs://ram/` and autoboot is absent or zero. This is the binding start state:
 the Launcher menu runs; Resource Index does not. The private XFS directory is
-`tools/fusex/1.8.0-fusex-0.7/profile/xfs/`; no user-global FuseX ROM or XFS
+`tools/fusex/1.10.0-fusex-0.1/profile/xfs/`; no user-global FuseX ROM or XFS
 state participates. The macOS/Linux interactive launcher does not yet provide
 the equivalent private-profile guarantee and requires an explicit `FUSEX_EXE`.
 

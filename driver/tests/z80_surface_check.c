@@ -36,6 +36,7 @@ int main(void)
 {
     int16_t result = spxn_send_all(0, 0u, 0u);
     struct spxinfo info;
+    char version[SPXINFO_VERSION_SIZE];
 
     result = (int16_t)(result + spxn_accept());
     result = (int16_t)(result + spxn_accept_single());
@@ -44,6 +45,7 @@ int main(void)
     result = (int16_t)(result + spxmount_mount(4u, &mount_spec));
     result = (int16_t)(result + spxmount_unmount(4u));
     result = (int16_t)(result + spxinfo_read(&info));
+    result = (int16_t)(result + spxinfo_version(version));
     result = (int16_t)(result + spxtls_connect("example.com"));
     result = (int16_t)(result + spxengine_call("0:input.json", "output.bin",
                                               "jsonpath $.answer"));

@@ -39,11 +39,11 @@ DRIVER = ROOT / "driver"
 MAKE_PYTHON = f'PYTHON="{Path(sys.executable).resolve().as_posix()}"'
 TNFSD_VERSION = "v24.0522.1"
 TNFSD_RELEASE = "https://github.com/FujiNetWIFI/tnfsd/releases/download"
-FUSEX_VERSION = "1.8.0-fusex-0.7"
+FUSEX_VERSION = "1.10.0-fusex-0.1"
 FUSEX_RELEASE = "https://github.com/speccytools/fusex/releases/download"
 FUSEX_WINDOWS_ASSET = f"fusex-spectranext-{FUSEX_VERSION}-win32-setup.exe"
 FUSEX_WINDOWS_SHA256 = (
-    "62d8e4b1796189761645345cd67ac7be968a0c49afa0ac17c0c923dd5fda9665"
+    "c010eaf3f136ae19213392d5f965b9ac4c82dd6f942797b1f8566c5259acda94"
 )
 FUSEX_INSTALL = TOOLS / "fusex" / FUSEX_VERSION / "win32"
 FUSEX_PROFILE = TOOLS / "fusex" / FUSEX_VERSION / "profile"
@@ -358,14 +358,16 @@ def _spectranet_local_rom(rom: bytes, *, autoboot: bool = False) -> bytes:
         for offset in range(len(rom))
         if rom.startswith(SPECTRANET_INDEX_HANDLER, offset)
     ]
-    if len(matches) != 1:
+    # Firmware 1.0 dropped the SN Index module ($DB), so its Launcher has no
+    # Resource Index launch site to disable.
+    if len(matches) > 1:
         raise RuntimeError(
-            "FuseX ROM does not contain exactly one Resource Index launch site"
+            "FuseX ROM contains more than one Resource Index launch site"
         )
     local = bytearray(rom)
     if autoboot:
         local = bytearray(_spectranet_autoboot_rom(local))
-    else:
+    elif matches:
         local[matches[0]] = 0xC9
     source_hash = 2166136261
     for byte in rom:

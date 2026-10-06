@@ -4,6 +4,12 @@
 
 ### Added
 
+- `spxinfo_version()` reads the firmware build version through SPECTRANEXT
+  operation 15 (firmware 1.0, SDK 0.1.3), such as `1.0-35711222`, and returns
+  `SPXN_ENOTSUP` on older firmware, which answers with carry. The controller-info
+  proof prints it. (`driver/spxinfo.c`)
+- Firmware `1.0-35711222` is admitted after `0.9-a08ce27e` in the installer's
+  firmware ordering. (`tools/build_installer.py`)
 - Optional size gates for the compact `esx_*` adapter: `SPXN_XFS_NO_REPLACE`,
   `SPXN_XFS_NO_DIR`, `SPXN_XFS_NO_UPDATE`, `SPXN_XFS_NO_COMMIT` and
   `SPXN_XFS_NO_CREATE` leave unused calls out of each copy a consumer links
@@ -60,6 +66,9 @@
 
 ### Changed
 
+- `tools/dev bootstrap-fusex` pins FuseX `1.10.0-fusex-0.1` with firmware
+  1.0. Its ROM has no SN Index module, so the profile keeps such a ROM
+  unpatched instead of failing; older FuseX builds remain usable via `--exe`.
 - TCP connection ownership is derived from the existing state, removing a
   redundant flag and its updates without changing socket calls or errors.
 - The Z80 interface gate tracks API 0.10.0 and links both accept modes.
