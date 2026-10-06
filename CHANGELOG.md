@@ -10,6 +10,8 @@
   proof prints it. (`driver/spxinfo.c`)
 - Firmware `1.0-35711222` is admitted after `0.9-a08ce27e` in the installer's
   firmware ordering. (`tools/build_installer.py`)
+- Status records direct HTTPS launch on cartridge firmware 1.0, where the
+  firmware fixes LSEEK on retained HTTPS descriptors.
 - Optional size gates for the compact `esx_*` adapter: `SPXN_XFS_NO_REPLACE`,
   `SPXN_XFS_NO_DIR`, `SPXN_XFS_NO_UPDATE`, `SPXN_XFS_NO_COMMIT` and
   `SPXN_XFS_NO_CREATE` leave unused calls out of each copy a consumer links

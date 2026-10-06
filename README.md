@@ -8,9 +8,10 @@ an ESP-AT modem, esxDOS, SD storage, NextRegs, or a raw W5100 interface. It
 wraps the cartridge ROM jump table in a small z88dk C/ASM driver and supplies
 the tooling needed to integrate, verify, and deliver consumer programs.
 
-**Current contract:** driver API `0.9.0`. The current physical-cartridge
-firmware recorded by the hardware acceptance is `0.9-9cca51b2`; the minimum
-supported firmware is `0.9-6fc153a3`. Outbound TCP, inbound TCP, and XFS VFS
+**Current contract:** driver API `0.9.0`. The latest physical-cartridge
+firmware with hardware acceptance is `1.0` (direct HTTPS launch, 2026-10-06);
+the minimum supported firmware is `0.9-6fc153a3`. Firmware 1.0 adds a version
+call (`spxinfo_version()`) that products can use to require it. Outbound TCP, inbound TCP, and XFS VFS
 are proven on physical hardware. Exact acceptance evidence and artifact hashes
 live in [the status ledger](docs/status.md).
 
