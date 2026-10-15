@@ -153,6 +153,69 @@ class PortPipelineTests(unittest.TestCase):
             ],
         )
 
+    def test_explicit_session_preserves_default_hardware_cases(self):
+        self.raw["network_mode"] = "session"
+        self.write_manifest()
+        cases = port_pipeline.required_hardware_cases(
+            port_pipeline.load_manifest(self.manifest)
+        )
+        self.assertEqual(cases[-1], "two-instance-session")
+        self.assertIn("configuration-power-cycle", cases)
+
+    def test_network_mode_rejects_unknown_values_and_disabled_network(self):
+        for value in (None, "", "other", False, [], {}):
+            with self.subTest(value=value):
+                self.raw["network_mode"] = value
+                self.write_manifest()
+                with self.assertRaisesRegex(port_pipeline.PortError, "network_mode"):
+                    port_pipeline.load_manifest(self.manifest)
+        for value in ("session", "wifi-management"):
+            with self.subTest(disabled=value):
+                self.raw["network_mode"] = value
+                self.raw["capabilities"]["network"] = False
+                self.write_manifest()
+                with self.assertRaisesRegex(port_pipeline.PortError, "requires capabilities.network"):
+                    port_pipeline.load_manifest(self.manifest)
+
+    def test_network_mode_does_not_admit_other_manifest_fields(self):
+        self.raw["network_mode"] = "wifi-management"
+        self.raw["unknown"] = True
+        self.write_manifest()
+        with self.assertRaisesRegex(port_pipeline.PortError, "port manifest needs"):
+            port_pipeline.load_manifest(self.manifest)
+
+    def test_wifi_management_keeps_physical_cases_in_both_report_types(self):
+        git(self.repo, "switch", "main")
+        self.raw["network_mode"] = "wifi-management"
+        self.write_manifest()
+        git(self.repo, "add", "packaging/spectranext/port.json")
+        git(self.repo, "commit", "-m", "declare network mode")
+        spec = port_pipeline.load_manifest(self.manifest)
+        expected = [
+            "resource-install", "launch", "configuration-save",
+            "configuration-power-cycle", "update-preserves-configuration",
+            "wifi-scan", "wifi-join", "wifi-disconnect",
+        ]
+        self.assertEqual(port_pipeline.required_hardware_cases(spec), expected)
+        with (
+            patch.object(dev, "require_clean_port_authority", return_value="a" * 40),
+            patch("sys.stdout", new_callable=io.StringIO) as output,
+        ):
+            dev.port_request(str(self.manifest))
+        self.assertIn("LOCAL_TEST_AVAILABLE", output.getvalue())
+        local = self.run_local_test(spec)
+        self.assertEqual(local["results"], dict.fromkeys(expected, "PENDING"))
+        git(self.repo, "switch", self.raw["repository"]["branch"])
+        git(self.repo, "merge", "--ff-only", "main")
+        gate = self.repo / "build/gate.json"
+        hardware = self.repo / "build/hardware.json"
+        port_pipeline.write_gate_report(spec, gate, self.run_gate_evidence(spec))
+        port_pipeline.write_hardware_template(spec, gate, hardware)
+        self.assertEqual(json.loads(hardware.read_text())["results"], local["results"])
+        (self.repo / "ui/menu.c").write_text("int changed_menu;\n")
+        with self.assertRaisesRegex(port_pipeline.PortError, "protected product code"):
+            port_pipeline.validate_seam(spec)
+
     def local_spec(self):
         git(self.repo, "switch", "main")
         return port_pipeline.load_manifest(self.manifest)

@@ -42,6 +42,10 @@ BASE_HARDWARE_CASES = (
     "launch",
 )
 BASE_CHECK_STAGES = ("host", "classic", "spectranext")
+NETWORK_HARDWARE_CASES = {
+    "session": ("two-instance-session",),
+    "wifi-management": ("wifi-scan", "wifi-join", "wifi-disconnect"),
+}
 CAPABILITY_HARDWARE_CASES = {
     "configuration": (
         "configuration-save",
@@ -49,7 +53,7 @@ CAPABILITY_HARDWARE_CASES = {
         "update-preserves-configuration",
     ),
     "mutable_storage": ("storage-save-load", "storage-power-cycle"),
-    "network": ("two-instance-session",),
+    "network": NETWORK_HARDWARE_CASES["session"],
     "clock": ("clock-source",),
 }
 CAPABILITY_CHECK_STAGES = tuple(CAPABILITY_HARDWARE_CASES)
@@ -241,8 +245,10 @@ def load_manifest(path: Path) -> PortSpec:
         raise PortError("port manifest must be a JSON object")
     if raw.get("schema") != SCHEMA:
         raise PortError(f"unsupported port manifest schema: {raw.get('schema')!r}")
-    if set(raw) != required:
-        raise PortError(f"port manifest needs exactly {sorted(required)!r}")
+    if set(raw) not in (required, required | {"network_mode"}):
+        raise PortError(
+            f"port manifest needs {sorted(required)!r} and optional network_mode"
+        )
 
     product = _object(raw["product"], "product", {"name", "slug", "stem"})
     if not isinstance(product["name"], str) or not product["name"].strip():
@@ -278,6 +284,11 @@ def load_manifest(path: Path) -> PortSpec:
     )
     if not all(type(value) is bool for value in capabilities.values()):
         raise PortError("capabilities values must be booleans")
+    network_mode = raw.get("network_mode", "session")
+    if not isinstance(network_mode, str) or network_mode not in NETWORK_HARDWARE_CASES:
+        raise PortError("network_mode must be session or wifi-management")
+    if "network_mode" in raw and not capabilities["network"]:
+        raise PortError("network_mode requires capabilities.network")
 
     installer = _object(
         raw["installer"], "installer", {"manifest", "output", "preview"}
@@ -690,6 +701,8 @@ def required_hardware_cases(spec: PortSpec) -> list[str]:
     capabilities = spec.raw["capabilities"]
     for capability, extra_cases in CAPABILITY_HARDWARE_CASES.items():
         if capabilities[capability]:
+            if capability == "network":
+                extra_cases = NETWORK_HARDWARE_CASES[spec.raw.get("network_mode", "session")]
             cases.extend(extra_cases)
     return cases
 

@@ -4,6 +4,10 @@
 
 ### Added
 
+- Optional port `network_mode: "wifi-management"` derives physical scan, join
+  and disconnect cases for WiFi managers in isolated and local-test reports.
+  Omitted mode retains the two-instance session; other capability, seam and
+  evidence checks remain required.
 - `spxinfo_version()` reads the firmware build version through SPECTRANEXT
   operation 15 (firmware 1.0, SDK 0.1.3), such as `1.0-35711222`, and returns
   `SPXN_ENOTSUP` on older firmware, which answers with carry. The controller-info
