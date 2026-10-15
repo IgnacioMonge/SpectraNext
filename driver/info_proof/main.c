@@ -1,4 +1,4 @@
-/* Hardware/FuseX proof for controller identity operations 7 and 15. */
+/* Hardware/FuseX proof for controller message/version operations 7 and 15. */
 
 #include <stdint.h>
 #include <stdio.h>
@@ -9,39 +9,50 @@
 static struct spxinfo info;
 static char version[SPXINFO_VERSION_SIZE];
 
+extern void con_putc(uint8_t c) __z88dk_fastcall;
+
+static void say(const char *text)
+{
+    printf("%s\n", text);
+    while (*text) con_putc((uint8_t)*text++);
+    con_putc('\n');
+}
+
 int main(void)
 {
     int16_t result;
+    char line[48];
 
-    printf("SPXINFO PROOF\n");
+    say("SPXINFO PROOF");
     result = spxinfo_read(&info);
     if (result == SPXN_ENOTSUP) {
-        printf("FAIL DETECT\n");
+        say("FAIL DETECT");
         return 1;
     }
     if (result != SPXN_OK) {
-        printf("FAIL INFO %d ROM %u\n", result,
-               (unsigned)spxn_rom_error());
+        sprintf(line, "FAIL INFO %d ROM %u", result,
+                (unsigned)spxn_rom_error());
+        say(line);
         return 1;
     }
-    printf("OK DETECT\n");
-    printf("OK INFO\n");
-    if (info.text[0] == '\0') {
-        printf("FAIL EMPTY INFO\n");
-        return 1;
-    }
-
-    printf("STATUS %u\n", (unsigned)info.status);
-    printf("%s\n", info.text);
+    say("OK DETECT");
+    say("OK INFO");
+    sprintf(line, "STATUS %u", (unsigned)info.status);
+    say(line);
+    if (info.text[0]) say(info.text);
+    else say("NO MESSAGE");
     result = spxinfo_version(version);
-    if (result == SPXN_OK)
-        printf("VERSION %s\n", version);
+    if (result == SPXN_OK) {
+        sprintf(line, "VERSION %s", version);
+        say(line);
+    }
     else if (result == SPXN_ENOTSUP)
-        printf("VERSION UNAVAILABLE (FIRMWARE BEFORE 1.0)\n");
+        say("VERSION UNAVAILABLE (FIRMWARE BEFORE 1.0)");
     else {
-        printf("FAIL VERSION %d\n", result);
+        sprintf(line, "FAIL VERSION %d", result);
+        say(line);
         return 1;
     }
-    printf("PASS\n");
+    say("PASS");
     return 0;
 }

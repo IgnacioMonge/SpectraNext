@@ -8,12 +8,17 @@ an ESP-AT modem, esxDOS, SD storage, NextRegs, or a raw W5100 interface. It
 wraps the cartridge ROM jump table in a small z88dk C/ASM driver and supplies
 the tooling needed to integrate, verify, and deliver consumer programs.
 
-**Current contract:** driver API `0.9.0`. The latest physical-cartridge
+**Current contract:** driver API `0.11.0`. The latest physical-cartridge
 firmware with hardware acceptance is `1.0` (direct HTTPS launch, 2026-10-06);
 the minimum supported firmware is `0.9-6fc153a3`. Firmware 1.0 adds a version
 call (`spxinfo_version()`) that products can use to require it. Outbound TCP, inbound TCP, and XFS VFS
 are proven on physical hardware. Exact acceptance evidence and artifact hashes
 live in [the status ledger](docs/status.md).
+
+**Latest upstream reviewed (2026-10-15):** firmware `1.1-88b77c01`, SDK
+`0.1.3`, FuseX `1.10.0-fusex-0.3`. [Compatibility and port assessment](docs/firmware-1.1.md)
+covers Wi-Fi metadata, SFTP, bulk SRAM reads, the second controller channel
+and changed XFS overlay rules. Firmware 1.1 hardware acceptance remains pending.
 
 ## What the platform provides
 
@@ -21,13 +26,14 @@ live in [the status ledger](docs/status.md).
 | --- | --- | --- |
 | ROM bridge | `driver/spxn_rom.asm` | Jump-table dispatch, paging, register marshalling, carry/zero, and ROM error capture |
 | TCP and DNS | `spxn.c`, `spxresolve.c` | Detect, status, resolve, connect, listen, accept, poll, send, receive, close |
+| Wi-Fi management | `spxwifi.c` | Optional scan, SSID/BSSID/RSSI, join and disconnect with legacy firmware compatibility |
 | Complete TCP writes | `spxn_stream.c` | Finish positive short sends with bounded retry on zero-byte backpressure |
 | UDP and SNTP | `spxudp.c`, `spxtime.c` | Caller-owned datagrams and validated UTC/FAT timestamps |
 | TLS 1.2 | `spxtls.c` | Hostname-safe client connection through the cartridge's port-443 offload |
 | Native VFS | `spxf.c`, `spxf_replace.asm` | XFS files, directories, seek, persistence, and atomic replacement |
 | VFS compatibility | `adapters/xfs_compat.asm` | Compact, parameterized `esx_*` seam for existing consumers |
 | Mount management | `spxmount.c`, `spxmount_rom.asm` | Optional XFS, HTTP(S), and TNFS slot bindings |
-| Controller services | `spxinfo.c`, `spxengine.c` | Opaque controller identity, firmware version (1.0+) and zero-copy engine calls such as JSONPath |
+| Controller services | `spxinfo.c`, `spxengine.c` | Opaque controller text/messages, firmware version (1.0+) and zero-copy engine calls such as JSONPath |
 | Proofs and tests | `driver/tests/`, `driver/*_proof/` | Host logic, real Z80 ABI/artifact gates, emulator checks, and bounded hardware proofs |
 | Port and delivery tools | `tools/dev.py`, `tools/port_pipeline.py` | Consumer gates, installer generation, deployment, TNFS, HTTP, and FuseX |
 
@@ -196,7 +202,7 @@ unchanged. The binding workflow and exact manifest contract are in
 ## TCP API and state
 
 The public contract is [`driver/spxn.h`](driver/spxn.h). It exposes API version
-`0.9.0` as `SPXN_API_VERSION` (`0x000900`) and the following operations:
+`0.11.0` as `SPXN_API_VERSION` (`0x000B00`) and the following operations:
 
 | Function | Contract |
 | --- | --- |
@@ -318,6 +324,11 @@ not an esxDOS dirent, and requires a 256-byte destination.
 
 Storage rules that consumers must preserve:
 
+Persistence recipes below retain the recorded older-firmware acceptance.
+Firmware 1.1 documents RAM/USB replacements over committed names; confirm
+the destination layer and power-cycle durability before applying the old
+skip-recommit rule. [Version boundary and required cases](docs/firmware-1.1.md#storage-requires-renewed-acceptance).
+
 - Select the intended slot before every controlled path lookup. Slot 0 is
   normally local XFS; slot 2 is installer resource media; slot 3 is ordinary
   development HTTP(S)/TNFS media.
@@ -381,12 +392,19 @@ contract](docs/driver.md) before modifying the bridge.
 
 ## Optional controller services
 
+[`spxwifi`](docs/wifi.md) provides stateless scan, AP metadata, connect and
+disconnect. Results are caller-owned; legacy SSID-only firmware leaves zero
+BSSID/RSSI. Fixed-width credential structs cover the ROM's complete reads.
+Join success means request acceptance; the consumer checks Wi-Fi/IP completion.
+`make wifi-proof` builds a scan-only TAP; joining uses a separate opt-in target.
+
 - `spxmount_mount()` binds an exact caller-owned mount descriptor to slot 0-3;
   empty optional strings are `""`, not NULL. It does not select the slot.
   Close a slot's files and directories before `spxmount_unmount()`.
-- `spxinfo_read()` returns the controller status byte and an opaque 128-byte
-  identity string with guaranteed termination. It is diagnostic data, not a
-  capability string to parse.
+- `spxinfo_read()` returns operation 7's result byte and opaque 128-byte text
+  with guaranteed termination. Firmware 1.1 uses a message queue; empty text
+  is valid and reading may consume a message. Use `spxinfo_version()` for
+  firmware identity; do not parse the text as capabilities.
 - `spxengine_call(input, output, operation)` validates the controller mailbox
   limits and forwards an operation such as `jsonpath $.answer`. Input uses an
   explicit `N:path` mount prefix; output is a path in RAM XFS without a mount
@@ -430,6 +448,12 @@ directory operations, seek, rename, atomic replacement, and persistence; and
 the generic installer. Consult [status.md](docs/status.md) before designing a
 new proof.
 
+Firmware 1.1 changes XFS overwrite behavior. The new
+[`persistence-proof.tap` Q15 procedure](docs/persistence.md) prepares a fresh
+three-boot acceptance with isolated files and immutable phase markers.
+`make persistence-proof` in `driver/` builds it and runs its host verdict tests;
+physical acceptance and a bound storage-layer query remain pending.
+
 For ordinary hardware delivery, use Wi-Fi pull:
 
 ```sh
@@ -462,7 +486,7 @@ instructions are in [Toolchain and development loop](docs/toolchain.md).
 | Send truncates | Complete positive short sends; budget zero-progress retries |
 | A save appears on TNFS/HTTP | Select local slot 0 before writing |
 | A new file disappears after power-off | Commit the new RAM-layer path once |
-| A second commit fails | Existing flash-backed paths are overwritten without recommit |
+| A second commit fails | Older accepted firmware overwrites flash in place; 1.1 requires renewed layer/persistence checks |
 | Creating a child under a flash parent fails | Use the generic adapter transaction; do not copy it into the consumer |
 | Open reports ROM error `$23` | The slot was selected but is not mounted |
 | Live state corrupts after file UI/save | Check the linked XFS scratch and preservation ranges |

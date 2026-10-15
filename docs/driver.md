@@ -12,6 +12,11 @@ Platform minimum: **firmware `0.9-6fc153a3`**. Stable 0.8 remains useful
 historical evidence but is not a supported target: its public `RENAME` vector
 is broken and its `LSEEK` output contract does not match the current platform.
 
+Hardware-proven behavior is scoped to the builds in [status.md](status.md).
+Firmware 1.1 has passed the controller diagnostic in FuseX; changed XFS layer
+and overwrite rules require renewed persistence acceptance before extending
+these guarantees. [Versioned assessment](firmware-1.1.md).
+
 ## What this is
 
 A third network backend beside the two UART ones, plus the XFS storage backend
@@ -503,7 +508,7 @@ Do not link `libsocket` in v0. The body is an ASM jump-table shim.
 intended semantics; minor changes only add backward-compatible surface; patches
 preserve declarations and may correct behavior that violated the documented
 semantics. The
-current contract is **0.10.0**, for firmware `0.9-6fc153a3` or later. Source files remain selectively linkable: DNS
+current contract is **0.11.0**, for firmware `0.9-6fc153a3` or later. Source files remain selectively linkable: DNS
 is `spxresolve.c`, not part of the TCP state machine.
 
 ```
@@ -520,7 +525,8 @@ driver/
   spxf_replace.asm  standalone native atomic replace
   spxmount.c      optional mount/unmount API
   spxmount_rom.asm  IX-argument MOUNT bridge, linked only with spxmount
-  spxinfo.c       optional raw controller identity/debug API
+  spxinfo.c       optional raw controller message/version API
+  spxwifi.c       optional stateless Wi-Fi scan/AP/connect/disconnect API
   spxtls.c        optional hostname-safe TLS 1.2 client API
   spxengine.c     optional controller engine-call API
   adapters/       compact compatibility seams owned by this driver
@@ -565,10 +571,22 @@ short sends, closing twice, listen after close, the refusal of ports 22 and
 cap.
 
 `spxinfo_read()` is deliberately diagnostic rather than policy. It requests
-SPECTRANEXT operation 7, returns the controller's status byte and opaque
-128-byte identity string, and guarantees a terminating NUL. Consumers may log
-that value but must not infer capabilities by parsing an undocumented banner.
+SPECTRANEXT operation 7, returns its result byte and opaque 128-byte text, and
+guarantees a terminating NUL. Older controller builds supplied a banner;
+firmware 1.1 reads a queued message and returns a pending flag. Empty text is
+valid and reading may consume a message. Consumers must not infer capabilities
+from this text; `spxinfo_version()` uses operation 15 for firmware identity.
 The module has no state and does not pull in the TCP state machine.
+
+`spxwifi` is a separate optional management surface. It uses operations 1–4,
+71-byte caller-owned AP results and 134-byte fixed-width credentials, forwards
+optional BSSID hints and clears absent legacy metadata. It needs neither TCP
+nor a version probe. Join acceptance is distinct from association/DHCP success;
+consumer policy and radio acceptance are detailed in [wifi.md](wifi.md).
+
+The [firmware 1.1 assessment](firmware-1.1.md) records the unchanged binary HL
+argument, the conflicting vendor summary, and the renewed storage acceptance
+needed before extending the existing hardware guarantees to 1.1/USB.
 
 Extra beyond the contract: `uint8_t spxn_rom_error(void)` returns the byte the
 ROM left in A on the last carry from any shared trampoline user

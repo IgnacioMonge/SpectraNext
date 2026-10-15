@@ -1,4 +1,4 @@
-/* Optional Spectranext controller identity/debug surface. */
+/* Optional Spectranext controller message/version diagnostic surface. */
 
 #ifndef SPXINFO_H
 #define SPXINFO_H
@@ -15,8 +15,10 @@ struct spxinfo {
     char text[SPXINFO_TEXT_SIZE];
 };
 
-/* Read the controller's opaque identity string and status byte. The driver
-   guarantees text[127] == '\0' but deliberately does not parse the text. */
+/* Read operation 7's opaque text and result byte. Older controllers supplied
+   an identity banner; firmware 1.1 supplies a queued message (possibly empty)
+   and a pending flag in status. Reading may consume a message. The driver
+   guarantees text[127] == '\0'. Use spxinfo_version() for firmware identity. */
 int16_t spxinfo_read(struct spxinfo *out) SPXN_FASTCALL;
 
 /* Read the firmware build version through SPECTRANEXT operation 15, such as

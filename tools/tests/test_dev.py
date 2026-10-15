@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -8,6 +9,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -119,6 +121,30 @@ class PlatformTests(unittest.TestCase):
             local = (profile / "spectranet.rom").read_bytes()
         self.assertEqual(local[16:], fusex_rom(index=False))
 
+    def test_fusex_xml_config_preserves_options_and_removes_stale_tape(self) -> None:
+        for original in (
+            "speed=80\nautoload=1\nautosavesettings=1\ntapefile=stale.tap\n",
+            "<settings><speed>80</speed><autoload>1</autoload>"
+            "<tapefile>stale.tap</tapefile><autosavesettings>1</autosavesettings></settings>",
+        ):
+            with self.subTest(original=original), tempfile.TemporaryDirectory() as temp_dir:
+                root = Path(temp_dir)
+                binary = root / "distribution/fuse.exe"
+                source = binary.parent / "roms/spectranet.rom"
+                source.parent.mkdir(parents=True)
+                source.write_bytes(fusex_rom(index=False))
+                (binary.parent / "libxml2.dll").write_bytes(b"XML build marker")
+                profile = root / "profile"
+                profile.mkdir()
+                (profile / "fuse.cfg").write_text(original, encoding="utf-8")
+                dev.prepare_fusex_profile(binary, profile)
+                settings = dev.ET.parse(profile / "fuse.cfg").getroot()
+                self.assertEqual(settings.tag, "settings")
+                self.assertEqual(settings.findtext("speed"), "80")
+                self.assertEqual(settings.findtext("autoload"), "0")
+                self.assertEqual(settings.findtext("autosavesettings"), "0")
+                self.assertIsNone(settings.find("tapefile"))
+
     def test_fusex_profile_rejects_index_autoboot(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -171,6 +197,52 @@ class PlatformTests(unittest.TestCase):
         ):
             self.assertEqual(dev.require_fusex(), binary)
         install.assert_called_once_with()
+
+    def test_fusex_portable_bootstrap_checks_hash_and_archive_paths(self) -> None:
+        for unsafe in (None, "../escape", "/escape", "C:\\escape", "..\\escape"):
+            with self.subTest(unsafe=unsafe), tempfile.TemporaryDirectory() as temp_dir:
+                root = Path(temp_dir)
+                payload = io.BytesIO()
+                with zipfile.ZipFile(payload, "w") as bundle:
+                    bundle.writestr("fuse.exe", b"portable executable")
+                    bundle.writestr("roms/spectranet.rom", fusex_rom(index=False))
+                    if unsafe:
+                        bundle.writestr(unsafe, b"rejected")
+                data = payload.getvalue()
+                install = root / "fusex/win32"
+                with (
+                    mock.patch.object(dev, "host_system", return_value="win"),
+                    mock.patch.object(dev, "host_arch", return_value="x64"),
+                    mock.patch.object(dev, "FUSEX_INSTALL", install),
+                    mock.patch.object(dev, "FUSEX_WINDOWS_SHA256", hashlib.sha256(data).hexdigest()),
+                    mock.patch.object(dev.urllib.request, "urlopen", return_value=io.BytesIO(data)),
+                    mock.patch.object(dev, "prepare_fusex_profile") as profile,
+                    contextlib.redirect_stdout(io.StringIO()),
+                ):
+                    if unsafe:
+                        with self.assertRaisesRegex(RuntimeError, "unsafe path"):
+                            dev.install_fusex()
+                        self.assertFalse(install.exists())
+                        profile.assert_not_called()
+                    else:
+                        self.assertEqual(dev.install_fusex(), (install / "fuse.exe").resolve())
+                        self.assertEqual((install / "fuse.exe").read_bytes(), b"portable executable")
+                        profile.assert_called_once_with(install / "fuse.exe")
+                self.assertFalse((root / "fusex/escape").exists())
+
+    def test_fusex_portable_bootstrap_rejects_hash_mismatch(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as temp_dir,
+            mock.patch.object(dev, "host_system", return_value="win"),
+            mock.patch.object(dev, "host_arch", return_value="x64"),
+            mock.patch.object(dev, "FUSEX_INSTALL", Path(temp_dir) / "win32"),
+            mock.patch.object(dev.urllib.request, "urlopen", return_value=io.BytesIO(b"wrong archive")),
+            mock.patch.object(dev.zipfile, "ZipFile") as extract,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "SHA-256 mismatch"):
+                dev.install_fusex()
+            extract.assert_not_called()
 
     def test_fusex_test_is_stdout_driven_and_uses_isolated_profile(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

@@ -13,11 +13,13 @@ documento especializado y la evidencia mutable en [status.md](status.md).
 | TCP, DNS y registros ROM | [sockets.md](sockets.md) |
 | VFS, XFS, slots y handles | [storage.md](storage.md) |
 | Servicios propios del cartucho | [cart.md](cart.md) |
+| Gestión Wi-Fi y compatibilidad anterior | [wifi.md](wifi.md) |
 | Backend, seams y composición | [driver.md](driver.md) |
 | Pipeline de consumidores | [porting.md](porting.md) |
 | Build, FuseX y hardware | [toolchain.md](toolchain.md) |
 | Procedencia del canon | [sources.md](sources.md) |
 | Aceptaciones y hashes | [status.md](status.md) |
+| Firmware 1.1, SDK y capacidades por portar | [firmware-1.1.md](firmware-1.1.md) |
 
 Use este corpus cuando el trabajo cruce varias superficies. Para un cambio
 local, lea solo su autoridad especializada.
@@ -70,13 +72,14 @@ reescribe la aplicación.
 | Puente ROM | `spxn_rom.asm` | Paging, registros, carry/zero y error ROM |
 | TCP | `spxn.c` | Detect, estado, connect/listen/accept/poll/send/recv/close |
 | DNS | `spxresolve.c` | Resolución independiente del estado TCP |
+| Wi-Fi | `spxwifi.c` | Scan, SSID/BSSID/RSSI, conexión y desconexión; objetos del consumidor |
 | Stream | `spxn_stream.c` | Completar short sends con presupuesto |
 | UDP/SNTP | `spxudp.c`, `spxtime.c` | Datagramas caller-owned y UTC |
 | TLS | `spxtls.c` | Hostname, DNS, SNI y conexión 443 |
 | VFS nativa | `spxf.c` | Archivos, directorios, seek, slots y persistencia |
 | Compatibilidad VFS | `adapters/xfs_compat.asm` | Seam compacta `esx_*` parametrizada |
 | Montajes | `spxmount.c`, `spxmount_rom.asm` | Bindings XFS/HTTP(S)/TNFS |
-| Controlador | `spxinfo.c`, `spxengine.c` | Info opaca y engine |
+| Controlador | `spxinfo.c`, `spxengine.c` | Texto/mensajes opacos, versión y engine |
 | Pipeline | `tools/dev.py`, `tools/port_pipeline.py` | Gates, build y entrega |
 | Instalador | `tools/build_installer.py`, `driver/installer/` | Recurso SPXI genérico |
 
@@ -100,6 +103,11 @@ No introduzca UART virtual, comandos AT, `+IPD`, anillos RX ni otra máquina de
 estados para imitar el backend antiguo.
 
 ## Contratos de almacenamiento
+
+Estas reglas describen la aceptación existente en 0.9/1.0. Firmware 1.1
+documenta prioridad USB > RAM > flash > ROMFS y reemplazos temporales sobre
+archivos committed. No extrapole la durabilidad anterior a esa versión:
+[evaluación y pruebas pendientes](firmware-1.1.md#storage-requires-renewed-acceptance).
 
 - Seleccione explícitamente el slot antes de cada lookup controlado.
 - Assets remotos son de solo lectura; configuración y partidas van a XFS local.

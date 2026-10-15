@@ -4,6 +4,26 @@
 
 ### Added
 
+- Three-boot Q15 XFS persistence proof covers committed-file overwrite, shadow
+  deletion, non-creating update and native atomic replacement. Immutable phase
+  markers reject partial reruns; simulated legacy/overlay verdict tests and a
+  standalone target build prepare renewed 1.1 acceptance. Production commit
+  policy stays unchanged because the pinned Z80 metadata API omits storage
+  layer identity. Physical and USB acceptance remain pending. (`docs/persistence.md`)
+- Optional `spxwifi` management module (driver API 0.11.0): scan, caller-owned
+  SSID/BSSID/RSSI results, join requests and disconnect. Legacy SSID-only ROMs
+  leave zero metadata and ignore the BSSID hint; the module needs no version
+  query, TCP/VFS dependency or resident state. Fixed-width credentials cover
+  the ROM's complete text reads. Host verdict tests, a standalone Z80 size/link
+  gate, a scan-only TAP and an opt-in private join/disconnect TAP are included.
+  Radio/authentication/DHCP hardware acceptance remains pending. (`docs/wifi.md`)
+- A versioned firmware 1.1 / SDK 0.1.3 compatibility assessment records primary
+  source revisions, ROM hashes, XFS persistence changes and prioritized backend
+  additions: Wi-Fi management, layer-aware persistence, bulk SRAM reads and
+  optional asynchronous controller access. SFTP can use the existing mount seam;
+  1.1/USB hardware acceptance remains pending. (`docs/firmware-1.1.md`)
+- Installer manifests can name the verified `1.1-88b77c01` firmware build,
+  ordered after `1.0-35711222`; the platform minimum is unchanged.
 - Optional port `network_mode: "wifi-management"` derives physical scan, join
   and disconnect cases for WiFi managers in isolated and local-test reports.
   Omitted mode retains the two-instance session; other capability, seam and
@@ -72,12 +92,16 @@
 
 ### Changed
 
-- `tools/dev bootstrap-fusex` pins FuseX `1.10.0-fusex-0.1` with firmware
-  1.0. Its ROM has no SN Index module, so the profile keeps such a ROM
+- `tools/dev bootstrap-fusex` pins stable FuseX `1.10.0-fusex-0.3` with firmware
+  `1.1-88b77c01`, verifies the portable Windows x64 ZIP and extracts it without
+  7z. Its ROM has no SN Index module, so the profile keeps such a ROM
   unpatched instead of failing; older FuseX builds remain usable via `--exe`.
+  The private profile uses XML for portable builds with libxml2, preserving
+  options and migrating the former INI file; older native Windows builds keep INI.
 - TCP connection ownership is derived from the existing state, removing a
   redundant flag and its updates without changing socket calls or errors.
-- The Z80 interface gate tracks API 0.10.0 and links both accept modes.
+- The Z80 interface gate tracks API 0.11.0 and links both accept modes plus
+  the optional Wi-Fi management surface.
 - **Breaking for installer builds:** the SPXI installer package format is now
   version 2. The runtime stages the downloaded package only in cartridge SRAM
   pages reserved from the ROM allocator, validates the CRC, table and every
@@ -106,6 +130,11 @@
 
 ### Fixed
 
+- Controller-info proof accepts an empty operation-7 message on firmware 1.1.
+  It mirrors output to the existing console port for unattended FuseX checks.
+  Controller text is documented as diagnostic/message data; operation 15 supplies
+  firmware identity. The binary's HL ABI is retained despite the vendor table's
+  conflicting DE claim. Stale operation and mailbox summaries are corrected.
 - `port run` hashed the declared artifacts before building the resource, so a
   fresh checkout that declares `boot.zx`/`package.json` as artifacts could
   never pass and every changed input needed two full gate runs. `run_gates`

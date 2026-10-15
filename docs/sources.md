@@ -4,6 +4,44 @@ Binding provenance for the device canon. Read this file when validating or
 changing device facts; normal implementation work uses the relevant surface
 document instead.
 
+## Current version review (2026-10-15)
+
+[Firmware 1.1 / SDK assessment](firmware-1.1.md) pins the complete source
+revisions, release dates, binary hashes, register contradictions and validation
+scope. Latest stable SDK remains 0.1.3 (`d03fe7e3`); latest stable FuseX is
+`1.10.0-fusex-0.3` (`30a3af3a`), carrying firmware `1.1-88b77c01`.
+The backend itself has no published tags or GitHub releases at this check;
+its changelog continues tracking the first release under `Unreleased`.
+
+Binding additions: SDK `include/spectranext.h` and
+`libraries/libspectranet/spectranext_api.asm`; FuseX
+`peripherals/nic/spectranext_controller_layout.h`, controller implementation,
+and the shipped `roms/spxcontroller.bin` plus `roms/spectranet.rom`.
+The 1.1 operation-7 handler at `$212A` uses HL, despite the live syscall
+summary saying DE. Current Wi-Fi operation 2 copies 71 bytes, not 64;
+operation 3 accepts a BSSID pointer in BC, or zero. Current XFS overlay
+documentation supersedes the old unqualified layer-order summary; the older
+hardware observations below remain evidence only for their recorded builds.
+
+XFS follow-up, checked 2026-10-15: FuseX `30a3af3a`'s
+`peripherals/fs/xfs.h` defines internal `xfs_stat_info.storage` values 0-3, but
+`peripherals/fs/xfs.c` drops that field from public STAT and READDIR output.
+The STAT serializer emits the 22-byte numeric prefix and two empty strings;
+the directory extension carries type, size and mtime, without storage.
+This does not bind a storage query for physical firmware. SDK 0.1.3 has no
+separate bounded query; the production experimental STAT gate remains closed.
+[Q15 acceptance preparation and source links](persistence.md).
+
+## Binding source inventory
+
+Wi-Fi module binding, checked 2026-10-15: SDK 0.1.3's header and wrappers agree
+with the shipped current controller: scan op 1 returns count in A; op 2 uses
+C/DE and copies 71 bytes; op 3 uses HL/DE/BC with two fixed 64-byte text reads;
+op 4 disconnects. The 0.8 ROM in the historical FuseX control copies 64 bytes
+at `$0E56` and ignores the incoming BC BSSID hint on join. `spxwifi` therefore
+clears all 71 result bytes and needs no version probe. This is old-ABI evidence,
+not support/physical acceptance for 0.8. [Contract and validation](wifi.md).
+
 1. Spectranet wiki — **assembly** socket ABI and tutorials:
    https://spectrum.alioth.net/doc/index.php/Software
    https://spectrum.alioth.net/doc/index.php/Spectranet:_Tutorial_2
@@ -71,7 +109,8 @@ document instead.
    1.0 returns no carry and `1.0-35711222`; `0.8-f15fefb8` returns carry with
    A unchanged (15) and the buffer untouched. The 1.0 ROM no longer contains
    the SN Index module (`$DB`). The firmware author reports that 1.0 also
-   fixes LSEEK on a retained HTTPS descriptor; that needs cartridge evidence.
+   fixes LSEEK on a retained HTTPS descriptor; cartridge acceptance was later
+   reported on 2026-10-06 in [status.md](status.md).
 
    No `0.9-6fc153a3` image is available in this workspace, so the register
    conventions above are the 0.8 evidence for entries whose names alone are

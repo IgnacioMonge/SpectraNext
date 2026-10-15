@@ -4,12 +4,15 @@
 #   make proof      gates plus build/proof.tap
 #   make mount-proof gates plus the live mount proof TAP
 #   make info-proof gates plus the controller-info proof TAP
+#   make wifi-proof standalone Wi-Fi gates plus a read-only scan TAP
+#   make wifi-join-proof opt-in join/disconnect TAP with build/wifi_proof_config.h
 #   make tls-proof  gates plus the live HTTPS/TLS proof TAP
 #   make engine-proof gates plus the controller JSONPath proof TAP
 #   make vfs-proof  gates plus the RMDIR proof TAP
 #   make seek-proof gates plus the LSEEK contract proof TAP
 #   make rename-proof gates plus the firmware-sensitive RENAME proof TAP
 #   make commit-proof gates plus the two-run XFS directory commit proof TAP
+#   make persistence-proof standalone gates plus the three-boot XFS Q15 TAP
 #   make installer-persistence-proof  build the two-resource hardware proof
 #   make run        emulator diagnostic only: build it and launch FuseX.
 #                   The binding ROM proof still runs on hardware
@@ -24,6 +27,8 @@ ACCEPT_TAP := $(BUILD)/accept-proof.tap
 ACCEPT_DATA_TAP := $(BUILD)/accept-data-proof.tap
 MOUNT_TAP := $(BUILD)/mount-proof.tap
 INFO_TAP := $(BUILD)/info-proof.tap
+WIFI_TAP := $(BUILD)/wifi-proof.tap
+WIFI_JOIN_TAP := $(BUILD)/wifi-join-proof.tap
 RAW_TAP := $(BUILD)/raw-proof.tap
 TLS_TAP := $(BUILD)/tls-proof.tap
 ENGINE_TAP := $(BUILD)/engine-proof.tap
@@ -32,12 +37,15 @@ SEEK_TAP := $(BUILD)/seek-proof.tap
 RENAME_TAP := $(BUILD)/rename-proof.tap
 ATOMIC_REPLACE_TAP := $(BUILD)/atomic-replace-proof.tap
 COMMIT_TAP := $(BUILD)/commit-proof.tap
+PERSISTENCE_TAP := $(BUILD)/persistence-proof.tap
 XFS_ADAPTER_TAP := $(BUILD)/xfs-adapter-proof.tap
 ADAPTER_CHECK := $(BUILD)/adapter_check
 Z80_CHECK_BASE := $(BUILD)/z80-surface-check
 Z80_CHECK := $(Z80_CHECK_BASE)_CODE.bin
 Z80_TIME_CHECK_BASE := $(BUILD)/z80-time-check
 Z80_TIME_CHECK := $(Z80_TIME_CHECK_BASE)_CODE.bin
+Z80_WIFI_CHECK_BASE := $(BUILD)/z80-wifi-check
+Z80_WIFI_CHECK := $(Z80_WIFI_CHECK_BASE)_CODE.bin
 Z80_ATOMIC_CHECK_BASE := $(BUILD)/z80-atomic-check
 Z80_ATOMIC_CHECK := $(Z80_ATOMIC_CHECK_BASE)_CODE.bin
 Z80_ATOMIC_BASELINE_BASE := $(BUILD)/z80-atomic-baseline
@@ -92,6 +100,10 @@ TEST     := $(BUILD)/test_spxn.exe
 TEST_FS  := $(BUILD)/test_spxf.exe
 TEST_MOUNT := $(BUILD)/test_spxmount.exe
 TEST_INFO := $(BUILD)/test_spxinfo.exe
+TEST_WIFI := $(BUILD)/test_spxwifi.exe
+TEST_WIFI_PROOF := $(BUILD)/test_wifi_proof.exe
+TEST_WIFI_JOIN := $(BUILD)/test_wifi_join_proof.exe
+TEST_PERSISTENCE := $(BUILD)/test_persistence_proof.exe
 TEST_TLS := $(BUILD)/test_spxtls.exe
 TEST_ENGINE := $(BUILD)/test_spxengine.exe
 TEST_UDP := $(BUILD)/test_spxudp.exe
@@ -102,7 +114,7 @@ TEST_ACCEPT := $(BUILD)/test_accept_proof.exe
 TEST_ACCEPT_DATA := $(BUILD)/test_accept_data_proof.exe
 TEST_RAW := $(BUILD)/test_raw_proof.exe
 
-.PHONY: all check proof mount-proof info-proof tls-proof engine-proof vfs-proof seek-proof rename-proof atomic-replace-proof commit-proof installer-persistence-proof xfs-adapter-proof adapter-check z80-check installer-check accept-proof accept-check accept-data-proof accept-data-check run test test-tools check-collector FORCE clean
+.PHONY: all check proof mount-proof info-proof wifi-proof wifi-join-proof wifi-check tls-proof engine-proof vfs-proof seek-proof rename-proof atomic-replace-proof commit-proof installer-persistence-proof xfs-adapter-proof adapter-check z80-check installer-check accept-proof accept-check accept-data-proof accept-data-check run test test-tools check-collector FORCE clean
 
 all: check
 
@@ -113,6 +125,21 @@ proof: check $(TAP)
 mount-proof: check $(MOUNT_TAP)
 
 info-proof: check $(INFO_TAP)
+
+wifi-proof: wifi-check $(WIFI_TAP)
+
+wifi-join-proof: wifi-check $(WIFI_JOIN_TAP)
+
+wifi-check: $(TEST_WIFI) $(TEST_WIFI_PROOF) $(TEST_WIFI_JOIN) $(Z80_WIFI_CHECK)
+	@./$(TEST_WIFI)
+	@./$(TEST_WIFI_PROOF)
+	@./$(TEST_WIFI_JOIN)
+
+.PHONY: persistence-proof persistence-check
+persistence-proof: persistence-check $(PERSISTENCE_TAP)
+
+persistence-check: $(TEST_PERSISTENCE)
+	@./$(TEST_PERSISTENCE)
 
 .PHONY: raw-proof raw-check
 raw-proof: raw-check $(RAW_TAP)
@@ -164,7 +191,7 @@ adapter-check: $(ADAPTER_CHECK)
 rom-dispatch-check:
 	@$(PYTHON) tests/test_rom_dispatch.py
 
-z80-check: $(Z80_CHECK) $(Z80_TIME_CHECK) $(Z80_ATOMIC_CHECK)
+z80-check: $(Z80_CHECK) $(Z80_TIME_CHECK) $(Z80_ATOMIC_CHECK) $(Z80_WIFI_CHECK)
 
 installer-check:
 	@cd .. && $(PYTHON) -m unittest tools.tests.test_installer_package tools.tests.test_spectrum_screen tools.tests.test_build_installer
@@ -193,11 +220,15 @@ accept-data-check: $(TAP) $(ACCEPT_DATA_TAP)
 		--normal-map $(BUILD)/proof.map \
 		--normal-code $(BUILD)/proof_CODE.bin
 
-test: test-tools $(TEST) $(TEST_FS) $(TEST_MOUNT) $(TEST_INFO) $(TEST_TLS) $(TEST_ENGINE) $(TEST_UDP) $(TEST_TIME) $(TEST_TIME_UDP) $(TEST_STREAM) $(TEST_ACCEPT) $(TEST_ACCEPT_DATA)
+test: test-tools $(TEST) $(TEST_FS) $(TEST_MOUNT) $(TEST_INFO) $(TEST_WIFI) $(TEST_WIFI_PROOF) $(TEST_WIFI_JOIN) $(TEST_PERSISTENCE) $(TEST_TLS) $(TEST_ENGINE) $(TEST_UDP) $(TEST_TIME) $(TEST_TIME_UDP) $(TEST_STREAM) $(TEST_ACCEPT) $(TEST_ACCEPT_DATA)
 	@./$(TEST)
 	@./$(TEST_FS)
 	@./$(TEST_MOUNT)
 	@./$(TEST_INFO)
+	@./$(TEST_WIFI)
+	@./$(TEST_WIFI_PROOF)
+	@./$(TEST_WIFI_JOIN)
+	@./$(TEST_PERSISTENCE)
 	@./$(TEST_TLS)
 	@./$(TEST_ENGINE)
 	@./$(TEST_UDP)
@@ -231,10 +262,22 @@ $(MOUNT_TAP): spxn.c spxf.c spxmount.c mount_proof/main.c spxn_rom.asm spxmount_
 	@$(PYTHON) tests/check_mount_artifact.py --map $(BUILD)/mount-proof.map --bin $(BUILD)/mount-proof_CODE.bin
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(MOUNT_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
-$(INFO_TAP): spxinfo.c info_proof/main.c spxn_rom.asm spxinfo.h spxn.h spxn_rom.h | $(BUILD)
-	$(CC) $(CFLAGS) spxinfo.c info_proof/main.c spxn_rom.asm -o $(BUILD)/info-proof -create-app
+$(INFO_TAP): spxinfo.c info_proof/main.c spxn_rom.asm console.asm spxinfo.h spxn.h spxn_rom.h | $(BUILD)
+	$(CC) $(CFLAGS) spxinfo.c info_proof/main.c spxn_rom.asm console.asm -o $(BUILD)/info-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/info-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxinfo_read' in t and '_spxn_connect' not in t, 'info proof composition is not standalone'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(INFO_TAP)'); print(p, p.stat().st_size, 'bytes')"
+
+$(WIFI_TAP): spxwifi.c wifi_proof/main.c spxn_rom.asm console.asm spxwifi.h spxn.h spxn_rom.h | $(BUILD)
+	$(CC) $(CFLAGS) spxwifi.c wifi_proof/main.c spxn_rom.asm console.asm -o $(BUILD)/wifi-proof -create-app
+	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/wifi-proof.map').read_text(); assert '_spxwifi_scan' in t and '_spxwifi_get_ap' in t and '_con_putc' in t, 'Wi-Fi scan proof incomplete'; p=Path('$(WIFI_TAP)'); print(p, p.stat().st_size, 'bytes')"
+
+$(PERSISTENCE_TAP): spxf.c spxf_replace.asm persistence_proof/main.c spxn_rom.asm console.asm spxf.h spxn.h spxn_rom.h | $(BUILD)
+	$(CC) $(CFLAGS) spxf.c spxf_replace.asm persistence_proof/main.c spxn_rom.asm console.asm -o $(BUILD)/persistence-proof -create-app
+	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/persistence-proof.map').read_text(encoding='utf-8', errors='replace'); assert all(s in t for s in ('_spxf_replace_atomic','_spxf_seek','_spxf_commit','_con_putc')) and '_spxf_stat' not in t and '_spxn_connect' not in t, 'persistence proof composition incomplete'; p=Path('$(PERSISTENCE_TAP)'); print(p, p.stat().st_size, 'bytes')"
+
+$(WIFI_JOIN_TAP): spxwifi.c wifi_proof/main.c spxn_rom.asm console.asm spxwifi.h spxn.h spxn_rom.h $(BUILD)/wifi_proof_config.h | $(BUILD)
+	$(CC) $(CFLAGS) -I$(BUILD) -DSPXWIFI_PROOF_JOIN -pragma-define:CRT_ENABLE_EIDI=0x03 spxwifi.c wifi_proof/main.c spxn_rom.asm console.asm -o $(BUILD)/wifi-join-proof -create-app
+	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/wifi-join-proof.map').read_text(); v=next(x for x in t.splitlines() if x.startswith('__crt_enable_eidi ')); assert int(v.split('=')[1].split(';')[0].strip()[1:],16) & 2, 'Wi-Fi wait budget requires interrupts enabled'; p=Path('$(WIFI_JOIN_TAP)'); print(p, p.stat().st_size, 'bytes (contains local credentials; do not publish)')"
 
 $(TLS_TAP): spxn.c spxresolve.c spxn_stream.c spxtls.c tls_proof/main.c spxn_rom.asm console.asm spxn.h spxn_internal.h spxn_stream.h spxtls.h spxn_rom.h | $(BUILD)
 	$(CC) $(CFLAGS) spxn.c spxresolve.c spxn_stream.c spxtls.c tls_proof/main.c spxn_rom.asm console.asm -o $(BUILD)/tls-proof -create-app
@@ -292,11 +335,16 @@ $(ADAPTER_CHECK): spxn_rom.asm adapters/xfs_compat.asm tests/check_adapter_artif
 	@$(PYTHON) tests/test_xfs_adapter_harness.py
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ADAPTER_CHECK)'); print(p, p.stat().st_size, 'bytes')"
 
-$(Z80_CHECK): Makefile spxn.c spxresolve.c spxn_stream.c spxudp.c spxtime.c spxf.c spxf_replace.asm spxmount.c spxinfo.c spxtls.c spxengine.c spxn_rom.asm spxmount_rom.asm tests/z80_surface_check.c tests/check_mount_artifact.py spxn.h spxn_internal.h spxn_stream.h spxudp.h spxtime.h spxf.h spxmount.h spxmount_rom.h spxinfo.h spxtls.h spxengine.h spxn_rom.h | $(BUILD)
-	$(CC) $(CFLAGS) spxn.c spxresolve.c spxn_stream.c spxudp.c spxtime.c spxf.c spxf_replace.asm spxmount.c spxinfo.c spxtls.c spxengine.c tests/z80_surface_check.c spxn_rom.asm spxmount_rom.asm -o $(Z80_CHECK_BASE)
+$(Z80_CHECK): Makefile spxn.c spxresolve.c spxn_stream.c spxudp.c spxtime.c spxf.c spxf_replace.asm spxmount.c spxinfo.c spxwifi.c spxtls.c spxengine.c spxn_rom.asm spxmount_rom.asm tests/z80_surface_check.c tests/check_mount_artifact.py spxn.h spxn_internal.h spxn_stream.h spxudp.h spxtime.h spxf.h spxmount.h spxmount_rom.h spxinfo.h spxwifi.h spxtls.h spxengine.h spxn_rom.h | $(BUILD)
+	$(CC) $(CFLAGS) spxn.c spxresolve.c spxn_stream.c spxudp.c spxtime.c spxf.c spxf_replace.asm spxmount.c spxinfo.c spxwifi.c spxtls.c spxengine.c tests/z80_surface_check.c spxn_rom.asm spxmount_rom.asm -o $(Z80_CHECK_BASE)
 	@$(PYTHON) tests/check_mount_artifact.py --map $(Z80_CHECK_BASE).map --bin $(Z80_CHECK)
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(Z80_CHECK_BASE).map').read_text(encoding='utf-8', errors='replace'); assert '_spxn_rom_dump' not in t and '_spxn_rom_probe' not in t, 'proof ROM diagnostics leaked into product surface'; assert '_spxf_rename' in t and '_spxf_replace_atomic' in t, 'RENAME/replace-atomic missing from target surface'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(Z80_CHECK)'); print(p, p.stat().st_size, 'bytes')"
+
+$(Z80_WIFI_CHECK): Makefile spxwifi.c spxwifi.h spxn.h spxn_rom.h spxn_rom.asm tests/z80_wifi_check.c tests/check_wifi_artifact.py | $(BUILD)
+	$(CC) $(CFLAGS) spxwifi.c tests/z80_wifi_check.c spxn_rom.asm -o $(Z80_WIFI_CHECK_BASE)
+	$(CC) $(CFLAGS) -DSPXWIFI_BASELINE tests/z80_wifi_check.c spxn_rom.asm -o $(BUILD)/z80-wifi-baseline
+	@$(PYTHON) tests/check_wifi_artifact.py --map $(Z80_WIFI_CHECK_BASE).map --baseline-map $(BUILD)/z80-wifi-baseline.map
 
 $(Z80_ATOMIC_CHECK): Makefile spxf_replace.asm spxf.h spxn.h spxn_rom.h spxn_rom.asm tests/z80_atomic_check.c tests/check_atomic_artifact.py | $(BUILD)
 	$(CC) $(CFLAGS) spxf_replace.asm tests/z80_atomic_check.c spxn_rom.asm -o $(Z80_ATOMIC_CHECK_BASE)
@@ -317,6 +365,18 @@ $(TEST_MOUNT): spxmount.c tests/test_spxmount.c tests/fake_rom.c spxmount.h spxm
 
 $(TEST_INFO): spxinfo.c tests/test_spxinfo.c tests/fake_rom.c spxinfo.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxinfo.c tests/test_spxinfo.c tests/fake_rom.c -o $@
+
+$(TEST_WIFI): spxwifi.c tests/test_spxwifi.c tests/fake_rom.c spxwifi.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) spxwifi.c tests/test_spxwifi.c tests/fake_rom.c -o $@
+
+$(TEST_WIFI_PROOF): spxwifi.c wifi_proof/main.c tests/test_wifi_proof.c tests/fake_rom.c spxwifi.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) -I. spxwifi.c tests/test_wifi_proof.c tests/fake_rom.c -o $@
+
+$(TEST_WIFI_JOIN): spxwifi.c wifi_proof/main.c tests/test_wifi_proof.c tests/wifi_proof_config.h tests/fake_rom.c spxwifi.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) -I. -Itests -DSPXWIFI_PROOF_JOIN spxwifi.c tests/test_wifi_proof.c tests/fake_rom.c -o $@
+
+$(TEST_PERSISTENCE): persistence_proof/main.c tests/test_persistence_proof.c spxf.h spxn.h spxn_rom.h | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) -I. tests/test_persistence_proof.c -o $@
 
 $(TEST_TLS): spxn.c spxresolve.c spxtls.c tests/test_spxtls.c tests/fake_rom.c spxn.h spxn_internal.h spxtls.h spxn_rom.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxn.c spxresolve.c spxtls.c tests/test_spxtls.c tests/fake_rom.c -o $@

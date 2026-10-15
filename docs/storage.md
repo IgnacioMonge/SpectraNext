@@ -1,9 +1,19 @@
 # Storage (VFS)
 
 Sockets are `sockets.md`. This is the file side of the same jump table.
-It is the **only** persistence a program on this cart has: there is no
-esxDOS and no SD card (`identity.md`). XFS layers and mount slots are
+This backend uses Spectranext VFS for persistence; it does not directly call
+esxDOS or require an SD card (`identity.md`). Firmware 1.1 can expose optional
+USB storage and a DivMMC SD card through VFS. XFS layers and mount slots are
 `cart.md`; the ROM calls are here.
+
+**Version boundary:** the persistence recipes below retain their recorded
+0.9/1.0 acceptance. The current 1.1 overlay documentation specifies
+USB > RAM > flash > ROMFS and writes replacements into USB/RAM. In particular,
+an existing committed name no longer proves that its next write reaches flash.
+Revalidate overwrite/commit/rename and power-cycle cases before claiming 1.1
+durability; [details and required cases](firmware-1.1.md#storage-requires-renewed-acceptance).
+The [Q15 three-boot proof](persistence.md) prepares those no-USB cases using
+separate immutable markers, without changing production commit policy.
 
 ## Trap: three handle namespaces, all 8-bit in A
 
@@ -189,9 +199,10 @@ see `status.md`.
 - Four mount slots, 0–3. Slot 0 is `xfs://ram/` at boot.
 - HTTP(S) mounts are **read-only**. Overlays, atlases, and data files
   can live there; config and saved games cannot.
-- New files land in the RAM layer and die on power-off until
-  committed (`spx commit`, `fscommit()`, or `CHMOD` with the commit
-  flag).
+- Without USB storage, new files land in RAM and die on power-off until
+  committed (`spx commit`, `fscommit()`, or `CHMOD` with the commit flag).
+  Firmware 1.1 can instead direct writes to USB. An existing committed name
+  does not prove that a subsequent write updates flash in place.
 - Paths carry no `0:` prefix, but the ROM path parser still accepts an
   optional `n:` prefix and falls back to the current slot `$3F6F`.
   `%fs n` selects a slot, it does not mount.

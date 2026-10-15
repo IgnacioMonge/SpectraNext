@@ -36,6 +36,7 @@ KNOWN_FIRMWARE_BUILDS = (
     "0.9-9cca51b2",
     "0.9-a08ce27e",
     "1.0-35711222",
+    "1.1-88b77c01",
 )
 FIRMWARE_RE = re.compile(r"^(\d+)\.(\d+)(?:\.(\d+))?([-+][0-9A-Za-z.-]+)?$")
 

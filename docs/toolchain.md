@@ -86,6 +86,12 @@ for a one-off override.
 
 Official SDK: https://github.com/spectranext/spectranext-sdk
 
+Verified 2026-10-15: latest published stable SDK is `0.1.3` (`d03fe7e3`);
+latest stable FuseX is `1.10.0-fusex-0.3`, with firmware `1.1-88b77c01`.
+`bootstrap-fusex` downloads the hash-pinned portable Windows x64 ZIP and uses
+Python's ZIP extraction; 7z is no longer required. The versioned profile keeps
+older installations separate. [Compatibility assessment](firmware-1.1.md).
+
 | Host | Install |
 | --- | --- |
 | macOS | `brew tap spectranext/homebrew-spectranext` then `brew install spectranext-sdk` |
@@ -106,6 +112,14 @@ optional unless using its FuseX file/GDB channel.
 
 For SDK CMake projects, `spectranext_sdk_init()` must run before `project()`.
 `spectranext_add_extra_outputs(name)` adds upload and autoboot targets.
+
+## Optional Wi-Fi checks
+
+From `driver/`, `make wifi-check` runs the focused host suites and standalone
+Z80 composition/footprint gate; `make wifi-proof` also builds a scan-only TAP.
+`make wifi-join-proof` requires a private `build/wifi_proof_config.h` and builds
+the explicit radio-changing diagnostic. It is not a default test or published
+resource. [API, credentials, emulator limits and physical cases](wifi.md).
 
 ## Build and deploy
 
@@ -249,6 +263,10 @@ from RAM to flash:
 
 Important hardware observations:
 
+These observations bind the recorded older cartridge builds. Firmware 1.1
+documents RAM/USB replacements over committed files, so its overwrite and
+commit policy needs [renewed physical acceptance](firmware-1.1.md#storage-requires-renewed-acceptance).
+
 - Without `LINE 20`, `%load` loads the BASIC file and does not run it.
 - `%save` and `%chmod` target the current slot. Saving while slot 3 is selected
   writes to the TNFS server, not to cart XFS.
@@ -335,9 +353,10 @@ run's later red was only a failed trace overwrite; carry/A were unknown there.
 ## FuseX
 
 FuseX is SpectraNext-owned test infrastructure, not consumer setup. On Windows
-x64, `bootstrap-fusex` downloads the official Spectranext-enabled
-`1.10.0-fusex-0.1` release (firmware image `1.0-35711222`), verifies its pinned
-SHA-256 and extracts it under the ignored `tools/fusex/` tree. It does not run the installer or use the global
+x64, `bootstrap-fusex` downloads the official portable
+`1.10.0-fusex-0.3` release (firmware image `1.1-88b77c01`), verifies its pinned
+SHA-256 and extracts its ZIP under the ignored `tools/fusex/` tree. It uses the
+cartridge-enabled launch arguments and does not use the global
 FuseX installation. On macOS or Linux, supply a platform-native build through
 `FUSEX_EXE` until a local bootstrap is available.
 
@@ -363,9 +382,13 @@ unrelated profile settings and XFS contents are preserved. The bootstrap and eve
 parse the ROM configuration and fail unless slot 0 is
 `xfs://ram/` and autoboot is absent or zero. This is the binding start state:
 the Launcher menu runs; Resource Index does not. The private XFS directory is
-`tools/fusex/1.10.0-fusex-0.1/profile/xfs/`; no user-global FuseX ROM or XFS
+`tools/fusex/1.10.0-fusex-0.3/profile/xfs/`; no user-global FuseX ROM or XFS
 state participates. The macOS/Linux interactive launcher does not yet provide
 the equivalent private-profile guarantee and requires an explicit `FUSEX_EXE`.
+
+Portable Windows builds shipping `libxml2.dll` require XML `fuse.cfg`; the
+profile writer preserves XML options and migrates our former INI profile while
+clearing tape/autoload/autosave settings. Older Windows builds keep INI format.
 
 Launch the interactive emulator only when a person explicitly wants it:
 
@@ -442,8 +465,9 @@ cd ..
 tools/dev deploy driver/build/info-proof.tap --name INFOP.tap
 ```
 
-It prints the raw operation-7 status and identity string, then `PASS`. It does
-not mount storage, open sockets or interpret the firmware banner.
+It prints raw operation-7 text/result (including a valid `NO MESSAGE`) and the
+operation-15 firmware version, then `PASS`. It does not mount storage or open
+sockets; it never interprets the message as a firmware banner.
 
 ### VFS directory-remove proof
 

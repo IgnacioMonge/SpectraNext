@@ -1,4 +1,4 @@
-/* Spectranext controller identity through SPECTRANEXT operations 7 and 15. */
+/* Spectranext controller diagnostics through SPECTRANEXT operations 7 and 15. */
 
 #include "spxinfo.h"
 #include "spxn_rom.h"

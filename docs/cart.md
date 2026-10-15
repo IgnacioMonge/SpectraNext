@@ -45,16 +45,24 @@ One jump-table slot. Operation in `A`. Carry set is error.
 | --- | --- | --- | --- |
 | 0 | Controller status | `DE` → 4-byte IPv4 | `B` = controller status, `C` = Wi-Fi state, IPv4 **host** order at `(DE)` |
 | 1 | Wi-Fi scan | — | `A` = count |
-| 2 | Scanned SSID | `C` = index, `DE` = buffer ≥ 64 | NUL name at `(DE)` |
-| 3 | Connect AP | `HL` = SSID, `DE` = password | — |
+| 2 | Scanned AP | `C` = index, `DE` = buffer ≥ 71 on current firmware | SSID[64], BSSID[6], signed RSSI at offset 70 |
+| 3 | Connect AP | `HL` = SSID, `DE` = password, `BC` = six-byte BSSID or 0 on current firmware | — |
 | 4 | Disconnect | — | — |
 | 5 | DNS | `HL` = hostname, `DE` → 4 bytes | IPv4 **host** order at `(DE)` |
 | 6 | Engine call (JSONPath) | `HL` = input path with mount prefix (`N:path`), `DE` = output path on RAM XFS, `BC` = argv operation string, space-separated; all NUL-terminated | — |
-| 7 | Controller info | `HL` = buffer ≥ 128 | 128-byte NUL string at `(HL)`, status byte in `A` |
+| 7 | Controller text/message | `HL` = buffer ≥ 128 | 128-byte NUL text at `(HL)`; 1.1 returns pending flag in `A` |
+| 8 | XFS range to cartridge RAM | `HL` = packed 139-byte request | actual count in `DEHL` |
+| 9 | Settings read | `HL` = buffer, `BC` = capacity | 16-byte payload; length in `BC` |
+| 10 | Settings write | `HL` = payload, `BC` = length | protected settings update; not a normal backend operation |
+| 11 | Diagnostics | `HL` = 10-byte output | bootloader version, policy, lock reason, safety support |
+| 12 | Upgrade | — | may initiate an upgrade; not a capability probe |
+| 15 | Firmware version (1.0+) | `HL` = buffer ≥ 32 | NUL build version, e.g. `1.1-88b77c01` |
 
-Operation `8` and above return carry immediately: the dispatcher is a
-`cp 0` … `cp 7` chain. There is **no** operation that reports time
-(`porting.md`, question 2).
+The former `cp 0` … `cp 7` description was specific to the old 0.8 image.
+SDK 0.1.3 exposes operations 8–12 and 15 too. IDs 13/14 appear in the current
+binary dispatcher but are not exposed here as a supported backend API.
+No clock operation is declared by the reviewed SDK; SNTP remains the backend
+time source. Unsupported operations return carry; do not probe mutating IDs.
 
 C wrappers are in `spectranext.h`, linked from `libspectranet` /
 `libspectranet_np`. They are `__z88dk_callee` except detect.
@@ -86,19 +94,39 @@ return value translates them into the disjoint `SPXENGINE_*` range `-30..-36`.
 Use `"jsonpath $.field"` for JSONPath; the generic operation string avoids a
 resident 256-byte concatenation buffer and permits other controller engines.
 
-Op 7 is not vendor-documented; its shape is disassembly only. The
-Launcher uses it for the banner it prints as `FuseX: OK`.
-`driver/spxinfo.c` exposes it as an optional raw diagnostic surface: a status
-byte plus an opaque 128-byte NUL-terminated identity string. The driver does
-not parse or version-gate on the text.
+### Ops 7 and 15: messages and firmware identity
+
+Older controller builds supplied the banner the Launcher printed as `FuseX: OK`.
+Firmware 1.1 uses operation 7 for queued messages; reading may consume one and
+an empty string is valid. `driver/spxinfo.c` preserves the raw diagnostic API:
+the byte in A plus opaque, NUL-terminated 128-byte text. Use
+`spxinfo_version()` (operation 15), not this text, for firmware identity.
+
+Checked in the shipped 1.1 controller binary: operation 7 still takes **HL**,
+saves it, and copies 128 bytes to that destination before returning the pending
+byte in A. The vendor syscall summary says DE and is inconsistent with the
+binary. Operation 15 takes HL and copies the NUL-terminated build version.
+Exact provenance and offsets: [firmware 1.1 review](firmware-1.1.md).
+
+Wi-Fi results now require 71 bytes; a legacy 64-byte SSID destination is too
+small for the current ROM. `BC=0` explicitly requests a join without BSSID.
+`spxwifi` now exposes these management operations as an optional module.
+It clears the full result so legacy SSID-only ROMs leave zero BSSID/RSSI,
+and uses caller-owned fixed-width credentials to cover both 64-byte text reads.
+Legacy joins ignore the BSSID hint. [API and proofs](wifi.md).
 
 ### The controller mailbox
 
-Both undocumented ops use the same transport, which is worth knowing
-when reading a disassembly: page `$48` is mapped into window `$2000`,
-`$2000` is the command byte, `$2001` the status (the ROM writes `$FF`
-and spins until the controller replaces it), and `$2002` onward the
-payload. Do not drive it directly; use `$3EF0`.
+Firmware 1.1 maps controller page `$48` into Page B at `$2000`. Its first
+`$800` bytes hold Z80 code. Channel 0 uses payload `$2800..$2BFB`, command
+`$2FFE` and status `$2FFF`; raw channel 1 uses payload `$2C00..$2FFB`, command
+`$2FFC` and status `$2FFD`. Each payload is 1020 bytes. Submit status `$FF`
+before command, keep a busy channel untouched, and consume the response before
+reuse. The second channel is not a second socket or permission to call from ISR.
+
+Use `$3EF0` for existing backend calls. The old `$2000/$2001` mailbox layout
+does not describe 1.1; raw asynchronous channel support needs separate ownership,
+timeout and paging proofs before adoption. [Versioned layout source](https://github.com/speccytools/fusex/blob/30a3af3a6dd158bad04a5339e6f43d0e71d5e133/peripherals/nic/spectranext_controller_layout.h).
 
 Op 5 IPv4 is host order. `CONNECT` wants big-endian. Prefer
 `GETHOSTBYNAME` (`$3E27`) when the next call is `CONNECT`.
@@ -126,23 +154,34 @@ an ordinary stream unless the caller asked for those offloads.
 Four VFS mount slots (0–3). Switch slot with `SETMOUNTPOINT` / `%fs`.
 Paths are not prefixed with `0:`.
 
-Slot 0 is `xfs://ram/` at boot. That one mount shows three layers:
+Slot 0 is `xfs://ram/` at boot. That mount includes:
 
 | Layer | Role |
 | --- | --- |
 | ROMFS | Firmware, read-only (`/sys/bin`, …) |
 | Flash | 4 MB. Survives power loss after commit. |
 | RAM | 4 MB PSRAM. Uploads and scratch. Cleared on power-off. |
+| USB (1.1, revision C) | Removable persistent storage when available; no flash commit required. |
 
-Lookup: ROMFS, then flash, then RAM. New files go to RAM. Commit with
-`spx commit`, or `fscommit()` / `chmod` with the XFS commit flag
-(`32768` in BASIC `%chmod`).
+Current 1.1 documentation specifies lookup **USB > RAM > flash > ROMFS**.
+New files/replacements go to USB when present, otherwise RAM. Commit a visible
+RAM-backed path with `spx commit`, `fscommit()` or `CHMOD` flag `$8000`
+(`32768` in BASIC `%chmod`). USB files already persist and do not get copied
+to onboard flash by commit. These rules differ from earlier accepted overwrite
+recipes: [renewed persistence acceptance](firmware-1.1.md#storage-requires-renewed-acceptance)
+is required before extending our hardware guarantees.
 
 At most four files or directories open at once. VFS handles are not
 socket fds. ROM-level file calls are `storage.md`.
 
 HTTP(s) mounts are read-only. They are not required to open a TCP
 socket.
+
+Firmware 1.1 also provides SFTP mounts and optional DivMMC `esxdos://` mounts.
+The generic `spxmount_mount()` forwards protocol/credentials already; no new
+network client belongs in the driver. SFTP write access depends on the server
+account. Neither remote files nor USB files use the onboard RAM-to-flash commit
+transaction. Physical SFTP/USB acceptance is pending.
 
 ## Stdout
 

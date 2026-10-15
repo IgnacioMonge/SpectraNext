@@ -11,11 +11,12 @@
 #include "../spxf.h"
 #include "../spxmount.h"
 #include "../spxinfo.h"
+#include "../spxwifi.h"
 #include "../spxtls.h"
 #include "../spxengine.h"
 
-#if SPXN_API_VERSION_MAJOR != 0u || SPXN_API_VERSION_MINOR != 10u || \
-    SPXN_API_VERSION_PATCH != 0u || SPXN_API_VERSION != 0x000A00UL
+#if SPXN_API_VERSION_MAJOR != 0u || SPXN_API_VERSION_MINOR != 11u || \
+    SPXN_API_VERSION_PATCH != 0u || SPXN_API_VERSION != 0x000B00UL
 #error unexpected public API version
 #endif
 
@@ -37,6 +38,8 @@ int main(void)
     int16_t result = spxn_send_all(0, 0u, 0u);
     struct spxinfo info;
     char version[SPXINFO_VERSION_SIZE];
+    struct spxwifi_ap ap;
+    static const struct spxwifi_credentials credentials = {"test-ap", "", {0}};
 
     result = (int16_t)(result + spxn_accept());
     result = (int16_t)(result + spxn_accept_single());
@@ -46,6 +49,10 @@ int main(void)
     result = (int16_t)(result + spxmount_unmount(4u));
     result = (int16_t)(result + spxinfo_read(&info));
     result = (int16_t)(result + spxinfo_version(version));
+    result = (int16_t)(result + spxwifi_scan());
+    result = (int16_t)(result + spxwifi_get_ap(0u, &ap));
+    result = (int16_t)(result + spxwifi_connect(&credentials));
+    result = (int16_t)(result + spxwifi_disconnect());
     result = (int16_t)(result + spxtls_connect("example.com"));
     result = (int16_t)(result + spxengine_call("0:input.json", "output.bin",
                                               "jsonpath $.answer"));

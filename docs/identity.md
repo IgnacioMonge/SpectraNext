@@ -52,7 +52,16 @@ menu does not apply IP settings.
 The large **Magic** button is **NMI** (their menu; long press reboots).
 Do not install our own NMI handler. Treat it as a hard pause.
 
-USB-C exposes one CDC named `spectranext` (console, `spx`, GDB).
+USB-C in device mode exposes one CDC named `spectranext` (console, `spx`, GDB).
+Firmware 1.1 adds USB host storage/controllers on revision C and optional
+DivMMC coexistence, including an `esxdos://` VFS mount, on earlier boards too.
+Those features do not change this backend's Classic 48K target or add a direct
+esxDOS/SD seam. See [the versioned assessment](firmware-1.1.md).
+
+On revision B, configure DivMMC compatibility with DivMMC removed/disabled,
+then disconnect all power before connecting both devices. The vendor warns
+of a dangerous bus conflict otherwise; follow the official
+[DivMMC guide](https://docs.spectranext.net/device/divmmc-compatibility) before using that setup.
 
 Do not depend on DivMMC or an SD card.
 

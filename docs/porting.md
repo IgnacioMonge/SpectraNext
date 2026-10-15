@@ -18,6 +18,12 @@ The target firmware is **`0.9-6fc153a3` or later**. Do not weaken the backend
 or add fallbacks for stable 0.8; package metadata and release notes state this
 minimum once for the whole platform.
 
+Firmware 1.1 changes the documented XFS overlay/write model. The persistence
+recipes here retain their earlier hardware acceptance; an existing committed
+name is insufficient to decide whether to skip commit on 1.1. Before a 1.1
+handoff, prove overwrite/commit/rename durability and power-cycle persistence,
+with USB absent first. [Version boundary and cases](firmware-1.1.md#storage-requires-renewed-acceptance).
+
 Installer compilation enforces that floor. The port handoff compares complete
 beta identities using the evidence-backed order in `tools/build_installer.py`:
 `0.9-6fc153a3`, then `0.9-9cca51b2`, then stable `0.9-a08ce27e`, then

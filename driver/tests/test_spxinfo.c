@@ -20,7 +20,7 @@ static void fill_version(void *unused)
 {
     (void)unused;
     memset(version, 'x', sizeof version);
-    memcpy(version, "1.0-35711222", 13);
+    memcpy(version, "1.1-88b77c01", sizeof "1.1-88b77c01");
 }
 
 static void test_version_contract(void)
@@ -36,7 +36,7 @@ static void test_version_contract(void)
     s.fill = fill_version;
     fake_rom_expect(s);
     assert(spxinfo_version(version) == SPXN_OK);
-    assert(strcmp(version, "1.0-35711222") == 0);
+    assert(strcmp(version, "1.1-88b77c01") == 0);
     assert(version[SPXINFO_VERSION_SIZE - 1u] == '\0');
     assert(fake_rom_drained());
 
@@ -83,6 +83,27 @@ static void test_info_contract(void)
     assert(fake_rom_drained());
 }
 
+static void test_empty_message_is_valid(void)
+{
+    struct spxinfo info;
+    struct rom_step s = { 0 };
+
+    memset(&info, 0xA5, sizeof info);
+    fake_rom_reset(1);
+    s.addr = ROM_SPECTRANEXT;
+    s.check_a = 1;
+    s.want_a = 7u;
+    s.check_hl = 1;
+    s.want_hl = (uint16_t)(uintptr_t)info.text;
+    s.out_a = 0u;
+    fake_rom_expect(s);
+    assert(spxinfo_read(&info) == SPXN_OK);
+    assert(info.status == 0u);
+    assert(info.text[0] == '\0');
+    assert(info.text[SPXINFO_TEXT_SIZE - 1u] == '\0');
+    assert(fake_rom_drained());
+}
+
 static void test_guards_and_rom_error(void)
 {
     struct spxinfo info;
@@ -114,6 +135,7 @@ static void test_guards_and_rom_error(void)
 int main(void)
 {
     test_info_contract();
+    test_empty_message_is_valid();
     test_guards_and_rom_error();
     test_version_contract();
     puts("all controller info rules hold");

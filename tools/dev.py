@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import urllib.request
+import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Iterable, Optional
@@ -39,11 +40,11 @@ DRIVER = ROOT / "driver"
 MAKE_PYTHON = f'PYTHON="{Path(sys.executable).resolve().as_posix()}"'
 TNFSD_VERSION = "v24.0522.1"
 TNFSD_RELEASE = "https://github.com/FujiNetWIFI/tnfsd/releases/download"
-FUSEX_VERSION = "1.10.0-fusex-0.1"
+FUSEX_VERSION = "1.10.0-fusex-0.3"
 FUSEX_RELEASE = "https://github.com/speccytools/fusex/releases/download"
-FUSEX_WINDOWS_ASSET = f"fusex-spectranext-{FUSEX_VERSION}-win32-setup.exe"
+FUSEX_WINDOWS_ASSET = f"fusex-{FUSEX_VERSION}-windows-x64.zip"
 FUSEX_WINDOWS_SHA256 = (
-    "c010eaf3f136ae19213392d5f965b9ac4c82dd6f942797b1f8566c5259acda94"
+    "4b94aeb7cd922346f1eddc925d49b6ff6e70af366d3d370be4066115fcf90e91"
 )
 FUSEX_INSTALL = TOOLS / "fusex" / FUSEX_VERSION / "win32"
 FUSEX_PROFILE = TOOLS / "fusex" / FUSEX_VERSION / "profile"
@@ -380,7 +381,7 @@ def _spectranet_local_rom(rom: bytes, *, autoboot: bool = False) -> bytes:
     )
 
 
-def _sanitize_fusex_config(profile: Path) -> None:
+def _sanitize_fusex_config(profile: Path, *, xml_config: bool = False) -> None:
     config = profile / "fuse.cfg"
     lines = config.read_text(encoding="utf-8").splitlines() if config.is_file() else []
     sanitized: list[str] = []
@@ -399,6 +400,29 @@ def _sanitize_fusex_config(profile: Path) -> None:
         elif option != "tapefile":
             sanitized.append(line)
     sanitized.extend(value for option, value in required.items() if option not in written)
+    content = "\n".join(sanitized) + "\n"
+    if xml_config:
+        original = "\n".join(lines).strip()
+        if original.startswith("<"):
+            try:
+                settings = ET.fromstring(original)
+            except ET.ParseError as error:
+                raise RuntimeError(f"invalid FuseX XML config: {error}") from error
+            if settings.tag != "settings":
+                raise RuntimeError("FuseX XML config root must be settings")
+        else:
+            # Migrate the private INI profile written by earlier tooling.
+            settings = ET.Element("settings")
+            for line in lines:
+                key, separator, value = line.partition("=")
+                if separator and key.strip().isidentifier():
+                    ET.SubElement(settings, key.strip()).text = value.strip()
+        for child in list(settings):
+            if child.tag in (*required, "tapefile"):
+                settings.remove(child)
+        for key in required:
+            ET.SubElement(settings, key).text = "0"
+        content = ET.tostring(settings, encoding="unicode") + "\n"
 
     with tempfile.NamedTemporaryFile(
         mode="w",
@@ -409,7 +433,7 @@ def _sanitize_fusex_config(profile: Path) -> None:
         delete=False,
     ) as stream:
         temporary = Path(stream.name)
-        stream.write("\n".join(sanitized) + "\n")
+        stream.write(content)
     try:
         temporary.replace(config)
     finally:
@@ -444,7 +468,9 @@ def prepare_fusex_profile(
         (xfs / "boot.zx").write_bytes(
             build_local_launcher("FUSEX", "FUSEX.tap")
         )
-    _sanitize_fusex_config(profile)
+    # Official portable Windows builds with libxml2 use XML; older native
+    # Windows packages without it retain their INI config format.
+    _sanitize_fusex_config(profile, xml_config=(binary.parent / "libxml2.dll").is_file())
     with tempfile.NamedTemporaryFile(
         prefix=".spxn-spectranet-", dir=str(profile), delete=False
     ) as stream:
@@ -475,9 +501,6 @@ def install_fusex() -> Path:
     if FUSEX_INSTALL.exists():
         raise RuntimeError(f"incomplete local FuseX install: {FUSEX_INSTALL}")
 
-    archive_tool = executable(("7z", "7zz"))
-    if not archive_tool:
-        raise RuntimeError("7z is required to extract the official FuseX installer")
     url = f"{FUSEX_RELEASE}/{FUSEX_VERSION}/{FUSEX_WINDOWS_ASSET}"
     FUSEX_INSTALL.parent.mkdir(parents=True, exist_ok=True)
 
@@ -499,10 +522,15 @@ def install_fusex() -> Path:
         ) as extract_dir:
             staging = Path(extract_dir) / "distribution"
             staging.mkdir()
-            subprocess.run(
-                [str(archive_tool), "x", "-y", f"-o{staging}", str(archive)],
-                check=True,
-            )
+            with zipfile.ZipFile(archive) as bundle:
+                for member in bundle.infolist():
+                    path = PurePosixPath(member.filename.replace("\\", "/"))
+                    if (path.is_absolute() or ".." in path.parts or
+                            PureWindowsPath(member.filename).drive):
+                        raise RuntimeError(
+                            f"unsafe path in FuseX archive: {member.filename}"
+                        )
+                bundle.extractall(staging)
             staged_binary = staging / "fuse.exe"
             _pristine_fusex_rom(staging / "roms" / "spectranet.rom")
             if not staged_binary.is_file():

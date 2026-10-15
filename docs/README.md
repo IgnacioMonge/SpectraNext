@@ -16,12 +16,15 @@ page disagrees with those sources, this canon wins.
 | [memory.md](memory.md) | Cart window, paging, `HLCALL` / `IXCALL`. |
 | [sockets.md](sockets.md) | ROM jump-table socket ABI. |
 | [storage.md](storage.md) | ROM jump-table VFS ABI. Files, dirs, handles. |
+| [persistence.md](persistence.md) | Three-boot Q15 persistence proof for legacy and 1.1 XFS behavior. |
 | [cart.md](cart.md) | Detect, `$3EF0`, TLS/SSH ports, XFS, stdout. |
+| [wifi.md](wifi.md) | Optional Wi-Fi API, legacy metadata handling and scan/join proofs. |
 | [toolchain.md](toolchain.md) | SDK, `spx`, FuseX, GDB. |
 | [driver.md](driver.md) | **Ours:** platform backend contract: network, VFS seam, and build composition. Not vendor text. |
 | [porting.md](porting.md) | **Ours:** what a consumer tree must give up and satisfy. |
 | [sources.md](sources.md) | Binding provenance. Read when validating the canon. |
 | [status.md](status.md) | Hardware acceptance and proof ledger. |
+| [firmware-1.1.md](firmware-1.1.md) | Versioned SDK/firmware review, required adaptations and candidate backend additions. |
 
 Sockets and files are both 8-bit handles in `A`, in different
 namespaces. If a session touches either, it reads both `sockets.md` and
@@ -38,4 +41,6 @@ https://docs.spectranext.net/development/socket-apis documents
 BSD-shaped **assembly** registers (`fd` in `HL`). That is not the
 ROM jump table. Do not use those register assignments.
 
-Product-site copy, blog posts, and distributor pages are not sources.
+Product-site copy, blog posts, and distributor pages do not bind assembly ABI.
+The official release announcement may establish version availability and the
+hardware feature split; verify registers against versioned sources/binaries.
