@@ -143,8 +143,11 @@ static void test_poll_idle_and_flags(void)
     idle.out_bc = 0xFF;                    /* stale flags must be ignored */
     fake_rom_expect(idle);
     assert(spxn_poll() == 0);
+    /* An outbound stream keeps CON raised: it must read as idle. */
     expect(ROM_POLLFD, 0, 0, SPXN_POLLCON);
-    assert(spxn_poll() == SPXN_POLLCON);
+    assert(spxn_poll() == 0);
+    expect(ROM_POLLFD, 0, 0, SPXN_POLLCON | SPXN_POLLIN);
+    assert(spxn_poll() == SPXN_POLLIN);
 
     expect(ROM_POLLFD, 0, 0, SPXN_POLLHUP);
     assert(spxn_poll() == SPXN_POLLHUP);
@@ -401,6 +404,23 @@ static void test_resolve(void)
     s.want_de = (uint16_t)(uintptr_t)out;  /* the buffer we handed over */
     fake_rom_expect(s);
     assert(spxn_resolve("example.net", out) == SPXN_OK);
+
+    /* SOCKET must not inherit DE: D=0xFF selects a firmware backend. */
+    struct rom_step stale = { 0 };
+    stale.addr = ROM_GETHOSTBYNAME;
+    stale.out_de = 0xFFF0u;
+    fake_rom_expect(stale);
+    assert(spxn_resolve("demoapp1@match.spx", out) == SPXN_OK);
+    struct rom_step sock = { 0 };
+    sock.addr = ROM_SOCKET;
+    sock.out_a = 4;
+    sock.check_de = 1;
+    sock.want_de = 0;
+    fake_rom_expect(sock);
+    expect(ROM_CONNECT, 0, 0, 0);
+    assert(spxn_connect(out, 2000) == SPXN_OK);
+    expect(ROM_CLOSE, 0, 0, 0);
+    spxn_close();
 
     struct rom_step bad = { 0 };
     bad.addr = ROM_GETHOSTBYNAME;

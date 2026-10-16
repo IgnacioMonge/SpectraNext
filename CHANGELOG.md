@@ -102,6 +102,16 @@
 
 ### Fixed
 
+- `spxn_connect()` and `spxn_listen()` clear DE before ROM SOCKET. A stale DE
+  from `spxn_resolve()` (the caller's buffer, often a stack address `0xFFxx`)
+  reached SOCKET with D=0xFF, so the firmware took E as a TLS/SSH/GRE backend
+  selector and matchmaking rejected the socket with "Socket unavailable".
+  (`driver/spxn.c`)
+- `spxn_poll()` masks the persistent POLLCON on every connected stream, not
+  only the consumed listener. An outbound stream, such as a matchmaking
+  connect to `service@match.spx`, kept reporting it, so an idle stream never
+  polled zero and consumers that yield only when idle stopped yielding.
+  (`driver/spxn.c`, `docs/driver.md`)
 - `port run` hashed the declared artifacts before building the resource, so a
   fresh checkout that declares `boot.zx`/`package.json` as artifacts could
   never pass and every changed input needed two full gate runs. `run_gates`

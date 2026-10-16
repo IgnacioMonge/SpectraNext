@@ -59,6 +59,10 @@ static void rom_close(uint8_t fd)
 static int16_t rom_socket(uint8_t *fd)
 {
     spxn_regs.bc = SOCK_STREAM;          /* C = type */
+    /* With D=0xFF the firmware writes E to Sn_PROTO as a TLS/SSH/GRE backend
+       selector; a stale DE (GETHOSTBYNAME leaves the caller's buffer there)
+       can select one and make matchmaking reject the socket. */
+    spxn_regs.de = 0;
     if (rom_failed(spxn_rom_hlcall(ROM_SOCKET))) return SPXN_EROM;
     *fd = spxn_regs.a;
     return SPXN_OK;
@@ -211,9 +215,10 @@ int16_t spxn_poll(void)
     if (flags & ROM_ZERO) return 0;      /* nothing ready */
 
     bits = (uint8_t)(spxn_regs.bc & 0xFFu);
-    /* ROM ACCEPT normally clears CON. A consumed listener has no ACCEPT,
-       so suppress its persistent notification after the ownership transfer. */
-    if (state == ST_SINGLE) bits &= (uint8_t)~SPXN_POLLCON;
+    /* POLLFD never clears CON. ROM ACCEPT does, but a consumed listener and
+       an outbound stream (including a matchmaking connect) keep it raised, so
+       a connected stream never reports it and an idle one returns zero. */
+    if (state >= ST_CONNECTED) bits &= (uint8_t)~SPXN_POLLCON;
     if (state >= ST_CONNECTED && (bits & SPXN_POLLIN)) poll_in = 1;
     return (int16_t)bits;
 }

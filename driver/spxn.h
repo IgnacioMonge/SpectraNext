@@ -88,7 +88,8 @@ int16_t spxn_accept(void);
 int16_t spxn_accept_single(void);
 
 /* Listening or connected sockets: 0 when idle, else flag bits, else SPXN_*.
-   POLLCON is observable but does not by itself create a connected state.
+   POLLCON is observable on a listener but does not by itself create a
+   connected state; connected polls suppress it.
    Every call replaces any prior POLLIN receive grant. */
 int16_t spxn_poll(void);
 

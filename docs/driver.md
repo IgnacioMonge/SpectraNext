@@ -182,9 +182,11 @@ fresh POLLCON readiness and transfers the listener descriptor to the connected
 stream. It does not call ROM ACCEPT or allocate a replacement listener. Existing
 users of `spxn_accept()` keep their two-descriptor behavior. Both paths still
 require a fresh poll before each receive; close releases only owned descriptors.
-For the consumed-listener stream only, poll suppresses the persistent POLLCON
-bit left uncleared without ROM ACCEPT. Idle polls therefore return zero and do
-not prevent consumers from yielding. Other poll flags and old paths are unchanged.
+Poll suppresses the persistent POLLCON bit on every connected stream: the
+consumed listener has no ROM ACCEPT to clear it, and an outbound stream (a
+matchmaking connect to `service@match.spx`, for one) keeps it raised as well.
+Idle polls therefore return zero and do not prevent consumers from yielding.
+Listener polls and the other flags are unchanged.
 
 On 2026-09-30 an isolated cartridge diagnostic completed eight Q/R/FIN/CLOSE
 cycles on the original listener without ACCEPT. This establishes the underlying
