@@ -15,10 +15,12 @@ call (`spxinfo_version()`) that products can use to require it. Outbound TCP, in
 are proven on physical hardware. Exact acceptance evidence and artifact hashes
 live in [the status ledger](docs/status.md).
 
-**Latest upstream reviewed (2026-10-15):** firmware `1.1-88b77c01`, SDK
-`0.1.3`, FuseX `1.10.0-fusex-0.3`. [Compatibility and port assessment](docs/firmware-1.1.md)
-covers Wi-Fi metadata, SFTP, bulk SRAM reads, the second controller channel
-and changed XFS overlay rules. Firmware 1.1 hardware acceptance remains pending.
+**Latest upstream reviewed (2026-10-16):** firmware 1.2 beta (`1.2-c11ebaa1`
+in FuseX), SDK `0.1.4`, FuseX prerelease `1.10.0-fusex-0.4`.
+[The 1.2 review](docs/firmware-1.2.md) covers controller strings (operation 21)
+and matchmaking; [the 1.1 assessment](docs/firmware-1.1.md) covers Wi-Fi
+metadata, SFTP, bulk SRAM reads, the second controller channel and changed XFS
+overlay rules. Firmware 1.1 and 1.2 hardware acceptance remain pending.
 
 ## What the platform provides
 
@@ -33,7 +35,7 @@ and changed XFS overlay rules. Firmware 1.1 hardware acceptance remains pending.
 | Native VFS | `spxf.c`, `spxf_replace.asm` | XFS files, directories, seek, persistence, and atomic replacement |
 | VFS compatibility | `adapters/xfs_compat.asm` | Compact, parameterized `esx_*` seam for existing consumers |
 | Mount management | `spxmount.c`, `spxmount_rom.asm` | Optional XFS, HTTP(S), and TNFS slot bindings |
-| Controller services | `spxinfo.c`, `spxengine.c` | Opaque controller text/messages, firmware version (1.0+) and zero-copy engine calls such as JSONPath |
+| Controller services | `spxinfo.c`, `spxengine.c` | Opaque controller text/messages, firmware version (1.0+), controller strings such as serial and matchmaking names (1.2+) and zero-copy engine calls such as JSONPath |
 | Proofs and tests | `driver/tests/`, `driver/*_proof/` | Host logic, real Z80 ABI/artifact gates, emulator checks, and bounded hardware proofs |
 | Port and delivery tools | `tools/dev.py`, `tools/port_pipeline.py` | Consumer gates, installer generation, deployment, TNFS, HTTP, and FuseX |
 
@@ -405,6 +407,11 @@ Join success means request acceptance; the consumer checks Wi-Fi/IP completion.
   with guaranteed termination. Firmware 1.1 uses a message queue; empty text
   is valid and reading may consume a message. Use `spxinfo_version()` for
   firmware identity; do not parse the text as capabilities.
+- `spxinfo_string(id, out, capacity)` reads operation 21 (firmware 1.2): the
+  serial, version and matchmaking name, and, while a matchmaking stream is
+  established, the peer serial/name and the initiator serial both ends share.
+  Every failure, including older firmware, returns `SPXN_EROM` with an empty
+  string.
 - `spxengine_call(input, output, operation)` validates the controller mailbox
   limits and forwards an operation such as `jsonpath $.answer`. Input uses an
   explicit `N:path` mount prefix; output is a path in RAM XFS without a mount

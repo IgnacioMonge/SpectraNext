@@ -525,7 +525,7 @@ driver/
   spxf_replace.asm  standalone native atomic replace
   spxmount.c      optional mount/unmount API
   spxmount_rom.asm  IX-argument MOUNT bridge, linked only with spxmount
-  spxinfo.c       optional raw controller message/version API
+  spxinfo.c       optional raw controller message/version/string API
   spxwifi.c       optional stateless Wi-Fi scan/AP/connect/disconnect API
   spxtls.c        optional hostname-safe TLS 1.2 client API
   spxengine.c     optional controller engine-call API
@@ -576,6 +576,9 @@ guarantees a terminating NUL. Older controller builds supplied a banner;
 firmware 1.1 reads a queued message and returns a pending flag. Empty text is
 valid and reading may consume a message. Consumers must not infer capabilities
 from this text; `spxinfo_version()` uses operation 15 for firmware identity.
+`spxinfo_string()` uses operation 21 (firmware 1.2) for the serial, the
+matchmaking name and, during an established match, the peer and initiator
+([firmware 1.2 review](firmware-1.2.md)).
 The module has no state and does not pull in the TCP state machine.
 
 `spxwifi` is a separate optional management surface. It uses operations 1–4,

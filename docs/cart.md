@@ -108,6 +108,16 @@ byte in A. The vendor syscall summary says DE and is inconsistent with the
 binary. Operation 15 takes HL and copies the NUL-terminated build version.
 Exact provenance and offsets: [firmware 1.1 review](firmware-1.1.md).
 
+### Op 21: controller strings
+
+Firmware 1.2 adds operation 21: C = string ID, B = capacity with NUL, HL =
+destination outside Page B. IDs: 0 serial, 1 version, 2 matchmaking name,
+3 peer serial, 4 peer name, 5 initiator serial; 3–5 exist only during an
+established match. A mailbox failure and older firmware both return carry
+with A = 1.
+`spxinfo_string()` wraps it. Offsets and failure modes:
+[firmware 1.2 review](firmware-1.2.md).
+
 Wi-Fi results now require 71 bytes; a legacy 64-byte SSID destination is too
 small for the current ROM. `BC=0` explicitly requests a join without BSSID.
 `spxwifi` now exposes these management operations as an optional module.

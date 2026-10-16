@@ -4,7 +4,14 @@ Binding provenance for the device canon. Read this file when validating or
 changing device facts; normal implementation work uses the relevant surface
 document instead.
 
-## Current version review (2026-10-15)
+## Current version review (2026-10-16)
+
+[Firmware 1.2 / SDK 0.1.4 review](firmware-1.2.md) binds operation 21 from the
+shipped FuseX `1.10.0-fusex-0.4` controller (`1.2-c11ebaa1`, commit
+`aa2727be`) and SDK 0.1.4 (`13f6218c`), and records the matchmaking rules.
+FuseX 0.4 is a prerelease; the stable pin below is unchanged.
+
+## Previous version review (2026-10-15)
 
 [Firmware 1.1 / SDK assessment](firmware-1.1.md) pins the complete source
 revisions, release dates, binary hashes, register contradictions and validation

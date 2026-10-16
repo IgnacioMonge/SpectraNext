@@ -130,6 +130,26 @@ static void test_connect_and_stream(void)
     assert(fake_rom_drained());
 }
 
+/* GETHOSTBYNAME leaves DE at the caller's buffer. With D = $FF, firmware 1.2
+   SOCKET reads E as a backend selector, so a stack buffer could open TLS. */
+static void test_socket_clears_stale_selector(void)
+{
+    struct rom_step s = { 0 };
+
+    driver_reset(1);
+    spxn_regs.de = 0xFFF0u;
+    s.addr = ROM_SOCKET;
+    s.check_de = 1;
+    s.want_de = 0u;
+    s.out_a = 7;
+    fake_rom_expect(s);
+    expect(ROM_CONNECT, 0, 7, 0);
+    assert(spxn_connect(ip, 1883) == SPXN_OK);
+    expect(ROM_CLOSE, 0, 0, 0);
+    spxn_close();
+    assert(fake_rom_drained());
+}
+
 static void test_poll_idle_and_flags(void)
 {
     driver_reset(1);
@@ -489,6 +509,7 @@ int main(void)
     test_offloaded_ports_refused();
     test_listen_close_listen();
     test_resolve();
+    test_socket_clears_stale_selector();
     test_rom_error_latch_controls();
 
     printf("all driver rules hold\n");

@@ -37,6 +37,7 @@ int16_t spxudp_open(struct spxudp_socket *socket) SPXN_FASTCALL
     if (spxn_rom_detect() != 1) return SPXN_ENOTSUP;
 
     spxn_regs.bc = SOCK_DGRAM;
+    spxn_regs.de = 0u;                   /* D = $FF would make E a backend selector */
     flags = spxn_rom_hlcall(ROM_SOCKET);
     if (flags & ROM_CARRY) return SPXN_EROM;
 

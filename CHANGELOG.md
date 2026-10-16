@@ -4,6 +4,20 @@
 
 ### Added
 
+- `spxinfo_string()` reads SPECTRANEXT operation 21 (firmware 1.2, SDK 0.1.4):
+  serial, version and matchmaking name, plus the peer serial/name and the shared
+  initiator serial during an established match. Failure and older firmware
+  return `SPXN_EROM` with an empty string; every ID fits
+  `SPXINFO_STRING_SIZE` (65 bytes), because an empty name falls back to the
+  serial. Host contract tests and the Z80 surface gate cover it. `info-proof`
+  prints the six strings and fails on firmware 1.2 or later when the serial,
+  version or matchmaking name is missing; host verdict tests cover that rule.
+  FuseX and hardware runs are pending.
+  (`driver/spxinfo.c`)
+- A firmware 1.2 / SDK 0.1.4 / FuseX 0.4 review binds operation 21 from the
+  shipped controller and records the matchmaking rules: CON cleared on
+  CONNECT, the `SOCKET` DE selector, the Page B pointer restriction and the
+  lack of same-NAT pairing. (`docs/firmware-1.2.md`)
 - Three-boot Q15 XFS persistence proof covers committed-file overwrite, shadow
   deletion, non-creating update and native atomic replacement. Immutable phase
   markers reject partial reruns; simulated legacy/overlay verdict tests and a
@@ -130,6 +144,10 @@
 
 ### Fixed
 
+- `spxn_connect()`, `spxn_listen()` and `spxudp_open()` pass DE = 0 to
+  `SOCKET`. They passed whatever the previous ROM call left; after
+  `spxn_resolve()` into a stack buffer D was `$FF`, which firmware 1.2 reads
+  as a backend selector, so a plain TCP or UDP socket could open as TLS.
 - Controller-info proof accepts an empty operation-7 message on firmware 1.1.
   It mirrors output to the existing console port for unattended FuseX checks.
   Controller text is documented as diagnostic/message data; operation 15 supplies

@@ -100,6 +100,7 @@ TEST     := $(BUILD)/test_spxn.exe
 TEST_FS  := $(BUILD)/test_spxf.exe
 TEST_MOUNT := $(BUILD)/test_spxmount.exe
 TEST_INFO := $(BUILD)/test_spxinfo.exe
+TEST_INFO_PROOF := $(BUILD)/test_info_proof.exe
 TEST_WIFI := $(BUILD)/test_spxwifi.exe
 TEST_WIFI_PROOF := $(BUILD)/test_wifi_proof.exe
 TEST_WIFI_JOIN := $(BUILD)/test_wifi_join_proof.exe
@@ -220,11 +221,12 @@ accept-data-check: $(TAP) $(ACCEPT_DATA_TAP)
 		--normal-map $(BUILD)/proof.map \
 		--normal-code $(BUILD)/proof_CODE.bin
 
-test: test-tools $(TEST) $(TEST_FS) $(TEST_MOUNT) $(TEST_INFO) $(TEST_WIFI) $(TEST_WIFI_PROOF) $(TEST_WIFI_JOIN) $(TEST_PERSISTENCE) $(TEST_TLS) $(TEST_ENGINE) $(TEST_UDP) $(TEST_TIME) $(TEST_TIME_UDP) $(TEST_STREAM) $(TEST_ACCEPT) $(TEST_ACCEPT_DATA)
+test: test-tools $(TEST) $(TEST_FS) $(TEST_MOUNT) $(TEST_INFO) $(TEST_INFO_PROOF) $(TEST_WIFI) $(TEST_WIFI_PROOF) $(TEST_WIFI_JOIN) $(TEST_PERSISTENCE) $(TEST_TLS) $(TEST_ENGINE) $(TEST_UDP) $(TEST_TIME) $(TEST_TIME_UDP) $(TEST_STREAM) $(TEST_ACCEPT) $(TEST_ACCEPT_DATA)
 	@./$(TEST)
 	@./$(TEST_FS)
 	@./$(TEST_MOUNT)
 	@./$(TEST_INFO)
+	@./$(TEST_INFO_PROOF)
 	@./$(TEST_WIFI)
 	@./$(TEST_WIFI_PROOF)
 	@./$(TEST_WIFI_JOIN)
@@ -368,6 +370,9 @@ $(TEST_INFO): spxinfo.c tests/test_spxinfo.c tests/fake_rom.c spxinfo.h spxn.h s
 
 $(TEST_WIFI): spxwifi.c tests/test_spxwifi.c tests/fake_rom.c spxwifi.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxwifi.c tests/test_spxwifi.c tests/fake_rom.c -o $@
+
+$(TEST_INFO_PROOF): spxinfo.c info_proof/main.c tests/test_info_proof.c tests/fake_rom.c spxinfo.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) -I. spxinfo.c tests/test_info_proof.c tests/fake_rom.c -o $@
 
 $(TEST_WIFI_PROOF): spxwifi.c wifi_proof/main.c tests/test_wifi_proof.c tests/fake_rom.c spxwifi.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) -I. spxwifi.c tests/test_wifi_proof.c tests/fake_rom.c -o $@

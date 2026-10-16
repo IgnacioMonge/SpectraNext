@@ -25,6 +25,7 @@ page disagrees with those sources, this canon wins.
 | [sources.md](sources.md) | Binding provenance. Read when validating the canon. |
 | [status.md](status.md) | Hardware acceptance and proof ledger. |
 | [firmware-1.1.md](firmware-1.1.md) | Versioned SDK/firmware review, required adaptations and candidate backend additions. |
+| [firmware-1.2.md](firmware-1.2.md) | Firmware 1.2 / SDK 0.1.4 review: controller strings (operation 21) and matchmaking rules. |
 
 Sockets and files are both 8-bit handles in `A`, in different
 namespaces. If a session touches either, it reads both `sockets.md` and

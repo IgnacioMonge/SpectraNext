@@ -59,6 +59,7 @@ static void rom_close(uint8_t fd)
 static int16_t rom_socket(uint8_t *fd)
 {
     spxn_regs.bc = SOCK_STREAM;          /* C = type */
+    spxn_regs.de = 0u;                   /* D = $FF would make E a backend selector */
     if (rom_failed(spxn_rom_hlcall(ROM_SOCKET))) return SPXN_EROM;
     *fd = spxn_regs.a;
     return SPXN_OK;

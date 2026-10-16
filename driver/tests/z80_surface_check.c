@@ -49,6 +49,8 @@ int main(void)
     result = (int16_t)(result + spxmount_unmount(4u));
     result = (int16_t)(result + spxinfo_read(&info));
     result = (int16_t)(result + spxinfo_version(version));
+    result = (int16_t)(result + spxinfo_string(SPXINFO_STRING_MATCH_NAME,
+                                               version, sizeof version));
     result = (int16_t)(result + spxwifi_scan());
     result = (int16_t)(result + spxwifi_get_ap(0u, &ap));
     result = (int16_t)(result + spxwifi_connect(&credentials));

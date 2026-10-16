@@ -27,9 +27,13 @@ static void test_udp_register_contract(void)
 
     fake_rom_reset(1);
 
+    /* A stale D = $FF would make SOCKET read E as a backend selector. */
+    spxn_regs.de = 0xFFF0u;
     step.addr = ROM_SOCKET;
     step.check_bc = 1u;
     step.want_bc = SOCK_DGRAM;
+    step.check_de = 1u;
+    step.want_de = 0u;
     step.out_a = 0x31u;
     fake_rom_expect(step);
 
