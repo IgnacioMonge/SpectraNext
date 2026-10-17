@@ -12,9 +12,9 @@
 int16_t spxn_internal_require_closed(void);
 int16_t spxn_internal_connect_tls_ip(const uint8_t *ip4be) SPXN_FASTCALL;
 
-/* A matchmaking host registers a stream socket in the lobby without ROM
-   CONNECT. From CLOSED, open it and keep it as the connected stream for
-   spxn_poll/send/recv/close. Returns the fd (0..255) or SPXN_*. */
-int16_t spxn_internal_open_stream(void);
+/* A matchmaking host opens a stream socket itself and never issues ROM
+   CONNECT. Call only in CLOSED (spxn_internal_require_closed() first): make
+   fd the connected stream for spxn_poll/send/recv/close. */
+void spxn_internal_adopt_stream(uint8_t fd) SPXN_FASTCALL;
 
 #endif

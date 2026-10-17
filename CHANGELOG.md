@@ -7,8 +7,9 @@
 - Optional stateless `spxmatch` module for a matchmaking host that waits in
   the firmware 1.2 lobby without the firmware menu: `spxmatch_open()` resolves
   the `@match.spx` service and opens a stream socket without `CONNECT`, which
-  the driver keeps as its connected stream, and returns its hardware index;
-  `spxmatch_send()` issues one mailbox command (MATCH, SET_NAME) and
+  the driver keeps as its connected stream, and returns its hardware index.
+  The socket setup lives in the module; the resident core driver gains only a
+  small adopt hook. `spxmatch_send()` issues one mailbox command (MATCH, SET_NAME) and
   `spxmatch_status()` polls it without blocking. Page A is restored on every
   path, including a failed map. The cartridge must be held mapped
   (`SPXN_ROM_HELD`). Host contract tests cover it; FuseX and hardware runs are

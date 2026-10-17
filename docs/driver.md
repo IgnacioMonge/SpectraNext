@@ -138,11 +138,13 @@ JSONPath therefore costs no parser, result tree or 256-byte command buffer on
 the Z80; applications pay only for the wrapper when they select it.
 
 `spxmatch.c` is an optional matchmaking extension for the host side of a
-lobby only; guests keep ROM `CONNECT` and the firmware menu. `spxmatch_open()`
-resolves `<service>@match.spx`, opens a stream socket without `CONNECT`
-through the private `spxn_internal_open_stream()` and returns the socket's
-hardware index, so the driver already owns it as the connected stream when
-the controller pairs it. `spxmatch_send()` writes one mailbox request
+lobby only; guests keep ROM `CONNECT` and the firmware menu. From the CLOSED
+state `spxmatch_open()` resolves `<service>@match.spx`, opens a stream socket
+itself without `CONNECT` (DE = 0) and returns the socket's hardware index. The
+private `spxn_internal_adopt_stream()` then makes it the driver's connected
+stream, so `spxn_poll/send/recv/close` act on it once the controller pairs it;
+only that hook lives in `spxn.c`, which consumers keep resident, while the
+socket setup stays in the module. `spxmatch_send()` writes one mailbox request
 (`MATCH`, `SET_NAME`) and `spxmatch_status()` polls it without blocking. Both
 map the controller page into page A with `SETPAGEA` and restore the saved page
 on every path. The module keeps no state, so a consumer schedules the

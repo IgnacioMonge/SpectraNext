@@ -29,11 +29,14 @@
    lie outside Page B ($2000..$2FFF). The module keeps no state; one mailbox
    command is outstanding at a time. */
 
-/* Resolve service_host (such as "demoapp1@match.spx") into ip4be, then open
-   a stream socket without ROM CONNECT and keep it as the driver's connected
+/* From the driver's CLOSED state (else SPXN_EBADSTATE before any ROM call),
+   resolve service_host (such as "demoapp1@match.spx") into ip4be, then open
+   a stream socket without ROM CONNECT and make it the driver's connected
    stream. Returns its hardware socket index 0..3 for the mailbox requests,
    or SPXN_*. A socket table entry outside $14..$17 closes the socket and
-   returns SPXN_EPROTO. spxn_close() releases the socket. */
+   returns SPXN_EPROTO. spxn_close() releases the socket. Do not use
+   spxn_send()/spxn_recv() on it before spxmatch_status() reports
+   SPXMATCH_STAGE_CONNECTED. */
 int16_t spxmatch_open(const char *service_host, uint8_t *ip4be) SPXN_CALLEE;
 
 /* Issue one mailbox command for socket: text goes to the request's text

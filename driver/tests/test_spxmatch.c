@@ -85,10 +85,13 @@ static void expect_open(const char *host, uint8_t fd)
     s.want_hl = (uint16_t)(uintptr_t)host;
     s.check_de = 1u;
     s.want_de = (uint16_t)(uintptr_t)ip;
+    s.out_de = 0xFFF0u;                /* the real ROM leaves DE at ip4be */
     fake_rom_expect(s);
 
     s = (struct rom_step){ 0 };
     s.addr = ROM_SOCKET;
+    s.check_bc = 1u;
+    s.want_bc = SOCK_STREAM;
     s.check_de = 1u;
     s.want_de = 0u;
     s.out_a = fd;
@@ -122,8 +125,11 @@ static void test_open_index(void)
         assert(spxmatch_open(host, ip) == cases[i].result);
         assert(fake_rom_drained());
         if (cases[i].result >= 0) {
-            /* The socket is the driver's connected stream. */
+            /* The socket is the driver's connected stream, and a second
+               open stops before any ROM call. */
             assert(spxn_internal_require_closed() == SPXN_EBADSTATE);
+            assert(spxmatch_open(host, ip) == SPXN_EBADSTATE);
+            assert(fake_rom_drained());
             expect_close(5u);
             spxn_close();
             assert(fake_rom_drained());

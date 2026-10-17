@@ -151,28 +151,21 @@ static void test_socket_clears_stale_selector(void)
     assert(fake_rom_drained());
 }
 
-/* spxmatch registers a socket in the lobby without ROM CONNECT; the driver
-   keeps it as the connected stream. */
-static void test_open_stream(void)
+/* spxmatch opens the socket itself, without ROM CONNECT; the driver adopts
+   it as the connected stream. */
+static void test_adopt_stream(void)
 {
     struct rom_step s = { 0 };
     char buf[8];
 
     driver_reset(1);
-    spxn_regs.de = 0xFFF0u;                /* stale resolver DE */
-    s.addr = ROM_SOCKET;
-    s.check_bc = 1;
-    s.want_bc = SOCK_STREAM;
-    s.check_de = 1;
-    s.want_de = 0u;
-    s.out_a = 5;
-    fake_rom_expect(s);
-    assert(spxn_internal_open_stream() == 5);
+    assert(spxn_internal_require_closed() == SPXN_OK);
+    spxn_internal_adopt_stream(5);
+    assert(spxn_internal_require_closed() == SPXN_EBADSTATE);
     assert(spxn_connect(ip, 1883) == SPXN_EBADSTATE);
-    assert(spxn_internal_open_stream() == SPXN_EBADSTATE);
     assert(spxn_recv(buf, sizeof buf) == SPXN_EPOLLIN);
+    assert(fake_rom_position() == 0);
 
-    s = (struct rom_step){ 0 };
     s.addr = ROM_POLLFD;
     s.check_a = 1;
     s.want_a = 5;
@@ -197,12 +190,7 @@ static void test_open_stream(void)
     fake_rom_expect(s);
     spxn_close();
     assert(fake_rom_drained());
-
-    /* A failed SOCKET leaves the driver closed. */
-    expect(ROM_SOCKET, 1, 0xFF, 0);
-    assert(spxn_internal_open_stream() == SPXN_EROM);
     assert(spxn_internal_require_closed() == SPXN_OK);
-    assert(fake_rom_drained());
 }
 
 static void test_poll_idle_and_flags(void)
@@ -565,7 +553,7 @@ int main(void)
     test_listen_close_listen();
     test_resolve();
     test_socket_clears_stale_selector();
-    test_open_stream();
+    test_adopt_stream();
     test_rom_error_latch_controls();
 
     printf("all driver rules hold\n");
