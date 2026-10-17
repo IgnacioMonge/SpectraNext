@@ -40,6 +40,13 @@
    SPXMATCH_STAGE_CONNECTED. */
 int16_t spxmatch_open(const char *service_host, uint8_t *ip4be) SPXN_CALLEE;
 
+/* Return the current driver's stream hardware index 0..3, including a
+   guest's stream opened by ROM CONNECT. SPXN_EBADSTATE if closed/listening,
+   SPXN_EPROTO for an invalid socket-table entry. No ROM call or state change;
+   cartridge mapping requirements above still apply. This does not determine
+   whether the stream belongs to MATCH: the caller owns that distinction. */
+int16_t spxmatch_socket_index(void);
+
 /* Issue one mailbox command for socket: text goes to the request's text
    field, truncated to SPXMATCH_NAME_MAX characters; NULL sends it empty.
    SPXN_EBADSTATE while the previous command is still busy, SPXN_EROM if page

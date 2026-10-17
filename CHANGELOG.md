@@ -4,6 +4,11 @@
 
 ### Added
 
+- Driver API 0.12.0 adds `spxmatch_socket_index()`, returning the active stream's hardware socket index,
+  including a guest connected through the firmware menu, so consumers can
+  issue `MATCH_LEAVE` before closing in either role. It rejects closed or
+  listening state and invalid table entries without a ROM call. Existing
+  APIs and socket ownership are unchanged.
 - Opt-in `SPXINFO_STRING_ONLY` compiles only `spxinfo_string()` from
   `driver/spxinfo.c` for consumers that do not use controller messages or
   the version call. Without the define, all three SDK functions remain
@@ -20,8 +25,10 @@
   saved page is the live page-A byte at `$3F06`, which a disassembly of
   FuseX 0.4's Spectranet ROM confirms `SETPAGEA` writes (the physical OTA
   beta is not checked). The cartridge must be held mapped
-  (`SPXN_ROM_HELD`). Host contract tests cover it; FuseX and hardware runs are
-  pending. (`driver/spxmatch.c`, `docs/firmware-1.2.md`, `docs/memory.md`)
+  (`SPXN_ROM_HELD`). Host contract tests and Sampleport's offscreen two-FuseX
+  integration cover host/guest pairing and transport closure; physical-cartridge
+  acceptance remains pending. (`driver/spxmatch.c`, `docs/firmware-1.2.md`,
+  `docs/memory.md`)
 - `spxinfo_string()` reads SPECTRANEXT operation 21 (firmware 1.2, SDK 0.1.4):
   serial, version and matchmaking name, plus the peer serial/name and the shared
   initiator serial during an established match. Failure and older firmware

@@ -128,6 +128,7 @@ static void test_open_index(void)
             /* The socket is the driver's connected stream, and a second
                open stops before any ROM call. */
             assert(spxn_internal_require_closed() == SPXN_EBADSTATE);
+            assert(spxmatch_socket_index() == cases[i].result);
             assert(spxmatch_open(host, ip) == SPXN_EBADSTATE);
             assert(fake_rom_drained());
             expect_close(5u);
@@ -136,6 +137,58 @@ static void test_open_index(void)
         }
         assert(spxn_internal_require_closed() == SPXN_OK);
     }
+}
+
+static void test_current_socket_index(void)
+{
+    struct rom_step s = { 0 };
+    uint8_t index;
+    int calls;
+
+    driver_reset();
+    memset(socket_table, 0x16, sizeof socket_table);
+    assert(spxmatch_socket_index() == SPXN_EBADSTATE);
+    assert(fake_rom_position() == 0);
+
+    /* Guest fd 7 maps to hardware 3; CONNECT clobbers A independently. */
+    s.addr = ROM_SOCKET;
+    s.out_a = 7u;
+    fake_rom_expect(s);
+    s.addr = ROM_CONNECT;
+    s.out_a = 0xE1u;
+    fake_rom_expect(s);
+    assert(spxn_connect(ip, 0u) == SPXN_OK);
+    calls = fake_rom_position();
+    for (index = 0; index < 4u; ++index) {
+        socket_table[7] = (uint8_t)(0x14u + index);
+        assert(spxmatch_socket_index() == index);
+        assert(fake_rom_position() == calls);
+    }
+    socket_table[7] = 0x13u;
+    assert(spxmatch_socket_index() == SPXN_EPROTO);
+    socket_table[7] = 0x18u;
+    assert(spxmatch_socket_index() == SPXN_EPROTO);
+    assert(fake_rom_position() == calls);
+    expect_close(7u);
+    spxn_close();
+    assert(fake_rom_drained());
+    assert(spxmatch_socket_index() == SPXN_EBADSTATE);
+
+    driver_reset();
+    s = (struct rom_step){ 0 };
+    s.addr = ROM_SOCKET;
+    s.out_a = 9u;
+    fake_rom_expect(s);
+    s.addr = ROM_BIND;
+    fake_rom_expect(s);
+    s.addr = ROM_LISTEN;
+    fake_rom_expect(s);
+    assert(spxn_listen(1234u) == SPXN_OK);
+    assert(spxmatch_socket_index() == SPXN_EBADSTATE);
+    assert(fake_rom_drained());
+    expect_close(9u);
+    spxn_close();
+    assert(fake_rom_drained());
 }
 
 static void test_open_failures(void)
@@ -289,6 +342,7 @@ static void test_page_restored_on_failure(void)
 int main(void)
 {
     test_open_index();
+    test_current_socket_index();
     test_open_failures();
     test_send_request();
     test_send_busy();

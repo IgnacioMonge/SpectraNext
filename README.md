@@ -8,7 +8,7 @@ an ESP-AT modem, esxDOS, SD storage, NextRegs, or a raw W5100 interface. It
 wraps the cartridge ROM jump table in a small z88dk C/ASM driver and supplies
 the tooling needed to integrate, verify, and deliver consumer programs.
 
-**Current contract:** driver API `0.11.0`. The latest physical-cartridge
+**Current contract:** driver API `0.12.0`. The latest physical-cartridge
 firmware with hardware acceptance is `1.0` (direct HTTPS launch, 2026-10-06);
 the minimum supported firmware is `0.9-6fc153a3`. Firmware 1.0 adds a version
 call (`spxinfo_version()`) that products can use to require it. Outbound TCP, inbound TCP, and XFS VFS
@@ -204,7 +204,7 @@ unchanged. The binding workflow and exact manifest contract are in
 ## TCP API and state
 
 The public contract is [`driver/spxn.h`](driver/spxn.h). It exposes API version
-`0.11.0` as `SPXN_API_VERSION` (`0x000B00`) and the following operations:
+`0.12.0` as `SPXN_API_VERSION` (`0x000C00`) and the following operations:
 
 | Function | Contract |
 | --- | --- |

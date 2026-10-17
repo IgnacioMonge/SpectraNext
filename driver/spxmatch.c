@@ -35,7 +35,6 @@ int16_t spxmatch_open(const char *service_host, uint8_t *ip4be) SPXN_CALLEE
 {
     int16_t result = spxn_internal_require_closed();
     uint8_t fd;
-    uint8_t index;
 
     if (result != SPXN_OK) return result;
     result = spxn_resolve(service_host, ip4be);
@@ -49,12 +48,19 @@ int16_t spxmatch_open(const char *service_host, uint8_t *ip4be) SPXN_CALLEE
     fd = spxn_regs.a;
     spxn_internal_adopt_stream(fd);
 
-    index = (uint8_t)(SPXMATCH_SOCKET_TABLE[fd] - 0x14u);
-    if (index > 3u) {
-        spxn_close();
-        return SPXN_EPROTO;
-    }
-    return index;
+    result = spxmatch_socket_index();
+    if (result < 0) spxn_close();
+    return result;
+}
+
+int16_t spxmatch_socket_index(void)
+{
+    int16_t fd = spxn_internal_stream_fd();
+    uint8_t index;
+
+    if (fd < 0) return fd;
+    index = (uint8_t)(SPXMATCH_SOCKET_TABLE[(uint8_t)fd] - 0x14u);
+    return index <= 3u ? (int16_t)index : SPXN_EPROTO;
 }
 
 int16_t spxmatch_send(uint8_t socket, uint8_t command, uint8_t action,

@@ -14,9 +14,10 @@
 #include "../spxwifi.h"
 #include "../spxtls.h"
 #include "../spxengine.h"
+#include "../spxmatch.h"
 
-#if SPXN_API_VERSION_MAJOR != 0u || SPXN_API_VERSION_MINOR != 11u || \
-    SPXN_API_VERSION_PATCH != 0u || SPXN_API_VERSION != 0x000B00UL
+#if SPXN_API_VERSION_MAJOR != 0u || SPXN_API_VERSION_MINOR != 12u || \
+    SPXN_API_VERSION_PATCH != 0u || SPXN_API_VERSION != 0x000C00UL
 #error unexpected public API version
 #endif
 
@@ -41,6 +42,7 @@ int main(void)
     struct spxwifi_ap ap;
     static const struct spxwifi_credentials credentials = {"test-ap", "", {0}};
 
+    result = (int16_t)(result + spxmatch_socket_index());
     result = (int16_t)(result + spxn_accept());
     result = (int16_t)(result + spxn_accept_single());
     result = (int16_t)(result + spxudp_open(0));

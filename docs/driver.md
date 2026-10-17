@@ -149,7 +149,12 @@ socket setup stays in the module. `spxmatch_send()` writes one mailbox request
 `SET_NAME`) and `spxmatch_status()` polls it without blocking. Both map the
 controller page into page A with `SETPAGEA` and restore the saved page (read
 from `$3F06`, see [Memory](memory.md)) on every path. The module keeps no
-state, so a consumer schedules the one-at-a-time commands, cancels or leaves
+state. `spxmatch_socket_index()` obtains the hardware index of the driver's
+current stream, including one opened by the guest's ROM `CONNECT`, without
+another ROM call or a state change. It rejects CLOSED/LISTENING and invalid
+socket-table entries; the caller still identifies whether its stream is MATCH.
+The descriptor accessor alone is resident; table conversion stays in `spxmatch`.
+A consumer schedules the one-at-a-time commands, cancels or leaves
 through `MATCH` and then closes with `spxn_close()`. Because it reads
 `$1800..$1FFF` and `$3F00..$3FFF` directly, it works only while the caller
 holds the cartridge mapped (`SPXN_ROM_HELD`, see [Execution](#execution)).
@@ -526,7 +531,7 @@ Do not link `libsocket` in v0. The body is an ASM jump-table shim.
 intended semantics; minor changes only add backward-compatible surface; patches
 preserve declarations and may correct behavior that violated the documented
 semantics. The
-current contract is **0.11.0**, for firmware `0.9-6fc153a3` or later. Source files remain selectively linkable: DNS
+current contract is **0.12.0**, for firmware `0.9-6fc153a3` or later. Source files remain selectively linkable: DNS
 is `spxresolve.c`, not part of the TCP state machine.
 
 ```

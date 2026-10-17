@@ -136,6 +136,11 @@ void spxn_internal_adopt_stream(uint8_t fd) SPXN_FASTCALL
     state = ST_CONNECTED;
 }
 
+int16_t spxn_internal_stream_fd(void)
+{
+    return state >= ST_CONNECTED ? (int16_t)conn_fd : SPXN_EBADSTATE;
+}
+
 int16_t spxn_listen(uint16_t port) SPXN_FASTCALL
 {
     uint8_t fd;
