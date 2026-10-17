@@ -27,6 +27,7 @@
 #define ROM_RECVFROM       0x3E1B  /* IXCALL */
 #define ROM_POLLFD         0x3E24
 #define ROM_GETHOSTBYNAME  0x3E27  /* IXCALL */
+#define ROM_SETPAGEA       0x3E33  /* HLCALL: A = page; writes the live byte at $3F06 */
 #define ROM_SPECTRANEXT    0x3EF0  /* IXCALL: operation in A */
 
 /* VFS (docs/storage.md). The ones taking a pointer in HL must go

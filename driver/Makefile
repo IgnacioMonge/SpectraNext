@@ -100,6 +100,7 @@ TEST     := $(BUILD)/test_spxn.exe
 TEST_FS  := $(BUILD)/test_spxf.exe
 TEST_MOUNT := $(BUILD)/test_spxmount.exe
 TEST_INFO := $(BUILD)/test_spxinfo.exe
+TEST_MATCH := $(BUILD)/test_spxmatch.exe
 TEST_INFO_PROOF := $(BUILD)/test_info_proof.exe
 TEST_WIFI := $(BUILD)/test_spxwifi.exe
 TEST_WIFI_PROOF := $(BUILD)/test_wifi_proof.exe
@@ -221,11 +222,12 @@ accept-data-check: $(TAP) $(ACCEPT_DATA_TAP)
 		--normal-map $(BUILD)/proof.map \
 		--normal-code $(BUILD)/proof_CODE.bin
 
-test: test-tools $(TEST) $(TEST_FS) $(TEST_MOUNT) $(TEST_INFO) $(TEST_INFO_PROOF) $(TEST_WIFI) $(TEST_WIFI_PROOF) $(TEST_WIFI_JOIN) $(TEST_PERSISTENCE) $(TEST_TLS) $(TEST_ENGINE) $(TEST_UDP) $(TEST_TIME) $(TEST_TIME_UDP) $(TEST_STREAM) $(TEST_ACCEPT) $(TEST_ACCEPT_DATA)
+test: test-tools $(TEST) $(TEST_FS) $(TEST_MOUNT) $(TEST_INFO) $(TEST_MATCH) $(TEST_INFO_PROOF) $(TEST_WIFI) $(TEST_WIFI_PROOF) $(TEST_WIFI_JOIN) $(TEST_PERSISTENCE) $(TEST_TLS) $(TEST_ENGINE) $(TEST_UDP) $(TEST_TIME) $(TEST_TIME_UDP) $(TEST_STREAM) $(TEST_ACCEPT) $(TEST_ACCEPT_DATA)
 	@./$(TEST)
 	@./$(TEST_FS)
 	@./$(TEST_MOUNT)
 	@./$(TEST_INFO)
+	@./$(TEST_MATCH)
 	@./$(TEST_INFO_PROOF)
 	@./$(TEST_WIFI)
 	@./$(TEST_WIFI_PROOF)
@@ -251,7 +253,7 @@ FORCE:
 $(PROOF_NET_HEADER): FORCE | $(BUILD)
 	@$(PYTHON) -c "import ipaddress; from pathlib import Path; a=ipaddress.IPv4Address('$(COLLECTOR)').packed; port=int('$(PROOF_LISTEN_PORT)'); assert 1 <= port <= 65535; p=Path('$@'); text='#define SPXN_COLLECTOR_A %u\n#define SPXN_COLLECTOR_B %u\n#define SPXN_COLLECTOR_C %u\n#define SPXN_COLLECTOR_D %u\n#define SPXN_LISTEN_PORT %u\n' % (a[0], a[1], a[2], a[3], port); old=p.read_text(encoding='ascii') if p.exists() else None; p.write_text(text, encoding='ascii') if old != text else None" >$(NULL) 2>&1 || { echo "COLLECTOR must be IPv4 and PROOF_LISTEN_PORT must be 1..65535"; exit 2; }
 
-$(TEST): spxn.c spxresolve.c tests/test_spxn.c tests/fake_rom.c spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+$(TEST): spxn.c spxresolve.c tests/test_spxn.c tests/fake_rom.c spxn.h spxn_internal.h spxn_rom.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxn.c spxresolve.c tests/test_spxn.c tests/fake_rom.c -o $@
 
 $(TAP): $(SRCS) $(ASMS) spxn.h spxn_rom.h spxn_stream.h spxf.h proof/rom_diag.h $(PROOF_NET_HEADER) | $(BUILD)
@@ -367,6 +369,10 @@ $(TEST_MOUNT): spxmount.c tests/test_spxmount.c tests/fake_rom.c spxmount.h spxm
 
 $(TEST_INFO): spxinfo.c tests/test_spxinfo.c tests/fake_rom.c spxinfo.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxinfo.c tests/test_spxinfo.c tests/fake_rom.c -o $@
+
+# The test includes spxmatch.c to replace its fixed cartridge addresses.
+$(TEST_MATCH): spxn.c spxresolve.c spxmatch.c tests/test_spxmatch.c tests/fake_rom.c spxmatch.h spxn.h spxn_internal.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) spxn.c spxresolve.c tests/test_spxmatch.c tests/fake_rom.c -o $@
 
 $(TEST_WIFI): spxwifi.c tests/test_spxwifi.c tests/fake_rom.c spxwifi.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxwifi.c tests/test_spxwifi.c tests/fake_rom.c -o $@

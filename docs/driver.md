@@ -137,6 +137,20 @@ path, output path and argv-shaped operation through `$3EF0` operation 6.
 JSONPath therefore costs no parser, result tree or 256-byte command buffer on
 the Z80; applications pay only for the wrapper when they select it.
 
+`spxmatch.c` is an optional matchmaking extension for the host side of a
+lobby only; guests keep ROM `CONNECT` and the firmware menu. `spxmatch_open()`
+resolves `<service>@match.spx`, opens a stream socket without `CONNECT`
+through the private `spxn_internal_open_stream()` and returns the socket's
+hardware index, so the driver already owns it as the connected stream when
+the controller pairs it. `spxmatch_send()` writes one mailbox request
+(`MATCH`, `SET_NAME`) and `spxmatch_status()` polls it without blocking. Both
+map the controller page into page A with `SETPAGEA` and restore the saved page
+on every path. The module keeps no state, so a consumer schedules the
+one-at-a-time commands and closes with `spxn_close()`. Because it reads
+`$1800..$1FFF` and `$3F00..$3FFF` directly, it works only while the caller
+holds the cartridge mapped (`SPXN_ROM_HELD`, see [Execution](#execution)).
+Layouts: [firmware 1.2 review](firmware-1.2.md#matchmaking-host-without-the-menu).
+
 The compatibility adapter has one active file-or-directory binding. By default,
 opening another closes its owned predecessor. The optional
 [retained-resource API](storage.md#retained-read-only-resources) can instead
@@ -529,6 +543,7 @@ driver/
   spxwifi.c       optional stateless Wi-Fi scan/AP/connect/disconnect API
   spxtls.c        optional hostname-safe TLS 1.2 client API
   spxengine.c     optional controller engine-call API
+  spxmatch.c      optional stateless matchmaking-host mailbox API
   adapters/       compact compatibility seams owned by this driver
   console.asm     $043B console for the proof TAP
   proof/rom_diag.asm .h  proof-only CTRLREG and W5100 diagnostics

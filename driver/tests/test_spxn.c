@@ -8,6 +8,7 @@
  */
 
 #include "fake_rom.h"
+#include "../spxn_internal.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -147,6 +148,60 @@ static void test_socket_clears_stale_selector(void)
     assert(spxn_connect(ip, 1883) == SPXN_OK);
     expect(ROM_CLOSE, 0, 0, 0);
     spxn_close();
+    assert(fake_rom_drained());
+}
+
+/* spxmatch registers a socket in the lobby without ROM CONNECT; the driver
+   keeps it as the connected stream. */
+static void test_open_stream(void)
+{
+    struct rom_step s = { 0 };
+    char buf[8];
+
+    driver_reset(1);
+    spxn_regs.de = 0xFFF0u;                /* stale resolver DE */
+    s.addr = ROM_SOCKET;
+    s.check_bc = 1;
+    s.want_bc = SOCK_STREAM;
+    s.check_de = 1;
+    s.want_de = 0u;
+    s.out_a = 5;
+    fake_rom_expect(s);
+    assert(spxn_internal_open_stream() == 5);
+    assert(spxn_connect(ip, 1883) == SPXN_EBADSTATE);
+    assert(spxn_internal_open_stream() == SPXN_EBADSTATE);
+    assert(spxn_recv(buf, sizeof buf) == SPXN_EPOLLIN);
+
+    s = (struct rom_step){ 0 };
+    s.addr = ROM_POLLFD;
+    s.check_a = 1;
+    s.want_a = 5;
+    s.out_bc = SPXN_POLLIN;
+    fake_rom_expect(s);
+    assert(spxn_poll() == SPXN_POLLIN);
+
+    s.addr = ROM_RECV;
+    s.out_bc = 3;
+    fake_rom_expect(s);
+    assert(spxn_recv(buf, sizeof buf) == 3);
+
+    s.addr = ROM_SEND;
+    s.out_bc = 2;
+    fake_rom_expect(s);
+    assert(spxn_send("hi", 2) == 2);
+
+    s = (struct rom_step){ 0 };
+    s.addr = ROM_CLOSE;
+    s.check_a = 1;
+    s.want_a = 5;
+    fake_rom_expect(s);
+    spxn_close();
+    assert(fake_rom_drained());
+
+    /* A failed SOCKET leaves the driver closed. */
+    expect(ROM_SOCKET, 1, 0xFF, 0);
+    assert(spxn_internal_open_stream() == SPXN_EROM);
+    assert(spxn_internal_require_closed() == SPXN_OK);
     assert(fake_rom_drained());
 }
 
@@ -510,6 +565,7 @@ int main(void)
     test_listen_close_listen();
     test_resolve();
     test_socket_clears_stale_selector();
+    test_open_stream();
     test_rom_error_latch_controls();
 
     printf("all driver rules hold\n");

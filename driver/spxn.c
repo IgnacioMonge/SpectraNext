@@ -128,6 +128,24 @@ int16_t spxn_internal_connect_tls_ip(const uint8_t *ip4be) SPXN_FASTCALL
     return connect_stream(ip4be, 443u);
 }
 
+int16_t spxn_internal_open_stream(void)
+{
+    uint8_t fd;
+    int16_t err;
+
+    if (state != ST_CLOSED) return SPXN_EBADSTATE;
+
+    /* spxmatch_open() has just resolved the service; the controller pairs
+       this socket, so it never sees ROM CONNECT. */
+    err = rom_socket(&fd);
+    if (err != SPXN_OK) return err;
+
+    conn_fd = fd;
+    poll_in = 0;
+    state = ST_CONNECTED;
+    return fd;
+}
+
 int16_t spxn_listen(uint16_t port) SPXN_FASTCALL
 {
     uint8_t fd;

@@ -80,6 +80,40 @@ truncated case. Gate matchmaking features on firmware 1.2 or later through
 - Two devices behind one NAT need hairpinning; the firmware has no LAN
   discovery or relay. Use a direct LAN connection on the same network.
 
+## Matchmaking host without the menu
+
+`spxmatch.c` binds these facts from the
+[controller documentation](https://docs.spectranext.net/api/matchmaking/controller)
+and, for `SETPAGEA`, `$3F06` and the `$3F00` table, the Spectranet ROM jump
+table and system variables as recorded in the host-lobby design (not re-read
+from ROM source here). They serve a host that registers in the lobby
+itself; the guest still runs the firmware menu inside ROM `CONNECT`. They
+are not yet run on FuseX 0.4 or hardware.
+
+- A stream socket opened without `CONNECT` after `GETHOSTBYNAME` of
+  `<service>@match.spx` is registered with command 16. Its hardware index is
+  the byte at `$3F00 | fd` (`$14..$17`) minus `$14`.
+- The mailbox is controller page `$48`. `SETPAGEA` (`$3E33`, HLCALL, A =
+  page) maps it into page A and writes the live page byte at `$3F06`; save
+  that byte first and restore it with a second `SETPAGEA` on every path.
+  Page A at `$1000..$1FFF` and the `$3F00` table are readable only while the
+  cartridge is mapped.
+- Workspace `$1800..$1FFD`, command `$1FFE`, status `$1FFF`. A command writes
+  the 29-byte zero-filled request at `$1800` (socket index +0, action +1,
+  index +2, revision +3 as u16, text[24] +5), `$FF` to status, then the
+  command number. Status `$FF` is busy, 0 done and 1 a controller failure.
+  When done, the 220-byte snapshot at `$1800` holds the stage at +0 and the
+  error text at +98. One command is outstanding at a time.
+- Command 16 MATCH: action 0 starts or refreshes and polls, 1 cancels, 2
+  leaves. The controller rate-limits server refreshes, so re-issue action 0
+  about once a second, not every frame. Command 19 SET_NAME takes up to 23
+  printable ASCII characters, needs an open MATCH session and saves the name
+  in the cartridge; FuseX 0.4 applies it only while preparing or waiting.
+- Stages: 0 preparing, 1 waiting, 2 connecting, 3 connected, 4 cancelled,
+  5 error. At stage 3 the original socket is the connected stream: send and
+  receive on it and never issue ROM `CONNECT`. Cancel or leave also releases
+  a connected transport.
+
 ## Pending
 
 - Operation 21 on the physical 1.2 OTA beta and on FuseX 0.4 through
@@ -88,5 +122,7 @@ truncated case. Gate matchmaking features on firmware 1.2 or later through
   cartridge to the OTA beta published on 2026-10-16 first: `1.2-6e04d77b`
   fails this proof by design.
 - A physical build ID for the 1.2 beta and installer ordering for it.
+- A `spxmatch` host paired with a guest on FuseX 0.4 and on the cartridge;
+  so far only host contract tests cover the module.
 - The unmerged local branch `claude/match-socket-fixes` (`4ee52cd`) carries
   its own DE and POLLCON changes; reconcile it with this tree.
