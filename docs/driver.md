@@ -145,10 +145,12 @@ private `spxn_internal_adopt_stream()` then makes it the driver's connected
 stream, so `spxn_poll/send/recv/close` act on it once the controller pairs it;
 only that hook lives in `spxn.c`, which consumers keep resident, while the
 socket setup stays in the module. `spxmatch_send()` writes one mailbox request
-(`MATCH`, `SET_NAME`) and `spxmatch_status()` polls it without blocking. Both
-map the controller page into page A with `SETPAGEA` and restore the saved page
-on every path. The module keeps no state, so a consumer schedules the
-one-at-a-time commands and closes with `spxn_close()`. Because it reads
+(`MATCH` with `SPXMATCH_POLL`, `SPXMATCH_CANCEL` or `SPXMATCH_LEAVE`;
+`SET_NAME`) and `spxmatch_status()` polls it without blocking. Both map the
+controller page into page A with `SETPAGEA` and restore the saved page (read
+from `$3F06`, see [Memory](memory.md)) on every path. The module keeps no
+state, so a consumer schedules the one-at-a-time commands, cancels or leaves
+through `MATCH` and then closes with `spxn_close()`. Because it reads
 `$1800..$1FFF` and `$3F00..$3FFF` directly, it works only while the caller
 holds the cartridge mapped (`SPXN_ROM_HELD`, see [Execution](#execution)).
 Layouts: [firmware 1.2 review](firmware-1.2.md#matchmaking-host-without-the-menu).

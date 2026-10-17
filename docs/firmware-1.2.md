@@ -84,11 +84,16 @@ truncated case. Gate matchmaking features on firmware 1.2 or later through
 
 `spxmatch.c` binds these facts from the
 [controller documentation](https://docs.spectranext.net/api/matchmaking/controller)
-and, for `SETPAGEA`, `$3F06` and the `$3F00` table, the Spectranet ROM jump
-table and system variables as recorded in the host-lobby design (not re-read
-from ROM source here). They serve a host that registers in the lobby
-itself; the guest still runs the firmware menu inside ROM `CONNECT`. They
-are not yet run on FuseX 0.4 or hardware.
+and, for the `$3F00` table, the Spectranet system variables as recorded in
+the host-lobby design (not re-read from ROM source here). `SETPAGEA` and
+`$3F06` are checked against a disassembly of FuseX 0.4's
+`roms/spectranet.rom`: the jump-table entry `$3E33` jumps to `$0F38`, which is
+`push bc / ld bc,$003B / ld ($3F06),a / out (c),a / pop bc / ret` (flags
+untouched), and `PUSHPAGEA` (`$3E81` → `$0F4E`) saves page A by reading
+`($3F06)`. Only that FuseX image was checked, not the physical OTA beta; the
+driver keeps its carry check after `SETPAGEA` as a guard. They serve a host
+that registers in the lobby itself; the guest still runs the firmware menu
+inside ROM `CONNECT`. They are not yet run on FuseX 0.4 or hardware.
 
 - A stream socket opened without `CONNECT` after `GETHOSTBYNAME` of
   `<service>@match.spx` is registered with command 16. Its hardware index is
@@ -105,8 +110,10 @@ are not yet run on FuseX 0.4 or hardware.
   When done, the 220-byte snapshot at `$1800` holds the stage at +0 and the
   error text at +98. One command is outstanding at a time.
 - Command 16 MATCH: action 0 starts or refreshes and polls, 1 cancels, 2
-  leaves. The controller rate-limits server refreshes, so re-issue action 0
-  about once a second, not every frame. Command 19 SET_NAME takes up to 23
+  leaves (`SPXMATCH_POLL`, `SPXMATCH_CANCEL`, `SPXMATCH_LEAVE`). On
+  cancellation or a setup error, cancel or leave through MATCH, then close
+  the descriptor too. The controller rate-limits server refreshes, so
+  re-issue action 0 about once a second, not every frame. Command 19 SET_NAME takes up to 23
   printable ASCII characters, needs an open MATCH session and saves the name
   in the cartridge; FuseX 0.4 applies it only while preparing or waiting.
 - Stages: 0 preparing, 1 waiting, 2 connecting, 3 connected, 4 cancelled,

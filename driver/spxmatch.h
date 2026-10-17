@@ -14,6 +14,7 @@
 #define SPXMATCH_CMD_SET_NAME    19u
 #define SPXMATCH_POLL             0u  /* MATCH: start, or refresh and poll */
 #define SPXMATCH_CANCEL           1u
+#define SPXMATCH_LEAVE            2u  /* MATCH: leave a connected match */
 
 /* Snapshot stages: 0 preparing, 1 waiting, 2 connecting, then these. */
 #define SPXMATCH_STAGE_CONNECTED  3u

@@ -115,6 +115,15 @@ current page through the helpers, never from those addresses: the shipped
 `0.8-f15fefb8` image writes the live Page A/B bytes one higher, so the sysvar
 offsets are not a stable contract (`sources.md`).
 
+One exception: `spxmatch` reads `$3F06` to save page A before it maps the
+controller page, then restores that page with a second `SETPAGEA`. A
+disassembly of FuseX 0.4's `roms/spectranet.rom` shows `SETPAGEA`
+(`$3E33` → `$0F38`) storing A there (`push bc / ld bc,$003B / ld ($3F06),a /
+out (c),a / pop bc / ret`, flags untouched) and `PUSHPAGEA` (`$3E81` →
+`$0F4E`) reading `($3F06)` back: the live Page A byte one higher than
+`v_pga`. Only that FuseX image was checked, not the physical OTA beta
+([firmware 1.2](firmware-1.2.md#matchmaking-host-without-the-menu)).
+
 | Pages | Use |
 | --- | --- |
 | `$00–$1F` | Flash. `$00` is fixed at `$0000`. |

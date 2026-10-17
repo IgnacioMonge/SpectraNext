@@ -199,6 +199,17 @@ static void test_send_request(void)
     for (i = 2; i <= 28; ++i) assert(mailbox[i] == 0u);
     assert(mailbox[STATUS] == 0xFFu);
     assert(mailbox[COMMAND] == 16u);
+
+    /* MATCH leave is action 2. */
+    mailbox_reset(0u);
+    expect_setpage(&controller_page, 0u);
+    expect_setpage(&live_page, 0u);
+    assert(spxmatch_send(3u, SPXMATCH_CMD_MATCH, SPXMATCH_LEAVE, NULL)
+           == SPXN_OK);
+    assert(fake_rom_drained());
+    assert(mailbox[0] == 3u);
+    assert(mailbox[1] == 2u);
+    assert(mailbox[COMMAND] == 16u);
 }
 
 static void test_send_busy(void)

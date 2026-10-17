@@ -9,11 +9,15 @@
   the `@match.spx` service and opens a stream socket without `CONNECT`, which
   the driver keeps as its connected stream, and returns its hardware index.
   The socket setup lives in the module; the resident core driver gains only a
-  small adopt hook. `spxmatch_send()` issues one mailbox command (MATCH, SET_NAME) and
-  `spxmatch_status()` polls it without blocking. Page A is restored on every
-  path, including a failed map. The cartridge must be held mapped
+  small adopt hook. `spxmatch_send()` issues one mailbox command (MATCH start
+  or poll, cancel or leave — `SPXMATCH_POLL`, `SPXMATCH_CANCEL`,
+  `SPXMATCH_LEAVE` — and SET_NAME) and `spxmatch_status()` polls it without
+  blocking. Page A is restored on every path, including a failed map; the
+  saved page is the live page-A byte at `$3F06`, which a disassembly of
+  FuseX 0.4's Spectranet ROM confirms `SETPAGEA` writes (the physical OTA
+  beta is not checked). The cartridge must be held mapped
   (`SPXN_ROM_HELD`). Host contract tests cover it; FuseX and hardware runs are
-  pending. (`driver/spxmatch.c`, `docs/firmware-1.2.md`)
+  pending. (`driver/spxmatch.c`, `docs/firmware-1.2.md`, `docs/memory.md`)
 - `spxinfo_string()` reads SPECTRANEXT operation 21 (firmware 1.2, SDK 0.1.4):
   serial, version and matchmaking name, plus the peer serial/name and the shared
   initiator serial during an established match. Failure and older firmware
