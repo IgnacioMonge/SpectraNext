@@ -599,6 +599,10 @@ from this text; `spxinfo_version()` uses operation 15 for firmware identity.
 matchmaking name and, during an established match, the peer and initiator
 ([firmware 1.2 review](firmware-1.2.md)).
 The module has no state and does not pull in the TCP state machine.
+Compile `spxinfo.c` with `-DSPXINFO_STRING_ONLY` to omit `spxinfo_read()`
+and `spxinfo_version()` when only operation 21 is needed. The default build
+still includes all three functions; the public declarations and calling
+conventions are unchanged.
 
 `spxwifi` is a separate optional management surface. It uses operations 1–4,
 71-byte caller-owned AP results and 134-byte fixed-width credentials, forwards

@@ -4,6 +4,7 @@
 #include "spxinfo.h"
 #include "spxn_rom.h"
 
+#ifndef SPXINFO_STRING_ONLY
 int16_t spxinfo_read(struct spxinfo *out) SPXN_FASTCALL
 {
     if (!out) return SPXN_EINVAL;
@@ -36,6 +37,8 @@ int16_t spxinfo_version(char *out) SPXN_FASTCALL
     out[SPXINFO_VERSION_SIZE - 1u] = '\0';
     return SPXN_OK;
 }
+
+#endif
 
 int16_t spxinfo_string(uint8_t id, char *out, uint8_t capacity) SPXN_CALLEE
 {

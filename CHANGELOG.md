@@ -4,6 +4,10 @@
 
 ### Added
 
+- Opt-in `SPXINFO_STRING_ONLY` compiles only `spxinfo_string()` from
+  `driver/spxinfo.c` for consumers that do not use controller messages or
+  the version call. Without the define, all three SDK functions remain
+  available with their existing API and behavior.
 - Optional stateless `spxmatch` module for a matchmaking host that waits in
   the firmware 1.2 lobby without the firmware menu: `spxmatch_open()` resolves
   the `@match.spx` service and opens a stream socket without `CONNECT`, which

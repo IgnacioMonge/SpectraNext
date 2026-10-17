@@ -1,4 +1,6 @@
-/* Optional Spectranext controller message/version/string surface. */
+/* Optional Spectranext controller message/version/string surface.
+   Compile spxinfo.c with SPXINFO_STRING_ONLY to emit only spxinfo_string();
+   the default emits all three functions. Public declarations stay available. */
 
 #ifndef SPXINFO_H
 #define SPXINFO_H

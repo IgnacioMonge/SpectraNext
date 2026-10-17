@@ -100,6 +100,7 @@ TEST     := $(BUILD)/test_spxn.exe
 TEST_FS  := $(BUILD)/test_spxf.exe
 TEST_MOUNT := $(BUILD)/test_spxmount.exe
 TEST_INFO := $(BUILD)/test_spxinfo.exe
+TEST_INFO_STRING := $(BUILD)/test_spxinfo_string.exe
 TEST_MATCH := $(BUILD)/test_spxmatch.exe
 TEST_INFO_PROOF := $(BUILD)/test_info_proof.exe
 TEST_WIFI := $(BUILD)/test_spxwifi.exe
@@ -222,11 +223,12 @@ accept-data-check: $(TAP) $(ACCEPT_DATA_TAP)
 		--normal-map $(BUILD)/proof.map \
 		--normal-code $(BUILD)/proof_CODE.bin
 
-test: test-tools $(TEST) $(TEST_FS) $(TEST_MOUNT) $(TEST_INFO) $(TEST_MATCH) $(TEST_INFO_PROOF) $(TEST_WIFI) $(TEST_WIFI_PROOF) $(TEST_WIFI_JOIN) $(TEST_PERSISTENCE) $(TEST_TLS) $(TEST_ENGINE) $(TEST_UDP) $(TEST_TIME) $(TEST_TIME_UDP) $(TEST_STREAM) $(TEST_ACCEPT) $(TEST_ACCEPT_DATA)
+test: test-tools $(TEST) $(TEST_FS) $(TEST_MOUNT) $(TEST_INFO) $(TEST_INFO_STRING) $(TEST_MATCH) $(TEST_INFO_PROOF) $(TEST_WIFI) $(TEST_WIFI_PROOF) $(TEST_WIFI_JOIN) $(TEST_PERSISTENCE) $(TEST_TLS) $(TEST_ENGINE) $(TEST_UDP) $(TEST_TIME) $(TEST_TIME_UDP) $(TEST_STREAM) $(TEST_ACCEPT) $(TEST_ACCEPT_DATA)
 	@./$(TEST)
 	@./$(TEST_FS)
 	@./$(TEST_MOUNT)
 	@./$(TEST_INFO)
+	@./$(TEST_INFO_STRING)
 	@./$(TEST_MATCH)
 	@./$(TEST_INFO_PROOF)
 	@./$(TEST_WIFI)
@@ -369,6 +371,10 @@ $(TEST_MOUNT): spxmount.c tests/test_spxmount.c tests/fake_rom.c spxmount.h spxm
 
 $(TEST_INFO): spxinfo.c tests/test_spxinfo.c tests/fake_rom.c spxinfo.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxinfo.c tests/test_spxinfo.c tests/fake_rom.c -o $@
+
+$(TEST_INFO_STRING): Makefile spxinfo.c tests/test_spxinfo.c tests/fake_rom.c spxinfo.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) -DSPXINFO_STRING_ONLY spxinfo.c tests/test_spxinfo.c tests/fake_rom.c -o $@
+	@$(PYTHON) -c "import subprocess; symbols={line.split()[-1].lstrip('_') for line in subprocess.check_output(['nm', '-g', '$@'], text=True).splitlines() if line.split()}; assert 'spxinfo_string' in symbols and not symbols.intersection(('spxinfo_read', 'spxinfo_version')), 'string-only build has the wrong info surface'"
 
 # The test includes spxmatch.c to replace its fixed cartridge addresses.
 $(TEST_MATCH): spxn.c spxresolve.c spxmatch.c tests/test_spxmatch.c tests/fake_rom.c spxmatch.h spxn.h spxn_internal.h spxn_rom.h tests/fake_rom.h | $(BUILD)

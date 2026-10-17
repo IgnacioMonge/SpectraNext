@@ -6,6 +6,7 @@
 #include "../spxinfo.h"
 #include "fake_rom.h"
 
+#ifndef SPXINFO_STRING_ONLY
 static struct spxinfo *fill_target;
 
 static void fill_info(void *unused)
@@ -58,6 +59,8 @@ static void test_version_contract(void)
     assert(spxinfo_version(0) == SPXN_EINVAL);
     assert(fake_rom_position() == 0);
 }
+
+#endif
 
 static char name[SPXINFO_STRING_SIZE];
 
@@ -127,6 +130,7 @@ static void test_string_contract(void)
     assert(fake_rom_position() == 0);
 }
 
+#ifndef SPXINFO_STRING_ONLY
 static void test_info_contract(void)
 {
     struct spxinfo info;
@@ -200,12 +204,16 @@ static void test_guards_and_rom_error(void)
     assert(fake_rom_drained());
 }
 
+#endif
+
 int main(void)
 {
+#ifndef SPXINFO_STRING_ONLY
     test_info_contract();
     test_empty_message_is_valid();
     test_guards_and_rom_error();
     test_version_contract();
+#endif
     test_string_contract();
     puts("all controller info rules hold");
     return 0;
