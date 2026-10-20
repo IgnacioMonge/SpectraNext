@@ -137,8 +137,8 @@ path, output path and argv-shaped operation through `$3EF0` operation 6.
 JSONPath therefore costs no parser, result tree or 256-byte command buffer on
 the Z80; applications pay only for the wrapper when they select it.
 
-`spxmatch.c` is an optional matchmaking extension for the host side of a
-lobby only; guests keep ROM `CONNECT` and the firmware menu. From the CLOSED
+`spxmatch.c` is an optional matchmaking extension for either side of a
+lobby, including guest selection without the firmware menu. From the CLOSED
 state `spxmatch_open()` resolves `<service>@match.spx`, opens a stream socket
 itself without `CONNECT` (DE = 0) and returns the socket's hardware index. The
 private `spxn_internal_adopt_stream()` then makes it the driver's connected
@@ -154,6 +154,15 @@ current stream, including one opened by the guest's ROM `CONNECT`, without
 another ROM call or a state change. It rejects CLOSED/LISTENING and invalid
 socket-table entries; the caller still identifies whether its stream is MATCH.
 The descriptor accessor alone is resident; table conversion stays in `spxmatch`.
+Guest interfaces use `spxmatch_select(socket, command, index, revision)` with
+`SPXMATCH_CMD_GET_PEER` or `SPXMATCH_CMD_CONNECT`. The revision must be the one
+that produced the displayed list. `spxmatch_read(&snapshot)` reads completed
+MATCH/GET_PEER/CONNECT replies into a compact view: stage, sparse count,
+revision, device identity, name and requires-code flag. It returns BUSY or an
+error without changing the output, bounds count to nine, and terminates both
+strings. It must not read a SET_NAME reply. The selection API sends an empty
+joining code; consumers using it should offer public peers only. Keep selection
+by device identity and require new user input after a stale CONNECT response.
 A consumer schedules the one-at-a-time commands, cancels or leaves
 through `MATCH` and then closes with `spxn_close()`. Because it reads
 `$1800..$1FFF` and `$3F00..$3FFF` directly, it works only while the caller

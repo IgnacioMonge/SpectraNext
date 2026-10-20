@@ -4,6 +4,7 @@
 #include "spxmatch.h"
 #include "spxn_internal.h"
 #include "spxn_rom.h"
+#include <stddef.h>
 
 /* Fixed cartridge addresses, readable only while the cartridge is held
    mapped. Host tests replace them with plain arrays. */
@@ -63,8 +64,9 @@ int16_t spxmatch_socket_index(void)
     return index <= 3u ? (int16_t)index : SPXN_EPROTO;
 }
 
-int16_t spxmatch_send(uint8_t socket, uint8_t command, uint8_t action,
-                      const char *text) SPXN_CALLEE
+static int16_t match_request(uint8_t socket, uint8_t command, uint8_t action,
+                              const char *text, uint8_t index,
+                              uint16_t revision)
 {
     volatile uint8_t *mb = SPXMATCH_MAILBOX;
     uint8_t saved = SPXMATCH_PAGE_A;
@@ -77,6 +79,9 @@ int16_t spxmatch_send(uint8_t socket, uint8_t command, uint8_t action,
             for (i = 0; i < REQUEST_SIZE; ++i) mb[i] = 0u;
             mb[0] = socket;
             mb[1] = action;
+            mb[2] = index;
+            mb[3] = (uint8_t)revision;
+            mb[4] = (uint8_t)(revision >> 8);
             if (text)
                 for (i = 0; i < SPXMATCH_NAME_MAX && text[i]; ++i)
                     mb[REQUEST_TEXT + i] = (uint8_t)text[i];
@@ -87,6 +92,47 @@ int16_t spxmatch_send(uint8_t socket, uint8_t command, uint8_t action,
         }
     }
     (void)set_page_a(saved);  /* every path, even after a failed map */
+    return result;
+}
+
+int16_t spxmatch_send(uint8_t socket, uint8_t command, uint8_t action,
+                      const char *text) SPXN_CALLEE
+{
+    return match_request(socket, command, action, text, 0u, 0u);
+}
+
+int16_t spxmatch_select(uint8_t socket, uint8_t command, uint8_t index,
+                        uint16_t revision) SPXN_CALLEE
+{
+    if ((command != SPXMATCH_CMD_GET_PEER && command != SPXMATCH_CMD_CONNECT)
+        || index >= SPXMATCH_MAX_PEERS) return SPXN_EINVAL;
+    return match_request(socket, command, 0u, 0, index, revision);
+}
+
+int16_t spxmatch_read(struct spxmatch_snapshot *out) SPXN_CALLEE
+{
+    volatile uint8_t *mb = SPXMATCH_MAILBOX;
+    uint8_t saved = SPXMATCH_PAGE_A;
+    int16_t result = SPXN_EROM;
+    uint8_t i;
+    uint8_t *peer = (uint8_t *)out + offsetof(struct spxmatch_snapshot, device);
+
+    if (!set_page_a(CONTROLLER_PAGE)) {
+        if (mb[MB_STATUS] == MB_BUSY) result = SPXMATCH_BUSY;
+        else if (mb[MB_STATUS] == 0u) {
+            result = SPXN_EPROTO;
+            if (mb[0] <= SPXMATCH_STAGE_ERROR && mb[1] <= SPXMATCH_MAX_PEERS) {
+                out->stage = mb[0];
+                out->count = mb[1];
+                out->revision = (uint16_t)mb[2] | ((uint16_t)mb[3] << 8);
+                for (i = 0; i < 90u; ++i) peer[i] = mb[130u + i];
+                out->device[64] = '\0';
+                out->name[23] = '\0';
+                result = out->stage;
+            }
+        }
+    }
+    (void)set_page_a(saved);
     return result;
 }
 

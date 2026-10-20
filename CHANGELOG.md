@@ -4,6 +4,10 @@
 
 ### Added
 
+- The optional MATCH module now supports guest pickers: indexed `GET_PEER`
+  and `CONNECT` requests carry the displayed revision, and a bounded compact
+  snapshot reader exposes sparse peer slots without entering the ROM menu.
+  Existing host calls and resident driver state remain unchanged.
 - Driver API 0.12.0 adds `spxmatch_socket_index()`, returning the active stream's hardware socket index,
   including a guest connected through the firmware menu, so consumers can
   issue `MATCH_LEAVE` before closing in either role. It rejects closed or

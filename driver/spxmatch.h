@@ -1,6 +1,6 @@
-/* Optional Spectranext matchmaking host: register a stream socket in the
+/* Optional Spectranext matchmaking: register a stream socket in the
    firmware lobby through the controller mailbox, without the firmware menu
-   (docs/driver.md, docs/firmware-1.2.md). Guests keep ROM CONNECT. */
+   (docs/driver.md, docs/firmware-1.2.md). */
 
 #ifndef SPXMATCH_H
 #define SPXMATCH_H
@@ -11,6 +11,8 @@
 
 /* Mailbox commands and MATCH actions (firmware 1.2). */
 #define SPXMATCH_CMD_MATCH       16u
+#define SPXMATCH_CMD_GET_PEER    17u
+#define SPXMATCH_CMD_CONNECT     18u
 #define SPXMATCH_CMD_SET_NAME    19u
 #define SPXMATCH_POLL             0u  /* MATCH: start, or refresh and poll */
 #define SPXMATCH_CANCEL           1u
@@ -23,6 +25,18 @@
 
 #define SPXMATCH_BUSY        0x0100  /* spxmatch_status(): reply pending */
 #define SPXMATCH_NAME_MAX       23u  /* SET_NAME printable ASCII, no NUL */
+#define SPXMATCH_MAX_PEERS       9u
+
+/* Compact view of the controller snapshot. count is the highest occupied
+   slot plus one, not a dense count. Empty device means an unused slot. */
+struct spxmatch_snapshot {
+    uint8_t stage;
+    uint8_t count;
+    uint16_t revision;
+    char device[65];
+    char name[24];
+    uint8_t requires_code;
+};
 
 /* Every call reads cartridge memory directly ($1800..$1FFF in page A and
    $3F00..$3FFF), so the caller must hold the cartridge mapped: a
@@ -58,5 +72,17 @@ int16_t spxmatch_send(uint8_t socket, uint8_t command, uint8_t action,
    snapshot stage once done, or SPXN_EROM on a controller failure or when
    page A cannot be mapped. Page A is restored on every path. */
 int16_t spxmatch_status(void);
+
+/* GET_PEER or CONNECT using the revision that produced the displayed slot.
+   This sends an empty joining code; protected peers need a different UI.
+   Same mapping, busy and page-restoration contract as spxmatch_send(). */
+int16_t spxmatch_select(uint8_t socket, uint8_t command, uint8_t index,
+                        uint16_t revision) SPXN_CALLEE;
+
+/* Copy a completed MATCH/GET_PEER/CONNECT snapshot, omitting service and
+   error strings. Returns stage, BUSY, or SPXN_*; output is untouched on
+   mailbox/map failure. Strings are bounded and terminated, invalid stage
+   or count returns EPROTO. Never read a SET_NAME reply with this function. */
+int16_t spxmatch_read(struct spxmatch_snapshot *out) SPXN_CALLEE;
 
 #endif

@@ -339,6 +339,52 @@ static void test_page_restored_on_failure(void)
     assert(fake_rom_drained());
 }
 
+static void test_peer_requests_and_snapshot(void)
+{
+    struct spxmatch_snapshot out;
+    unsigned i;
+
+    mailbox_reset(0u);
+    expect_setpage(&controller_page, 0u);
+    expect_setpage(&live_page, 0u);
+    assert(spxmatch_select(2u, SPXMATCH_CMD_CONNECT, 8u, 0xABCDu) == SPXN_OK);
+    assert(mailbox[0] == 2 && mailbox[1] == 0 && mailbox[2] == 8);
+    assert(mailbox[3] == 0xCD && mailbox[4] == 0xAB);
+    for (i = 5; i < 29; ++i) assert(mailbox[i] == 0);
+    assert(mailbox[COMMAND] == SPXMATCH_CMD_CONNECT);
+    assert(mailbox[STATUS] == 0xFF && page_a == live_page);
+    assert(fake_rom_drained());
+    assert(spxmatch_select(0, SPXMATCH_CMD_MATCH, 0, 0) == SPXN_EINVAL);
+    assert(spxmatch_select(0, SPXMATCH_CMD_GET_PEER, 9, 0) == SPXN_EINVAL);
+
+    mailbox_reset(0u);
+    mailbox[0] = 1; mailbox[1] = 9;
+    mailbox[2] = 0xCD; mailbox[3] = 0xAB;
+    memset(mailbox + 130, 'D', 65);
+    memset(mailbox + 195, 'N', 24);
+    mailbox[219] = 1;
+    expect_setpage(&controller_page, 0u);
+    expect_setpage(&live_page, 0u);
+    assert(spxmatch_read(&out) == 1);
+    assert(out.count == 9 && out.revision == 0xABCD);
+    assert(out.device[63] == 'D' && out.device[64] == 0);
+    assert(out.name[22] == 'N' && out.name[23] == 0);
+    assert(out.requires_code == 1 && page_a == live_page);
+    assert(fake_rom_drained());
+
+    for (i = 0; i < 4; ++i) {
+        mailbox_reset(i == 0 ? 0xFF : (i == 1 ? 1 : 0));
+        memset(&out, UNTOUCHED, sizeof out);
+        mailbox[0] = 1; mailbox[1] = 10;
+        expect_setpage(&controller_page, i == 3);
+        expect_setpage(&live_page, 0u);
+        assert(spxmatch_read(&out) == (i == 0 ? SPXMATCH_BUSY :
+               (i == 2 ? SPXN_EPROTO : SPXN_EROM)));
+        assert(out.stage == UNTOUCHED && page_a == live_page);
+        assert(fake_rom_drained());
+    }
+}
+
 int main(void)
 {
     test_open_index();
@@ -349,6 +395,7 @@ int main(void)
     test_status_values();
     test_long_text();
     test_page_restored_on_failure();
+    test_peer_requests_and_snapshot();
     puts("all matchmaking host rules hold");
     return 0;
 }
