@@ -76,6 +76,33 @@ class BuildInstallerTests(unittest.TestCase):
         )
         return manifest
 
+    def test_metadata_without_payloads_still_validates_declarations(self) -> None:
+        cases = (
+            ("files", [{"source": "", "name": "DEMO.tap", "role": "TAPE"}], "source"),
+            ("files", [{"source": 1, "name": "DEMO.tap", "role": "TAPE"}], "source"),
+            ("files", [{"source": "DEMO.tap", "name": "../DEMO.tap", "role": "TAPE"}], "name"),
+            ("files", [{"source": "DEMO.tap", "name": "DEMO.tap", "role": "BAD"}], "role"),
+            ("launch", {"tap": "MISSING.tap"}, "launch TAP"),
+            ("launch", {"tap": "DEMO.tap", "mode": "bad"}, "launch mode"),
+            ("version", {"source": "MISSING.version"}, "version source"),
+            ("screen", {"source": "MISSING.scr"}, "source file"),
+            ("screen", {"source": "loading.scr", "placement": "middle"}, "placement"),
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest = self.fixture(root)
+            original = json.loads(manifest.read_text(encoding="utf-8"))
+            (root / "DEMO.tap").unlink()
+            (root / "DEMO.DAT").unlink()
+            self.assertEqual(build_installer.validate_metadata(manifest).version, (1, 2, 3))
+            for field, value, error in cases:
+                with self.subTest(field=field, value=value):
+                    manifest.write_text(
+                        json.dumps({**original, field: value}), encoding="utf-8"
+                    )
+                    with self.assertRaisesRegex(build_installer.BuildError, error):
+                        build_installer.validate_metadata(manifest)
+
     def test_firmware_minimum_and_beta_identity(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             manifest = self.fixture(Path(temporary))

@@ -173,6 +173,9 @@
 
 ### Fixed
 
+- New consumer ports can validate their intake before build artifacts exist.
+  Installer declarations, version inputs and artwork remain checked up front;
+  compiled payloads and packaged resources still require full validation.
 - `spxn_poll()` suppresses persistent POLLCON on every connected stream,
   allowing idle consumers to yield after outbound or MATCH connections.
   Listener readiness, receive grants and disconnect flags are preserved.
