@@ -169,7 +169,12 @@ static void test_adopt_stream(void)
     s.addr = ROM_POLLFD;
     s.check_a = 1;
     s.want_a = 5;
-    s.out_bc = SPXN_POLLIN;
+    s.out_bc = SPXN_POLLCON;
+    fake_rom_expect(s);
+    assert(spxn_poll() == 0);
+    assert(spxn_recv(buf, sizeof buf) == SPXN_EPOLLIN);
+
+    s.out_bc = SPXN_POLLCON | SPXN_POLLIN;
     fake_rom_expect(s);
     assert(spxn_poll() == SPXN_POLLIN);
 
@@ -206,13 +211,18 @@ static void test_poll_idle_and_flags(void)
     idle.out_bc = 0xFF;                    /* stale flags must be ignored */
     fake_rom_expect(idle);
     assert(spxn_poll() == 0);
+    /* An outbound stream keeps CON raised: it must read as idle. */
     expect(ROM_POLLFD, 0, 0, SPXN_POLLCON);
-    assert(spxn_poll() == SPXN_POLLCON);
+    assert(spxn_poll() == 0);
+    expect(ROM_POLLFD, 0, 0, SPXN_POLLCON | SPXN_POLLIN);
+    assert(spxn_poll() == SPXN_POLLIN);
 
     expect(ROM_POLLFD, 0, 0, SPXN_POLLHUP);
     assert(spxn_poll() == SPXN_POLLHUP);
     expect(ROM_POLLFD, 0, 0, SPXN_POLLIN | SPXN_POLLHUP);
     assert(spxn_poll() == (SPXN_POLLIN | SPXN_POLLHUP));
+    expect(ROM_POLLFD, 0, 0, SPXN_POLLCON | SPXN_POLLIN | SPXN_POLLHUP | SPXN_POLLNVAL);
+    assert(spxn_poll() == (SPXN_POLLIN | SPXN_POLLHUP | SPXN_POLLNVAL));
 
     expect(ROM_CLOSE, 0, 0, 0);
     spxn_close();
@@ -231,6 +241,8 @@ static void test_poll_replaces_receive_grant(void)
         { 1u, 0u, 0u,                         0, SPXN_EPOLLIN },
         { 0u, 1u, 0u,                 SPXN_EROM, SPXN_EPOLLIN },
         { 0u, 0u, SPXN_POLLHUP,     SPXN_POLLHUP, SPXN_EPOLLIN },
+        { 0u, 0u, SPXN_POLLCON,                0, SPXN_EPOLLIN },
+        { 0u, 0u, SPXN_POLLCON | SPXN_POLLIN, SPXN_POLLIN,   1 },
         { 0u, 0u, SPXN_POLLIN,       SPXN_POLLIN,             1 },
         { 0u, 0u, SPXN_POLLIN | SPXN_POLLHUP,
                   SPXN_POLLIN | SPXN_POLLHUP,                 1 },

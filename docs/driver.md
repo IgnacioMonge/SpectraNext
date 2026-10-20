@@ -219,9 +219,10 @@ fresh POLLCON readiness and transfers the listener descriptor to the connected
 stream. It does not call ROM ACCEPT or allocate a replacement listener. Existing
 users of `spxn_accept()` keep their two-descriptor behavior. Both paths still
 require a fresh poll before each receive; close releases only owned descriptors.
-For the consumed-listener stream only, poll suppresses the persistent POLLCON
-bit left uncleared without ROM ACCEPT. Idle polls therefore return zero and do
-not prevent consumers from yielding. Other poll flags and old paths are unchanged.
+Poll suppresses POLLCON on every connected stream, including outbound and
+MATCH streams: POLLFD does not clear a stale connection notification.
+Idle polls therefore return zero and do not prevent consumers from yielding.
+Listener polls and the other flags are unchanged.
 
 On 2026-09-30 an isolated cartridge diagnostic completed eight Q/R/FIN/CLOSE
 cycles on the original listener without ACCEPT. This establishes the underlying
@@ -523,6 +524,7 @@ not use `$3EF0` op 5 here.
 
 `poll` returns `0` if idle, or the wiki flag bits (`POLLCON=1`,
 `POLLHUP=2`, `POLLIN=4`, `POLLNVAL=128`), or a negative `SPXN_*`.
+`POLLCON` is exposed only while listening; connected streams suppress it.
 It polls the listener in `LISTENING` for diagnostics and the connection fd in
 `CONNECTED`. Only connected `POLLIN` from the latest `poll` grants one `recv`;
 idle, error, or flags without `POLLIN` revoke an earlier unused grant. Listener

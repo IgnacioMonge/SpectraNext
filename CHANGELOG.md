@@ -173,6 +173,9 @@
 
 ### Fixed
 
+- `spxn_poll()` suppresses persistent POLLCON on every connected stream,
+  allowing idle consumers to yield after outbound or MATCH connections.
+  Listener readiness, receive grants and disconnect flags are preserved.
 - `spxn_connect()`, `spxn_listen()` and `spxudp_open()` pass DE = 0 to
   `SOCKET`. They passed whatever the previous ROM call left; after
   `spxn_resolve()` into a stack buffer D was `$FF`, which firmware 1.2 reads

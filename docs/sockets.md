@@ -73,6 +73,7 @@ Same bits in asm `C` and C `revents`:
 keep running.
 
 `POLLFD` only reads these registers; it does not clear or consume `POLLCON`.
+The C driver masks it on connected streams, where nothing else would clear it.
 The original `ACCEPT` does not inspect `POLLCON`: it spins on `Sn_SR` until
 ESTABLISHED or CLOSE_WAIT.
 

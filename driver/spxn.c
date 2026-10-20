@@ -225,9 +225,8 @@ int16_t spxn_poll(void)
     if (flags & ROM_ZERO) return 0;      /* nothing ready */
 
     bits = (uint8_t)(spxn_regs.bc & 0xFFu);
-    /* ROM ACCEPT normally clears CON. A consumed listener has no ACCEPT,
-       so suppress its persistent notification after the ownership transfer. */
-    if (state == ST_SINGLE) bits &= (uint8_t)~SPXN_POLLCON;
+    /* POLLFD does not clear CON; stale connection notices must not prevent idle. */
+    if (state >= ST_CONNECTED) bits &= (uint8_t)~SPXN_POLLCON;
     if (state >= ST_CONNECTED && (bits & SPXN_POLLIN)) poll_in = 1;
     return (int16_t)bits;
 }
