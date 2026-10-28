@@ -170,6 +170,15 @@
   a two-block 40,000-byte file.
 - `port request` now suggests local testing for a committed manifest on the
   integration branch. New ports retain their declared branch and worktree.
+- `AGENTS.md` again holds only SpectraNext rules: canon routing, cartridge
+  safety, consumer-port authority and hardware delivery closure. The general
+  agent policy it carried moved to the user-level instructions. The file is
+  part of the port authority, so consumer ports re-gate against the new commit.
+
+### Removed
+
+- `INSTALLER-I03-HANDOFF.md`: the incident is resolved and its closure is
+  recorded in `docs/status.md`.
 
 ### Fixed
 
