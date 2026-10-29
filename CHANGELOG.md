@@ -182,6 +182,17 @@
 
 ### Fixed
 
+- Device canon rechecked against upstream on 2026-10-29. It records FuseX
+  0.6–0.8 as the stable 1.2 emulator line, and FuseX 0.4 as withdrawn. The
+  published `spectranext/rom` source is now a binding source. MATCH rules
+  follow the vendor controller documentation: SET_NAME is a local setting,
+  and a failed lobby request ends the session without a retry. `RECVFROM`
+  datagram boundaries are documented per build. The firmware's eSXDOS
+  `RST $08` layer is recorded as unproven and not a backend seam.
+  `bootstrap-fusex` keeps its 0.3 pin. The `AGENTS.md` storage rule now
+  names that layer instead of denying esxDOS. (`AGENTS.md`,
+  `docs/firmware-1.2.md`, `docs/sockets.md`, `docs/sources.md`,
+  `docs/toolchain.md`)
 - New consumer ports can validate their intake before build artifacts exist.
   Installer declarations, version inputs and artwork remain checked up front;
   compiled payloads and packaged resources still require full validation.

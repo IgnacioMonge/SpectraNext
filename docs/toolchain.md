@@ -86,11 +86,14 @@ for a one-off override.
 
 Official SDK: https://github.com/spectranext/spectranext-sdk
 
-Verified 2026-10-15: latest published stable SDK is `0.1.3` (`d03fe7e3`);
-latest stable FuseX is `1.10.0-fusex-0.3`, with firmware `1.1-88b77c01`.
-`bootstrap-fusex` downloads the hash-pinned portable Windows x64 ZIP and uses
-Python's ZIP extraction; 7z is no longer required. The versioned profile keeps
-older installations separate. [Compatibility assessment](firmware-1.1.md).
+Verified 2026-10-29: latest published stable SDK is `0.1.4` (`13f6218c`);
+latest stable FuseX is `1.10.0-fusex-0.8` (`8af56cc3`), with firmware
+`1.2-f844ddb7`. `bootstrap-fusex` still pins `1.10.0-fusex-0.3`, with firmware
+`1.1-88b77c01`, until the emulator gates are re-run on a 1.2 image. It
+downloads the hash-pinned portable Windows x64 ZIP and uses Python's ZIP
+extraction; 7z is no longer required. The versioned profile keeps older
+installations separate. Compatibility assessments:
+[firmware 1.1](firmware-1.1.md), [firmware 1.2](firmware-1.2.md).
 
 | Host | Install |
 | --- | --- |

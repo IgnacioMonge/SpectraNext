@@ -58,6 +58,20 @@ before stream helpers advance a buffer.
 
 C names for the same ROM: `sockclose` (not `close`), `poll_fd`.
 
+## UDP datagram boundaries
+
+Checked 2026-10-29; the boundary depends on the firmware build:
+
+| Build | `RECVFROM` copy | Evidence |
+| --- | --- | --- |
+| [spectranext/rom](https://github.com/spectranext/rom/commit/097b9bc48c2f6a40d4c04e810503b91e41eaad38) source; `1.2-c11ebaa1` (FuseX 0.4/0.6) | At most one datagram: the payload length from the 8-byte header bounds the copy, and a tail longer than `max` is discarded silently. A zero-length `SENDTO` payload is sent (source only) | Source; `F_datagram_body` at `$0510` in the image |
+| `1.2-148c48bd`, `1.2-f844ddb7` (FuseX 0.7/0.8) | `min(max, bytes queued)`, as in the stock Spectranet ROM. With more than one datagram queued, one call can continue into the next | Disassembly of `RECVFROM` at `$0826` |
+| Physical 1.2 OTA | Unknown | — |
+
+Inference, not a binding: keep at most one datagram outstanding per exchange,
+and give `RECVFROM` room for the largest expected datagram. `spxtime.c` sends
+one request per exchange and parses one reply of at least 48 bytes.
+
 ## POLL flags
 
 Same bits in asm `C` and C `revents`:

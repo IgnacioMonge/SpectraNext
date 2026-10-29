@@ -4,14 +4,23 @@ Binding provenance for the device canon. Read this file when validating or
 changing device facts; normal implementation work uses the relevant surface
 document instead.
 
-## Current version review (2026-10-16)
+## Current version review (2026-10-29)
+
+The [firmware 1.2 recheck](firmware-1.2.md#recheck-2026-10-29) records FuseX
+0.6–0.8 (latest stable `1.10.0-fusex-0.8`, firmware `1.2-f844ddb7`), the
+withdrawn 0.4 release, the published ROM source, build-dependent UDP
+`RECVFROM` boundaries and the eSXDOS compatibility layer. SDK 0.1.4 and the
+examples are unchanged. Operation 21 and the paging helpers hold on the 0.7
+and 0.8 images. The `bootstrap-fusex` pin stays at 0.3.
+
+## Previous version review (2026-10-16)
 
 [Firmware 1.2 / SDK 0.1.4 review](firmware-1.2.md) binds operation 21 from the
 shipped FuseX `1.10.0-fusex-0.4` controller (`1.2-c11ebaa1`, commit
 `aa2727be`) and SDK 0.1.4 (`13f6218c`), and records the matchmaking rules.
 FuseX 0.4 is a prerelease; the stable pin below is unchanged.
 
-## Previous version review (2026-10-15)
+## Version review (2026-10-15)
 
 [Firmware 1.1 / SDK assessment](firmware-1.1.md) pins the complete source
 revisions, release dates, binary hashes, register contradictions and validation
@@ -72,6 +81,8 @@ not support/physical acceptance for 0.8. [Contract and validation](wifi.md).
    https://docs.spectranext.net/development/syncing-with-computer
    https://docs.spectranext.net/publishing/publish-a-resource
    https://docs.spectranext.net/filesystem/https-fs
+   https://docs.spectranext.net/api/matchmaking/controller
+   https://docs.spectranext.net/api/esxdos
 
 3. Spectranet ROM sources — the jump table itself. Binding for
    addresses, register conventions, and constants when a wiki page is
@@ -122,3 +133,12 @@ not support/physical acceptance for 0.8. [Contract and validation](wifi.md).
    No `0.9-6fc153a3` image is available in this workspace, so the register
    conventions above are the 0.8 evidence for entries whose names alone are
    ambiguous. Anything that depends on a 0.9-only behaviour must say so.
+
+5. Spectranext ROM sources — the Z80 side of the cartridge firmware:
+   https://github.com/spectranext/rom (published 2026-10-18; checked at
+   `1c1708a721204a9a04e60236f87033f675dcc1bd`, `rom/VERSION` `1.2-80dca1f2`).
+   Binding for Spectranext-specific Z80 code at a recorded commit: controller
+   gateway, matchmaking module, `modules/esxdos` and UDP changes. Inherited
+   Spectranet entries stay bound by item 3. The checked commit predates the
+   FuseX 0.7 and 0.8 images and differs from them; for those builds, item 4
+   wins ([UDP example](sockets.md#udp-datagram-boundaries)).

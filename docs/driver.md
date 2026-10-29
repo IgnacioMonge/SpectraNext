@@ -66,8 +66,10 @@ mechanism, but VFS remains a separate surface with separate handles
 A comms backend alone does not boot an application on this cart. The
 existing trees load their overlay atlas, data file, config, and saved games
 through esxDOS `RST 8`, and esxDOS goes away with the edge connector
-(`identity.md`). Network and storage therefore remain separate contracts, but
-the Spectranext product target selects both together.
+(`identity.md`). The firmware's eSXDOS compatibility layer does not change
+this: it is unproven here, and storage goes through VFS by project policy.
+Network and storage therefore remain separate contracts, but the Spectranext
+product target selects both together.
 
 | Internal axis | Variable | Values |
 | --- | --- | --- |

@@ -56,7 +56,10 @@ USB-C in device mode exposes one CDC named `spectranext` (console, `spx`, GDB).
 Firmware 1.1 adds USB host storage/controllers on revision C and optional
 DivMMC coexistence, including an `esxdos://` VFS mount, on earlier boards too.
 Those features do not change this backend's Classic 48K target or add a direct
-esxDOS/SD seam. See [the versioned assessment](firmware-1.1.md).
+esxDOS/SD seam. See [the versioned assessment](firmware-1.1.md). The firmware
+also maps a subset of eSXDOS `RST $08` calls to VFS without DivMMC; that
+compatibility layer is for existing software, not a backend seam
+([recheck](firmware-1.2.md#recheck-2026-10-29)).
 
 On revision B, configure DivMMC compatibility with DivMMC removed/disabled,
 then disconnect all power before connecting both devices. The vendor warns

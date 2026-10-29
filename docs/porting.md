@@ -359,7 +359,7 @@ editing its schema. No Git mutation or publication is performed by `local-test`.
 
 | Existing dependency | On this cart | Cost |
 | --- | --- | --- |
-| esxDOS / divMMC `RST 8` file I/O | Gone. The cart owns the edge connector | Rewrite to VFS (`storage.md`) |
+| esxDOS / divMMC `RST 8` file I/O | Edge-connector esxDOS is gone; the cart owns the connector. The firmware's eSXDOS `RST $08` compatibility layer maps a subset of calls to VFS but is unproven here and not a backend seam ([firmware 1.2](firmware-1.2.md#recheck-2026-10-29)) | Rewrite to VFS (`storage.md`); project policy |
 | SD card as the data disk | XFS: RAM, flash, HTTP mount (`cart.md`) | Read-only data can be mounted; writes need XFS + commit |
 | UART byte pipe + ESP-AT modem | Gone. No `AT+…`, no `+IPD`, no `CIPMODE` | Delete; the ROM does connect / send / recv |
 | RX ring fed by polling a UART port | `POLLFD` then `RECV` | Ring can stay as the parser's buffer, fed by `RECV` |

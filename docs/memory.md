@@ -121,7 +121,8 @@ disassembly of FuseX 0.4's `roms/spectranet.rom` shows `SETPAGEA`
 (`$3E33` → `$0F38`) storing A there (`push bc / ld bc,$003B / ld ($3F06),a /
 out (c),a / pop bc / ret`, flags untouched) and `PUSHPAGEA` (`$3E81` →
 `$0F4E`) reading `($3F06)` back: the live Page A byte one higher than
-`v_pga`. Only that FuseX image was checked, not the physical OTA beta
+`v_pga`. FuseX 0.7 and 0.8 move the targets to `$0F26` and `$0F3C` with
+identical bodies (rechecked 2026-10-29). No physical OTA image was checked
 ([firmware 1.2](firmware-1.2.md#matchmaking-host-without-the-menu)).
 
 | Pages | Use |
