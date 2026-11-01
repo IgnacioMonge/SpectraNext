@@ -347,19 +347,29 @@ static void test_peer_requests_and_snapshot(void)
     mailbox_reset(0u);
     expect_setpage(&controller_page, 0u);
     expect_setpage(&live_page, 0u);
-    assert(spxmatch_select(2u, SPXMATCH_CMD_CONNECT, 8u, 0xABCDu) == SPXN_OK);
+    assert(spxmatch_select(2u, SPXMATCH_CMD_CONNECT, 8u, 0xABCDu, 0) == SPXN_OK);
     assert(mailbox[0] == 2 && mailbox[1] == 0 && mailbox[2] == 8);
     assert(mailbox[3] == 0xCD && mailbox[4] == 0xAB);
     for (i = 5; i < 29; ++i) assert(mailbox[i] == 0);
     assert(mailbox[COMMAND] == SPXMATCH_CMD_CONNECT);
     assert(mailbox[STATUS] == 0xFF && page_a == live_page);
     assert(fake_rom_drained());
-    assert(spxmatch_select(0, SPXMATCH_CMD_MATCH, 0, 0) == SPXN_EINVAL);
-    assert(spxmatch_select(0, SPXMATCH_CMD_GET_PEER, 9, 0) == SPXN_EINVAL);
+    assert(spxmatch_select(0, SPXMATCH_CMD_MATCH, 0, 0, 0) == SPXN_EINVAL);
+    assert(spxmatch_select(0, SPXMATCH_CMD_GET_PEER, 9, 0, 0) == SPXN_EINVAL);
+
+    /* CONNECT carries the joining code in the request text. */
+    mailbox_reset(0u);
+    expect_setpage(&controller_page, 0u);
+    expect_setpage(&live_page, 0u);
+    assert(spxmatch_select(1u, SPXMATCH_CMD_CONNECT, 0u, 7u, "7Q2X") == SPXN_OK);
+    assert(memcmp(mailbox + 5, "7Q2X\0", 5) == 0 && mailbox[2] == 0);
+    assert(mailbox[COMMAND] == SPXMATCH_CMD_CONNECT && page_a == live_page);
+    assert(fake_rom_drained());
 
     mailbox_reset(0u);
     mailbox[0] = 1; mailbox[1] = 9;
     mailbox[2] = 0xCD; mailbox[3] = 0xAB;
+    memset(mailbox + 28, 'C', 5);
     memset(mailbox + 130, 'D', 65);
     memset(mailbox + 195, 'N', 24);
     mailbox[219] = 1;
@@ -370,6 +380,7 @@ static void test_peer_requests_and_snapshot(void)
     assert(out.device[63] == 'D' && out.device[64] == 0);
     assert(out.name[22] == 'N' && out.name[23] == 0);
     assert(out.requires_code == 1 && page_a == live_page);
+    assert(memcmp(out.code, "CCCCC\0", 6) == 0);
     assert(fake_rom_drained());
 
     for (i = 0; i < 4; ++i) {

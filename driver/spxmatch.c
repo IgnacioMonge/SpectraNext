@@ -102,11 +102,11 @@ int16_t spxmatch_send(uint8_t socket, uint8_t command, uint8_t action,
 }
 
 int16_t spxmatch_select(uint8_t socket, uint8_t command, uint8_t index,
-                        uint16_t revision) SPXN_CALLEE
+                        uint16_t revision, const char *code) SPXN_CALLEE
 {
     if ((command != SPXMATCH_CMD_GET_PEER && command != SPXMATCH_CMD_CONNECT)
         || index >= SPXMATCH_MAX_PEERS) return SPXN_EINVAL;
-    return match_request(socket, command, 0u, 0, index, revision);
+    return match_request(socket, command, 0u, code, index, revision);
 }
 
 int16_t spxmatch_read(struct spxmatch_snapshot *out) SPXN_CALLEE
@@ -126,8 +126,12 @@ int16_t spxmatch_read(struct spxmatch_snapshot *out) SPXN_CALLEE
                 out->count = mb[1];
                 out->revision = (uint16_t)mb[2] | ((uint16_t)mb[3] << 8);
                 for (i = 0; i < 90u; ++i) peer[i] = mb[130u + i];
+                /* code follows requires_code; peer[] keeps zsdcc's loop
+                   small (out->code[i] costs 43 more bytes). */
+                for (i = 0; i < 5u; ++i) peer[90u + i] = mb[28u + i];
                 out->device[64] = '\0';
                 out->name[23] = '\0';
+                peer[95] = '\0';
                 result = out->stage;
             }
         }

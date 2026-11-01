@@ -14,9 +14,12 @@
 #define SPXMATCH_CMD_GET_PEER    17u
 #define SPXMATCH_CMD_CONNECT     18u
 #define SPXMATCH_CMD_SET_NAME    19u
+#define SPXMATCH_CMD_CODE        20u  /* host: generated joining code */
 #define SPXMATCH_POLL             0u  /* MATCH: start, or refresh and poll */
 #define SPXMATCH_CANCEL           1u
 #define SPXMATCH_LEAVE            2u  /* MATCH: leave a connected match */
+#define SPXMATCH_CODE_OFF         0u  /* CODE: public again */
+#define SPXMATCH_CODE_ON          1u  /* CODE: the controller generates one */
 
 /* Snapshot stages: 0 preparing, 1 waiting, 2 connecting, then these. */
 #define SPXMATCH_STAGE_CONNECTED  3u
@@ -28,7 +31,9 @@
 #define SPXMATCH_MAX_PEERS       9u
 
 /* Compact view of the controller snapshot. count is the highest occupied
-   slot plus one, not a dense count. Empty device means an unused slot. */
+   slot plus one, not a dense count. Empty device means an unused slot.
+   code is your own generated joining code after CODE action 1 (empty while
+   public); it lasts for that lobby registration only. */
 struct spxmatch_snapshot {
     uint8_t stage;
     uint8_t count;
@@ -36,6 +41,7 @@ struct spxmatch_snapshot {
     char device[65];
     char name[24];
     uint8_t requires_code;
+    char code[6];
 };
 
 /* Every call reads cartridge memory directly ($1800..$1FFF in page A and
@@ -74,10 +80,11 @@ int16_t spxmatch_send(uint8_t socket, uint8_t command, uint8_t action,
 int16_t spxmatch_status(void);
 
 /* GET_PEER or CONNECT using the revision that produced the displayed slot.
-   This sends an empty joining code; protected peers need a different UI.
-   Same mapping, busy and page-restoration contract as spxmatch_send(). */
+   code is the joining code CONNECT sends for a peer whose requires_code is
+   set (NULL or empty for public peers; GET_PEER ignores it). Same mapping,
+   busy and page-restoration contract as spxmatch_send(). */
 int16_t spxmatch_select(uint8_t socket, uint8_t command, uint8_t index,
-                        uint16_t revision) SPXN_CALLEE;
+                        uint16_t revision, const char *code) SPXN_CALLEE;
 
 /* Copy a completed MATCH/GET_PEER/CONNECT snapshot, omitting service and
    error strings. Returns stage, BUSY, or SPXN_*; output is untouched on

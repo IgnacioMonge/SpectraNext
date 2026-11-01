@@ -4,6 +4,13 @@
 
 ### Added
 
+- The optional MATCH module supports joining codes: `spxmatch_select()`
+  takes the code CONNECT sends for a protected peer (NULL for public ones),
+  `spxmatch_read()` also copies the caller's own generated code into the new
+  snapshot field `code`, and `SPXMATCH_CMD_CODE` with `SPXMATCH_CODE_ON`/
+  `SPXMATCH_CODE_OFF` names the controller command that enables or disables
+  it. Existing callers add one argument; the snapshot's earlier offsets are
+  unchanged. (`driver/spxmatch.c`, `docs/driver.md`)
 - The optional MATCH module now supports guest pickers: indexed `GET_PEER`
   and `CONNECT` requests carry the displayed revision, and a bounded compact
   snapshot reader exposes sparse peer slots without entering the ROM menu.

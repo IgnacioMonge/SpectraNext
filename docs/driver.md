@@ -156,15 +156,20 @@ current stream, including one opened by the guest's ROM `CONNECT`, without
 another ROM call or a state change. It rejects CLOSED/LISTENING and invalid
 socket-table entries; the caller still identifies whether its stream is MATCH.
 The descriptor accessor alone is resident; table conversion stays in `spxmatch`.
-Guest interfaces use `spxmatch_select(socket, command, index, revision)` with
-`SPXMATCH_CMD_GET_PEER` or `SPXMATCH_CMD_CONNECT`. The revision must be the one
-that produced the displayed list. `spxmatch_read(&snapshot)` reads completed
-MATCH/GET_PEER/CONNECT replies into a compact view: stage, sparse count,
-revision, device identity, name and requires-code flag. It returns BUSY or an
-error without changing the output, bounds count to nine, and terminates both
-strings. It must not read a SET_NAME reply. The selection API sends an empty
-joining code; consumers using it should offer public peers only. Keep selection
-by device identity and require new user input after a stale CONNECT response.
+Guest interfaces use `spxmatch_select(socket, command, index, revision, code)`
+with `SPXMATCH_CMD_GET_PEER` or `SPXMATCH_CMD_CONNECT`. The revision must be
+the one that produced the displayed list; `code` is the joining code CONNECT
+sends for a peer whose `requires_code` is set (NULL or empty for public
+peers). `spxmatch_read(&snapshot)` reads completed MATCH/GET_PEER/CONNECT
+replies into a compact view: stage, sparse count, revision, device identity,
+name, requires-code flag and the caller's own generated joining code (empty
+while public). It returns BUSY or an error without changing the output,
+bounds count to nine, and terminates every string. It must not read a
+SET_NAME reply. A host asks the controller for a code with
+`spxmatch_send(socket, SPXMATCH_CMD_CODE, SPXMATCH_CODE_ON, NULL)` after
+MATCH has started; the controller generates it for that registration only
+and the next poll reports it. Keep selection by device identity and require
+new user input after a stale CONNECT response.
 A consumer schedules the one-at-a-time commands, cancels or leaves
 through `MATCH` and then closes with `spxn_close()`. Because it reads
 `$1800..$1FFF` and `$3F00..$3FFF` directly, it works only while the caller
