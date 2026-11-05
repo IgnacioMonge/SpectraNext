@@ -113,6 +113,8 @@ TEST_UDP := $(BUILD)/test_spxudp.exe
 TEST_TIME := $(BUILD)/test_spxtime.exe
 TEST_TIME_UDP := $(BUILD)/test_spxtime_udp.exe
 TEST_STREAM := $(BUILD)/test_spxn_stream.exe
+TEST_STATUS_SPLIT := $(BUILD)/test_spxn_status_split.exe
+TEST_OMIT := $(BUILD)/test_spxn_omit.exe
 TEST_ACCEPT := $(BUILD)/test_accept_proof.exe
 TEST_ACCEPT_DATA := $(BUILD)/test_accept_data_proof.exe
 TEST_RAW := $(BUILD)/test_raw_proof.exe
@@ -223,7 +225,7 @@ accept-data-check: $(TAP) $(ACCEPT_DATA_TAP)
 		--normal-map $(BUILD)/proof.map \
 		--normal-code $(BUILD)/proof_CODE.bin
 
-test: test-tools $(TEST) $(TEST_FS) $(TEST_MOUNT) $(TEST_INFO) $(TEST_INFO_STRING) $(TEST_MATCH) $(TEST_INFO_PROOF) $(TEST_WIFI) $(TEST_WIFI_PROOF) $(TEST_WIFI_JOIN) $(TEST_PERSISTENCE) $(TEST_TLS) $(TEST_ENGINE) $(TEST_UDP) $(TEST_TIME) $(TEST_TIME_UDP) $(TEST_STREAM) $(TEST_ACCEPT) $(TEST_ACCEPT_DATA)
+test: test-tools $(TEST) $(TEST_FS) $(TEST_MOUNT) $(TEST_INFO) $(TEST_INFO_STRING) $(TEST_MATCH) $(TEST_INFO_PROOF) $(TEST_WIFI) $(TEST_WIFI_PROOF) $(TEST_WIFI_JOIN) $(TEST_PERSISTENCE) $(TEST_TLS) $(TEST_ENGINE) $(TEST_UDP) $(TEST_TIME) $(TEST_TIME_UDP) $(TEST_STREAM) $(TEST_ACCEPT) $(TEST_ACCEPT_DATA) $(TEST_STATUS_SPLIT) $(TEST_OMIT)
 	@./$(TEST)
 	@./$(TEST_FS)
 	@./$(TEST_MOUNT)
@@ -243,6 +245,8 @@ test: test-tools $(TEST) $(TEST_FS) $(TEST_MOUNT) $(TEST_INFO) $(TEST_INFO_STRIN
 	@./$(TEST_STREAM)
 	@./$(TEST_ACCEPT)
 	@./$(TEST_ACCEPT_DATA)
+	@./$(TEST_STATUS_SPLIT)
+	@./$(TEST_OMIT)
 
 test-tools:
 	@cd .. && $(PYTHON) -m unittest discover -s tools/tests
@@ -255,15 +259,23 @@ FORCE:
 $(PROOF_NET_HEADER): FORCE | $(BUILD)
 	@$(PYTHON) -c "import ipaddress; from pathlib import Path; a=ipaddress.IPv4Address('$(COLLECTOR)').packed; port=int('$(PROOF_LISTEN_PORT)'); assert 1 <= port <= 65535; p=Path('$@'); text='#define SPXN_COLLECTOR_A %u\n#define SPXN_COLLECTOR_B %u\n#define SPXN_COLLECTOR_C %u\n#define SPXN_COLLECTOR_D %u\n#define SPXN_LISTEN_PORT %u\n' % (a[0], a[1], a[2], a[3], port); old=p.read_text(encoding='ascii') if p.exists() else None; p.write_text(text, encoding='ascii') if old != text else None" >$(NULL) 2>&1 || { echo "COLLECTOR must be IPv4 and PROOF_LISTEN_PORT must be 1..65535"; exit 2; }
 
-$(TEST): spxn.c spxresolve.c tests/test_spxn.c tests/fake_rom.c spxn.h spxn_internal.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+$(TEST): spxn.c spxn_status.c spxresolve.c tests/test_spxn.c tests/fake_rom.c spxn.h spxn_internal.h spxn_rom.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxn.c spxresolve.c tests/test_spxn.c tests/fake_rom.c -o $@
 
-$(TAP): $(SRCS) $(ASMS) spxn.h spxn_rom.h spxn_stream.h spxf.h proof/rom_diag.h $(PROOF_NET_HEADER) | $(BUILD)
+# The same rules with spxn_status() compiled on its own, as an SPXN_OMIT_STATUS
+# consumer links it.
+$(TEST_STATUS_SPLIT): spxn.c spxn_status.c spxresolve.c tests/test_spxn.c tests/fake_rom.c spxn.h spxn_internal.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) -DSPXN_OMIT_STATUS spxn.c spxn_status.c spxresolve.c tests/test_spxn.c tests/fake_rom.c -o $@
+
+$(TEST_OMIT): spxn.c spxn_status.c spxresolve.c tests/test_spxn_omit.c tests/fake_rom.c spxn.h spxn_internal.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) -DSPXN_OMIT_STATUS -DSPXN_OMIT_ACCEPT spxn.c spxresolve.c tests/test_spxn_omit.c tests/fake_rom.c -o $@
+
+$(TAP): $(SRCS) spxn_status.c $(ASMS) spxn.h spxn_rom.h spxn_stream.h spxf.h proof/rom_diag.h $(PROOF_NET_HEADER) | $(BUILD)
 	$(CC) $(PROOF_CFLAGS) $(SRCS) $(ASMS) -o $(BUILD)/proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxn_rom_dump' in t and '_spxn_rom_probe' in t, 'proof ROM diagnostics missing'; assert '_spxf_stat' not in t, 'unbounded ROM STAT leaked into default target surface'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(TAP)'); print(p, p.stat().st_size, 'bytes')"
 
-$(MOUNT_TAP): spxn.c spxf.c spxmount.c mount_proof/main.c spxn_rom.asm spxmount_rom.asm spxn.h spxf.h spxmount.h spxmount_rom.h spxn_rom.h tests/check_mount_artifact.py | $(BUILD)
+$(MOUNT_TAP): spxn.c spxn_status.c spxf.c spxmount.c mount_proof/main.c spxn_rom.asm spxmount_rom.asm spxn.h spxf.h spxmount.h spxmount_rom.h spxn_rom.h tests/check_mount_artifact.py | $(BUILD)
 	$(CC) $(CFLAGS) spxn.c spxf.c spxmount.c mount_proof/main.c spxn_rom.asm spxmount_rom.asm -o $(BUILD)/mount-proof -create-app
 	@$(PYTHON) tests/check_mount_artifact.py --map $(BUILD)/mount-proof.map --bin $(BUILD)/mount-proof_CODE.bin
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(MOUNT_TAP)'); print(p, p.stat().st_size, 'bytes')"
@@ -285,7 +297,7 @@ $(WIFI_JOIN_TAP): spxwifi.c wifi_proof/main.c spxn_rom.asm console.asm spxwifi.h
 	$(CC) $(CFLAGS) -I$(BUILD) -DSPXWIFI_PROOF_JOIN -pragma-define:CRT_ENABLE_EIDI=0x03 spxwifi.c wifi_proof/main.c spxn_rom.asm console.asm -o $(BUILD)/wifi-join-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/wifi-join-proof.map').read_text(); v=next(x for x in t.splitlines() if x.startswith('__crt_enable_eidi ')); assert int(v.split('=')[1].split(';')[0].strip()[1:],16) & 2, 'Wi-Fi wait budget requires interrupts enabled'; p=Path('$(WIFI_JOIN_TAP)'); print(p, p.stat().st_size, 'bytes (contains local credentials; do not publish)')"
 
-$(TLS_TAP): spxn.c spxresolve.c spxn_stream.c spxtls.c tls_proof/main.c spxn_rom.asm console.asm spxn.h spxn_internal.h spxn_stream.h spxtls.h spxn_rom.h | $(BUILD)
+$(TLS_TAP): spxn.c spxn_status.c spxresolve.c spxn_stream.c spxtls.c tls_proof/main.c spxn_rom.asm console.asm spxn.h spxn_internal.h spxn_stream.h spxtls.h spxn_rom.h | $(BUILD)
 	$(CC) $(CFLAGS) spxn.c spxresolve.c spxn_stream.c spxtls.c tls_proof/main.c spxn_rom.asm console.asm -o $(BUILD)/tls-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/tls-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxtls_connect' in t and '_spxn_internal_connect_tls_ip' in t and '_spxn_resolve' in t, 'TLS proof composition is incomplete'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(TLS_TAP)'); print(p, p.stat().st_size, 'bytes')"
@@ -325,11 +337,11 @@ $(XFS_ADAPTER_TAP): spxf.c xfs_adapter_proof/main.c spxn_rom.asm adapters/xfs_co
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/xfs-adapter-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_esx_freplace' in t and '_esx_fcreate_exclusive' not in t and '_spxn_connect' not in t, 'XFS adapter proof composition is incomplete'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(XFS_ADAPTER_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
-$(ACCEPT_TAP): $(ACCEPT_SRCS) $(ACCEPT_ASMS) spxn.h spxf.h spxn_rom.h proof/rom_diag.h accept_proof/accept_logic.h accept_proof/accept_probe.h $(PROOF_NET_HEADER) | $(BUILD)
+$(ACCEPT_TAP): $(ACCEPT_SRCS) spxn_status.c $(ACCEPT_ASMS) spxn.h spxf.h spxn_rom.h proof/rom_diag.h accept_proof/accept_logic.h accept_proof/accept_probe.h $(PROOF_NET_HEADER) | $(BUILD)
 	$(CC) $(ACCEPT_CFLAGS) $(ACCEPT_SRCS) $(ACCEPT_ASMS) -o $(BUILD)/accept-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ACCEPT_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
-$(ACCEPT_DATA_TAP): $(ACCEPT_DATA_SRCS) $(ACCEPT_DATA_ASMS) spxn.h spxf.h spxn_rom.h accept_data_proof/accept_data_proof.h $(PROOF_NET_HEADER) | $(BUILD)
+$(ACCEPT_DATA_TAP): $(ACCEPT_DATA_SRCS) spxn_status.c $(ACCEPT_DATA_ASMS) spxn.h spxf.h spxn_rom.h accept_data_proof/accept_data_proof.h $(PROOF_NET_HEADER) | $(BUILD)
 	$(CC) $(ACCEPT_DATA_CFLAGS) $(ACCEPT_DATA_SRCS) $(ACCEPT_DATA_ASMS) -o $(BUILD)/accept-data-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ACCEPT_DATA_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
@@ -341,7 +353,7 @@ $(ADAPTER_CHECK): spxn_rom.asm adapters/xfs_compat.asm tests/check_adapter_artif
 	@$(PYTHON) tests/test_xfs_adapter_harness.py
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ADAPTER_CHECK)'); print(p, p.stat().st_size, 'bytes')"
 
-$(Z80_CHECK): Makefile spxmatch.c spxmatch.h spxn.c spxresolve.c spxn_stream.c spxudp.c spxtime.c spxf.c spxf_replace.asm spxmount.c spxinfo.c spxwifi.c spxtls.c spxengine.c spxn_rom.asm spxmount_rom.asm tests/z80_surface_check.c tests/check_mount_artifact.py spxn.h spxn_internal.h spxn_stream.h spxudp.h spxtime.h spxf.h spxmount.h spxmount_rom.h spxinfo.h spxwifi.h spxtls.h spxengine.h spxn_rom.h | $(BUILD)
+$(Z80_CHECK): Makefile spxmatch.c spxmatch.h spxn.c spxn_status.c spxresolve.c spxn_stream.c spxudp.c spxtime.c spxf.c spxf_replace.asm spxmount.c spxinfo.c spxwifi.c spxtls.c spxengine.c spxn_rom.asm spxmount_rom.asm tests/z80_surface_check.c tests/check_mount_artifact.py spxn.h spxn_internal.h spxn_stream.h spxudp.h spxtime.h spxf.h spxmount.h spxmount_rom.h spxinfo.h spxwifi.h spxtls.h spxengine.h spxn_rom.h | $(BUILD)
 	$(CC) $(CFLAGS) spxn.c spxmatch.c spxresolve.c spxn_stream.c spxudp.c spxtime.c spxf.c spxf_replace.asm spxmount.c spxinfo.c spxwifi.c spxtls.c spxengine.c tests/z80_surface_check.c spxn_rom.asm spxmount_rom.asm -o $(Z80_CHECK_BASE)
 	@$(PYTHON) tests/check_mount_artifact.py --map $(Z80_CHECK_BASE).map --bin $(Z80_CHECK)
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(Z80_CHECK_BASE).map').read_text(encoding='utf-8', errors='replace'); assert '_spxn_rom_dump' not in t and '_spxn_rom_probe' not in t, 'proof ROM diagnostics leaked into product surface'; assert '_spxf_rename' in t and '_spxf_replace_atomic' in t, 'RENAME/replace-atomic missing from target surface'"
@@ -377,7 +389,7 @@ $(TEST_INFO_STRING): Makefile spxinfo.c tests/test_spxinfo.c tests/fake_rom.c sp
 	@$(PYTHON) -c "import subprocess; symbols={line.split()[-1].lstrip('_') for line in subprocess.check_output(['nm', '-g', '$@'], text=True).splitlines() if line.split()}; assert 'spxinfo_string' in symbols and not symbols.intersection(('spxinfo_read', 'spxinfo_version')), 'string-only build has the wrong info surface'"
 
 # The test includes spxmatch.c to replace its fixed cartridge addresses.
-$(TEST_MATCH): spxn.c spxresolve.c spxmatch.c tests/test_spxmatch.c tests/fake_rom.c spxmatch.h spxn.h spxn_internal.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+$(TEST_MATCH): spxn.c spxn_status.c spxresolve.c spxmatch.c tests/test_spxmatch.c tests/fake_rom.c spxmatch.h spxn.h spxn_internal.h spxn_rom.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxn.c spxresolve.c tests/test_spxmatch.c tests/fake_rom.c -o $@
 
 $(TEST_WIFI): spxwifi.c tests/test_spxwifi.c tests/fake_rom.c spxwifi.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
@@ -395,7 +407,7 @@ $(TEST_WIFI_JOIN): spxwifi.c wifi_proof/main.c tests/test_wifi_proof.c tests/wif
 $(TEST_PERSISTENCE): persistence_proof/main.c tests/test_persistence_proof.c spxf.h spxn.h spxn_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) -I. tests/test_persistence_proof.c -o $@
 
-$(TEST_TLS): spxn.c spxresolve.c spxtls.c tests/test_spxtls.c tests/fake_rom.c spxn.h spxn_internal.h spxtls.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+$(TEST_TLS): spxn.c spxn_status.c spxresolve.c spxtls.c tests/test_spxtls.c tests/fake_rom.c spxn.h spxn_internal.h spxtls.h spxn_rom.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxn.c spxresolve.c spxtls.c tests/test_spxtls.c tests/fake_rom.c -o $@
 
 $(TEST_ENGINE): spxengine.c tests/test_spxengine.c tests/fake_rom.c spxengine.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
@@ -413,10 +425,10 @@ $(TEST_TIME_UDP): spxresolve.c spxudp.c spxtime.c tests/test_spxtime_udp.c tests
 $(TEST_STREAM): spxn_stream.c tests/test_spxn_stream.c spxn_stream.h spxn.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxn_stream.c tests/test_spxn_stream.c -o $@
 
-$(TEST_ACCEPT): spxn.c accept_proof/accept_logic.c tests/test_accept_proof.c tests/fake_rom.c spxn.h spxn_rom.h accept_proof/accept_logic.h accept_proof/accept_probe.h tests/fake_rom.h | $(BUILD)
+$(TEST_ACCEPT): spxn.c spxn_status.c accept_proof/accept_logic.c tests/test_accept_proof.c tests/fake_rom.c spxn.h spxn_rom.h accept_proof/accept_logic.h accept_proof/accept_probe.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) -I. -DSPXN_ACCEPT_PROOF spxn.c accept_proof/accept_logic.c tests/test_accept_proof.c tests/fake_rom.c -o $@
 
-$(TEST_ACCEPT_DATA): spxn.c tests/test_accept_data_proof.c tests/fake_rom.c spxn.h spxn_rom.h accept_data_proof/accept_data_proof.h tests/fake_rom.h | $(BUILD)
+$(TEST_ACCEPT_DATA): spxn.c spxn_status.c tests/test_accept_data_proof.c tests/fake_rom.c spxn.h spxn_rom.h accept_data_proof/accept_data_proof.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) -I. -DSPXN_ACCEPT_DATA_PROOF spxn.c tests/test_accept_data_proof.c tests/fake_rom.c -o $@
 
 $(BUILD):

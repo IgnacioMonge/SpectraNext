@@ -4,6 +4,11 @@
 
 ### Added
 
+- Opt-in `SPXN_OMIT_ACCEPT` and `SPXN_OMIT_STATUS` leave `spxn_accept()`
+  and `spxn_status()` out of `driver/spxn.c`. `spxn_status()` now lives in
+  `driver/spxn_status.c`, which `spxn.c` includes by default and a consumer
+  can compile on its own where it reads the status. Without the defines the
+  build, API and behaviour are unchanged; host tests cover both options.
 - The optional MATCH module supports joining codes: `spxmatch_select()`
   takes the code CONNECT sends for a protected peer (NULL for public ones),
   `spxmatch_read()` also copies the caller's own generated code into the new

@@ -27,7 +27,7 @@ overlay rules. Firmware 1.1 and 1.2 hardware acceptance remain pending.
 | Surface | Implementation | Purpose |
 | --- | --- | --- |
 | ROM bridge | `driver/spxn_rom.asm` | Jump-table dispatch, paging, register marshalling, carry/zero, and ROM error capture |
-| TCP and DNS | `spxn.c`, `spxresolve.c` | Detect, status, resolve, connect, listen, accept, poll, send, receive, close |
+| TCP and DNS | `spxn.c`, `spxresolve.c` | Detect, status, resolve, connect, listen, accept, poll, send, receive, close (`SPXN_OMIT_STATUS`/`SPXN_OMIT_ACCEPT` drop status and accept; `spxn_status.c` builds status alone) |
 | Wi-Fi management | `spxwifi.c` | Optional scan, SSID/BSSID/RSSI, join and disconnect with legacy firmware compatibility |
 | Complete TCP writes | `spxn_stream.c` | Finish positive short sends with bounded retry on zero-byte backpressure |
 | UDP and SNTP | `spxudp.c`, `spxtime.c` | Caller-owned datagrams and validated UTC/FAT timestamps |

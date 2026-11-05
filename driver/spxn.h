@@ -64,7 +64,8 @@ struct spxn_status {
    buffers are non-NULL; send/recv counts do not exceed SPXN_MAX_IO_SIZE. */
 
 /* Read controller, Wi-Fi and IPv4 state through SPECTRANEXT op 0.
-   The address is in host order, exactly as returned by the cartridge. */
+   The address is in host order, exactly as returned by the cartridge.
+   SPXN_OMIT_STATUS leaves it out of spxn.c; link spxn_status.c instead. */
 int16_t spxn_status(struct spxn_status *out) SPXN_FASTCALL;
 
 /* Writes four big-endian IPv4 bytes, ready for spxn_connect(). */
@@ -77,7 +78,8 @@ int16_t spxn_connect(const uint8_t *ip4be, uint16_t port) SPXN_CALLEE;
 int16_t spxn_listen(uint16_t port) SPXN_FASTCALL;
 
 /* Accept one peer and make the returned fd the connected stream. Hardware
-   proof requires a distinct listener fd and accepted fd. */
+   proof requires a distinct listener fd and accepted fd. SPXN_OMIT_ACCEPT
+   leaves it out of spxn.c for consumers that only call spxn_accept_single(). */
 int16_t spxn_accept(void);
 
 /* One-client alternative: after a fresh POLLCON, consume the listener as the

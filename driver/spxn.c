@@ -90,18 +90,9 @@ int16_t spxn_detect(void)
     return spxn_rom_detect();
 }
 
-int16_t spxn_status(struct spxn_status *out) SPXN_FASTCALL
-{
-    if (spxn_detect() != 1) return SPXN_ENOTSUP;
-
-    spxn_regs.a = 0;                    /* controller status */
-    spxn_regs.de = (uint16_t)(uintptr_t)out->ip4host;
-    if (rom_failed(spxn_rom_ixcall(ROM_SPECTRANEXT))) return SPXN_EROM;
-
-    out->controller = (uint8_t)(spxn_regs.bc >> 8); /* B */
-    out->wifi = (uint8_t)spxn_regs.bc;              /* C */
-    return SPXN_OK;
-}
+#ifndef SPXN_OMIT_STATUS
+#include "spxn_status.c"
+#endif
 
 int16_t spxn_connect(const uint8_t *ip4be, uint16_t port) SPXN_CALLEE
 {
@@ -171,6 +162,7 @@ int16_t spxn_listen(uint16_t port) SPXN_FASTCALL
     return SPXN_OK;
 }
 
+#ifndef SPXN_OMIT_ACCEPT
 int16_t spxn_accept(void)
 {
     if (state != ST_LISTENING) return SPXN_EBADSTATE;
@@ -188,6 +180,7 @@ int16_t spxn_accept(void)
     return SPXN_OK;
 #endif
 }
+#endif
 
 /* One-client service: the listening bank is already the TCP stream after
    POLLCON. Transfer its ownership without ROM ACCEPT opening a second listener.

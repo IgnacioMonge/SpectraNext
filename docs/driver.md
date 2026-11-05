@@ -558,6 +558,7 @@ driver/
   spxn_rom.h      ROM entry points and the register block
   spxn_rom.asm    the only file that touches the jump table
   spxn.c          state machine, gating, rollback, port rules
+  spxn_status.c   spxn_status(), included by spxn.c unless SPXN_OMIT_STATUS
   spxresolve.c    DNS without TCP state or code
   spxn_stream.c   bounded TCP send completion
   spxudp.c        caller-owned UDP transport
@@ -772,7 +773,11 @@ authorization for that tree:
 1. Add one public product target that selects the valid Spectranext network and
    XFS composition. Internal backend variables may remain for compatibility.
 2. Link `spxn.c`, `spxresolve.c`, `spxn_stream.c`, and `spxn_rom.asm` from `SPXN_DIR`; drop
-   `esp_at.c` and UART ASM for that target.
+   `esp_at.c` and UART ASM for that target. A resident that never calls
+   `spxn_accept()` may build `spxn.c` with `-DSPXN_OMIT_ACCEPT`; one that
+   reads `spxn_status()` only on a cold path may build it with
+   `-DSPXN_OMIT_STATUS` and compile `spxn_status.c` where it is called.
+   Without the defines `spxn.c` keeps both, with the same API.
 3. Link `spxudp.c` and `spxtime.c` where the product needs the portable SNTP
    service. They use the resident `spxresolve.c`; a standalone time-only
    consumer instead links all three without the TCP state machine.
