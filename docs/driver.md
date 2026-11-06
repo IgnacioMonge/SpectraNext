@@ -605,6 +605,12 @@ prototype expresses. `spxn_rom_hlcall` and `spxn_rom_ixcall` load that
 block, call the trampoline, and write back what came out, reporting carry
 and zero as bits. IX and IY are pushed around every call: IX is SDCC's frame
 pointer under `sdcc_iy`, IY is reserved by z88dk, and the ROM promises neither.
+The shared bridges and MOUNT save IX/IY above the saved IFF word and restore
+both before `asm_z80_pop_ei` can enable interrupts. The ROM-dispatch harness
+checks the index registers at that enable boundary, with both caller IFF
+states and normal/held dispatch; checking only the final return would miss
+an IM1 window with the ROM's temporary IY. This is an ABI regression test with
+a simulated ROM, not evidence that a particular physical firmware clobbers IY.
 
 That split leaves everything else as ordinary C, which runs on the host
 against a scripted ROM: `make test` checks state gating, rollback after a

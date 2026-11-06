@@ -194,6 +194,10 @@
 
 ### Fixed
 
+- ROM HL/IX and MOUNT bridges restore caller IX/IY before restoring IFF,
+  closing the interrupt window that could expose a ROM-clobbered IY to IM1.
+  The Z80 regression checks the enable boundary, stack, flags and both caller
+  IFF states in normal and held dispatch. CODE/BSS size is unchanged.
 - Device canon rechecked against upstream on 2026-10-29. It records FuseX
   0.6–0.8 as the stable 1.2 emulator line, and FuseX 0.4 as withdrawn. The
   published `spectranext/rom` source is now a binding source. MATCH rules

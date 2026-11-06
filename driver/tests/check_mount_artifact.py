@@ -53,6 +53,14 @@ def main():
         bridge.count(call(pop_ei)) == 1,
         "HLCALL/IXCALL must restore IFF with the NMOS-safe helper",
     )
+    for entry in ("_spxn_rom_hlcall", "_spxn_rom_ixcall"):
+        offset = symbol(map_text, entry) - image_head
+        require(image[offset:offset + 7] == call(push_di) + b"\xfd\xe5\xdd\xe5",
+                entry + " must save IX/IY above the IFF word")
+    require(
+        b"\xdd\xe1\xfd\xe1" + call(pop_ei) in bridge,
+        "shared ROM bridge must restore IX/IY before enabling interrupts",
+    )
     require(
         b"\xed\x57" not in bridge, "shared ROM bridge must not capture IFF with LD A,I"
     )
@@ -88,8 +96,8 @@ def main():
     regs = symbol(map_text, "_spxn_regs")
     last_error = symbol(map_text, "_spxn_rom_last_error")
     sequence = (
-        b"\xfd\xe5\xdd\xe5"  # push iy / push ix
-        + call(push_di)
+        call(push_di)
+        + b"\xfd\xe5\xdd\xe5"  # save indices above IFF for early restoration
         + b"\xe5\xdd\xe1"  # caller HL -> IX descriptor
         + bytes((0x3A, regs & 0xFF, regs >> 8))
         + call(0x3FF9)  # PAGEIN
@@ -98,6 +106,7 @@ def main():
         + call(0x007C)
         + b"\xf1"  # preserve flags, PAGEOUT
         + b"\xf5\xc1"  # ROM AF -> BC while pop_ei consumes saved IFF
+        + b"\xdd\xe1\xfd\xe1"  # restore IX/IY before interrupts can run
         + call(pop_ei)
         + b"\xc5\xf1"
     )
@@ -109,10 +118,7 @@ def main():
         bytes((0x32, last_error & 0xFF, last_error >> 8)) in bridge,
         "MOUNT carry must update the shared ROM diagnostic byte",
     )
-    require(
-        bridge.endswith(b"\xdd\xe1\xfd\xe1\xc9"),
-        "MOUNT bridge must restore IX/IY and return",
-    )
+    require(bridge.endswith(b"\xc9"), "MOUNT bridge must return")
 
     print("ROM/mount artifact invariants hold")
     return 0

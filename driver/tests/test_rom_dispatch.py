@@ -20,7 +20,7 @@ def symbols(map_text: str) -> dict[str, int]:
     }
 
 
-def build(work: Path, held: bool) -> tuple[bytearray, dict[str, int]]:
+def build(work: Path, held: bool, enabled: bool) -> tuple[bytearray, dict[str, int]]:
     assembler = shutil.which("z88dk-z80asm")
     emulator = shutil.which("z88dk-ticks")
     if assembler is None or emulator is None:
@@ -28,7 +28,9 @@ def build(work: Path, held: bool) -> tuple[bytearray, dict[str, int]]:
     args = [assembler, "-b", "-m", "-s", f"-O{work}", "-odispatch"]
     if held:
         args.append("-DSPXN_ROM_HELD")
-    args.append(str(FIXTURE))
+    if not enabled:
+        args.append("-DSPXN_TEST_IFF_DISABLED")
+    args.extend((str(FIXTURE), str(ROOT / "spxmount_rom.asm")))
     completed = subprocess.run(
         args, cwd=ROOT, capture_output=True, text=True, check=False
     )
@@ -64,7 +66,11 @@ def build(work: Path, held: bool) -> tuple[bytearray, dict[str, int]]:
     )
     if completed.returncode:
         raise SystemExit((completed.stdout + completed.stderr).strip())
-    return bytearray(output.read_bytes()), table
+    memory = bytearray(output.read_bytes())
+    # ticks appends registers after RAM; a cycle-limit exit is not completion.
+    require(int.from_bytes(memory[0x10006:0x10008], "little") == table["dispatch_done"],
+            "fixture did not reach its completion address")
+    return memory, table
 
 
 def require(condition: bool, message: str) -> None:
@@ -72,15 +78,19 @@ def require(condition: bool, message: str) -> None:
         raise SystemExit("ROM dispatch check: " + message)
 
 
-def run(held: bool) -> None:
+def run(held: bool, enabled: bool) -> None:
     with tempfile.TemporaryDirectory(prefix="spxn-rom-dispatch-") as raw:
-        memory, table = build(Path(raw), held)
+        memory, table = build(Path(raw), held, enabled)
     require(memory[table["dispatch_status"]] == 0, "linked fixture reported failure")
+    require(memory[table["irq_restore_fault"]] == 0,
+            "interrupts were enabled before restoring caller IX/IY")
+    require(memory[table["irq_restore_checks"]] == (3 if enabled else 0) + int(held),
+            "interrupt-enable boundary was not exercised as expected")
     require(memory[table["hlcall_count"]] == 1, "HL trampoline count mismatch")
     require(memory[table["ixcall_count"]] == 1, "IX trampoline count mismatch")
-    require(memory[table["pagein_count"]] == (3 if held else 2),
+    require(memory[table["pagein_count"]] == (4 if held else 3),
             "PAGEIN count mismatch")
-    require(memory[table["pageout_count"]] == (3 if held else 2),
+    require(memory[table["pageout_count"]] == (4 if held else 3),
             "PAGEOUT count mismatch")
     require(memory[table["direct_count"]] == (2 if held else 0),
             "direct-call count mismatch")
@@ -99,12 +109,14 @@ def run(held: bool) -> None:
                 "default HL path lost HLCALL")
         require(b"\xCD\xFD\x3F" in code[ix_start:store],
                 "default IX path lost IXCALL")
-    print("ROM dispatch held=%s: PASS" % ("yes" if held else "no"))
+    print("ROM dispatch held=%s caller-IFF=%d: PASS" %
+          ("yes" if held else "no", enabled))
 
 
 def main() -> int:
-    run(False)
-    run(True)
+    for held in (False, True):
+        for enabled in (False, True):
+            run(held, enabled)
     return 0
 
 

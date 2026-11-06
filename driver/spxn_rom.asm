@@ -50,9 +50,9 @@ defc CTRLREG = $033B
 ; in; an enabled interrupt then fetches cart flash instead of the ROM ISR.
 ; Disable interrupts around the trampoline and restore the caller's IFF.
 _spxn_rom_hlcall:
+    call asm_z80_push_di
     push iy
     push ix
-    call asm_z80_push_di
 IFDEF SPXN_ROM_HELD
     ld   a, (_spxn_rom_held)
     or   a
@@ -80,9 +80,9 @@ ENDIF
 
 ; uint8_t spxn_rom_ixcall(uint16_t addr) __z88dk_fastcall   ; HL = entry
 _spxn_rom_ixcall:
+    call asm_z80_push_di
     push iy
     push ix
-    call asm_z80_push_di
     ld   (target), hl
 IFDEF SPXN_ROM_HELD
     ld   a, (_spxn_rom_held)
@@ -131,6 +131,10 @@ store:
     ld   (_spxn_regs), a
     push af
     pop  bc                 ; B=ROM A, C=ROM F
+    ; Saved indices are above the IFF word. Restore them while still DI:
+    ; pop_ei can admit IM1 immediately on return, and IM1 needs caller IY.
+    pop  ix
+    pop  iy
     call asm_z80_pop_ei
     push bc
     pop  af                 ; ROM flags for the tests below
@@ -147,8 +151,6 @@ no_carry:
 no_zero:
     ld   h, 0
 
-    pop  ix
-    pop  iy
     ret
 
 ; uint8_t spxn_rom_error(void)

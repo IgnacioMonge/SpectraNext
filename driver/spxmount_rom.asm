@@ -20,9 +20,9 @@ defc ROM_MOUNT = $3EA8
 ; uint8_t spxmount_rom_mount(const struct spxmount_spec *spec) fastcall
 ; HL = descriptor, _spxn_regs.a = slot. Returns ROM_CARRY/ROM_ZERO bits.
 _spxmount_rom_mount:
+    call asm_z80_push_di
     push iy
     push ix
-    call asm_z80_push_di
 
     push hl
     pop  ix
@@ -36,6 +36,9 @@ _spxmount_rom_mount:
 
     push af
     pop  bc                 ; B=ROM A, C=ROM F
+    ; IM1 may run as soon as pop_ei returns; its IY must already be restored.
+    pop  ix
+    pop  iy
     call asm_z80_pop_ei
     push bc
     pop  af
@@ -52,6 +55,4 @@ no_carry:
 no_zero:
     ld   h, 0
 
-    pop  ix
-    pop  iy
     ret

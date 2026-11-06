@@ -10,6 +10,9 @@ ORG $0000
 
 PUBLIC dispatch_boot
 PUBLIC dispatch_done
+PUBLIC asm_z80_push_di
+PUBLIC asm_z80_pop_ei
+EXTERN _spxmount_rom_mount
 
     defs PAGEOUT - ASMPC
 mock_pageout:
@@ -35,6 +38,8 @@ dispatch_boot:
     call dispatch_paged_hl
     jp   nz, dispatch_fail
     call dispatch_paged_ix
+    jp   nz, dispatch_fail
+    call dispatch_mount
     jp   nz, dispatch_fail
 
 IFDEF SPXN_ROM_HELD
@@ -85,12 +90,12 @@ dispatch_paged_hl:
     ld   ix, $1357
     ld   iy, $2468
     ld   (sp_before), sp
-    ei
+    call set_caller_iff
     ld   hl, $3E00
     call _spxn_rom_hlcall
     ld   (result_hl), hl
     ld   (sp_after), sp
-    call check_iff_enabled
+    call check_caller_iff
     ret  nz
     call check_paged_common
     ret  nz
@@ -160,12 +165,12 @@ dispatch_paged_ix:
     ld   ix, $1357
     ld   iy, $2468
     ld   (sp_before), sp
-    di
+    call set_caller_iff
     ld   hl, $3E27
     call _spxn_rom_ixcall
     ld   (result_hl), hl
     ld   (sp_after), sp
-    call check_iff_disabled
+    call check_caller_iff
     ret  nz
     call check_paged_common
     ret  nz
@@ -218,6 +223,45 @@ dispatch_paged_ix_fail:
     ld   a, 1
     ret
 
+; MOUNT uses IX for its descriptor and a separate PAGEIN/raw-call/PAGEOUT
+; bridge. Its ROM result deliberately has both carry and zero set.
+dispatch_mount:
+    ld   ix, $1357
+    ld   iy, $2468
+    ld   a, 2
+    ld   (_spxn_regs), a
+    ld   (sp_before), sp
+    call set_caller_iff
+    ld   hl, $4567
+    call _spxmount_rom_mount
+    ld   (result_hl), hl
+    ld   (sp_after), sp
+    call check_caller_iff
+    ret  nz
+    call check_paged_common
+    ret  nz
+    ld   hl, (result_hl)
+    ld   a, h
+    or   a
+    jr   nz, dispatch_mount_fail
+    ld   a, l
+    cp   3
+    jr   nz, dispatch_mount_fail
+    ld   a, (_spxn_rom_last_error)
+    cp   $E2
+    jr   nz, dispatch_mount_fail
+    ld   hl, (seen_mount_ix)
+    ld   de, $4567
+    or   a
+    sbc  hl, de
+    jr   nz, dispatch_mount_fail
+    ld   a, (seen_mount_slot)
+    cp   2
+    ret
+dispatch_mount_fail:
+    ld   a, 1
+    ret
+
 IFDEF SPXN_ROM_HELD
 dispatch_held_hl:
     ld   ix, $1357
@@ -239,10 +283,10 @@ dispatch_held_hl:
     cp   1
     jr   nz, dispatch_held_hl_fail
     ld   a, (pagein_count)
-    cp   3
+    cp   4
     jr   nz, dispatch_held_hl_fail
     ld   a, (pageout_count)
-    cp   2
+    cp   3
     jr   nz, dispatch_held_hl_fail
     ld   a, (direct_count)
     cp   1
@@ -273,10 +317,10 @@ dispatch_held_ix:
     cp   2
     jr   nz, dispatch_held_ix_fail
     ld   a, (pagein_count)
-    cp   3
+    cp   4
     jr   nz, dispatch_held_ix_fail
     ld   a, (pageout_count)
-    cp   2
+    cp   3
     jr   nz, dispatch_held_ix_fail
     ld   a, (direct_count)
     cp   2
@@ -350,6 +394,20 @@ check_common_fail:
     ld   a, 1
     ret
 
+set_caller_iff:
+IFDEF SPXN_TEST_IFF_DISABLED
+    di
+ELSE
+    ei
+ENDIF
+    ret
+
+IFDEF SPXN_TEST_IFF_DISABLED
+    defc check_caller_iff = check_iff_disabled
+ELSE
+    defc check_caller_iff = check_iff_enabled
+ENDIF
+
 check_iff_enabled:
     ld   a, i
     jp   pe, check_iff_enabled_ok
@@ -403,6 +461,19 @@ mock_ix_mapped:
     ld   de, $D4E5
     ld   hl, $F607
     jp   mock_rom_return
+
+mock_mount_entry:
+    ld   (seen_mount_ix), ix
+    ld   (seen_mount_slot), a
+    ; PAGEIN shares bytes with HLCALL, so its one-byte fixture RET cannot
+    ; count entry. Account for the raw MOUNT mapping here instead.
+    call mock_pagein_mark
+    ld   ix, $AAAA
+    ld   iy, $BBBB
+    xor  a
+    ld   a, $E2
+    scf
+    ret
 
 ; The trampoline flag lets the common return emulate PAGEOUT without changing
 ; the ROM's A/F result.  Direct held calls return straight to the bridge.
@@ -459,6 +530,8 @@ mock_pagein_mark:
     jp   mock_hl_entry
     defs $3E27 - ASMPC
     jp   mock_ix_entry
+    defs $3EA8 - ASMPC
+    jp   mock_mount_entry
     defs PAGEIN - ASMPC
     ret
     jp   mock_hlcall
@@ -500,14 +573,50 @@ asm_z80_pop_ei:
     ex   (sp), hl
     pop  af
     jr   nc, dispatch_pop_disabled
+    call check_irq_registers
     ei
     ret
 dispatch_pop_disabled:
     di
     ret
 
+; Observe the exact enable boundary, not merely the values on public return.
+; An IM1 handler may use IY as soon as EI's delay expires. Preserve the
+; helper's AF/BC/DE/HL contract while checking both caller index registers.
+check_irq_registers:
+    push af
+    push hl
+    ld   a, (irq_restore_checks)
+    inc  a
+    ld   (irq_restore_checks), a
+    push ix
+    pop  hl
+    ld   a, h
+    cp   $13
+    jr   nz, irq_register_fault
+    ld   a, l
+    cp   $57
+    jr   nz, irq_register_fault
+    push iy
+    pop  hl
+    ld   a, h
+    cp   $24
+    jr   nz, irq_register_fault
+    ld   a, l
+    cp   $68
+    jr   z, irq_registers_done
+irq_register_fault:
+    ld   a, 1
+    ld   (irq_restore_fault), a
+irq_registers_done:
+    pop  hl
+    pop  af
+    ret
+
     defs $7500 - ASMPC
 dispatch_status: defb 0
+irq_restore_fault: defb 0
+irq_restore_checks: defb 0
 trampoline:     defb 0
 cart_mapped:    defb 0
 hlcall_count:   defb 0
@@ -517,6 +626,8 @@ pageout_count:  defb 0
 direct_count:   defb 0
 seen_hl:        defw 0
 seen_ix:        defw 0
+seen_mount_ix:  defw 0
+seen_mount_slot: defb 0
 sp_before:      defw 0
 sp_after:       defw 0
 result_hl:      defw 0
