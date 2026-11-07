@@ -48,7 +48,18 @@ struct spxmatch_snapshot {
    $3F00..$3FFF), so the caller must hold the cartridge mapped: a
    SPXN_ROM_HELD burst with spxn_rom_held set, interrupts disabled. Pointers
    lie outside Page B ($2000..$2FFF). The module keeps no state; one mailbox
-   command is outstanding at a time. */
+   command is outstanding at a time. spxmatch.c needs a SPXN_ROM_HELD build
+   of spxn_rom.asm to link; with spxn_rom_held clear its reads return
+   SPXN_EROM (spxmatch_socket_index: SPXN_EBADSTATE) without touching memory.
+
+   Mailbox exclusion (default channel 0; SPXMATCH_CHANNEL1 avoids it):
+   requests return without waiting, and the controller's channel-0
+   mailbox has no busy check. While spxmatch_status() reports
+   SPXMATCH_BUSY, issue no other controller call: no SPECTRANEXT ($3EF0)
+   operation (spxn_status, spxinfo, spxwifi, spxengine), no spxn_resolve()
+   (GETHOSTBYNAME is controller op 5) and no XFS file read (op 8). Such a call
+   returns when the match command completes, takes its reply as its own, and
+   the controller then overwrites that reply. */
 
 /* From the driver's CLOSED state (else SPXN_EBADSTATE before any ROM call),
    resolve service_host (such as "demoapp1@match.spx") into ip4be, then open

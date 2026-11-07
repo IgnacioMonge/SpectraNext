@@ -683,6 +683,22 @@ xfs_close_fail:
     ld hl, $00FF
     ret
 
+; XFS UNLINK, MKDIR and RENAME never store their mount slot (page 0B
+; $27DA/$2803/$2902): they act on the mount of the previous XFS call, which
+; may be another slot. OPENDIR on the same path stores the slot before its
+; command and writes no caller buffer; close the directory if it opened.
+; Preserves HL (the path).
+xfs_prime_mount:
+    push hl
+    ld (_spxn_regs + 5), hl
+    ld hl, ROM_OPENDIR
+    call _spxn_rom_ixcall
+    bit 0, l                      ; Z = OPENDIR succeeded; LD keeps it
+    ld hl, ROM_CLOSEDIR
+    call z, _spxn_rom_hlcall      ; A = the directory it opened
+    pop hl
+    ret
+
 ; void esx_funlink(const char *path) __z88dk_fastcall
 _esx_funlink:
     push hl
@@ -696,6 +712,7 @@ _esx_funlink:
 xfs_unlink_no_previous:
     pop hl
     call xfs_select_slot0
+    call xfs_prime_mount
     ld (_spxn_regs + 5), hl
     call _spxn_rom_error_clear
     ld hl, ROM_UNLINK
@@ -725,6 +742,7 @@ _esx_frename:
 xfs_rename_no_previous:
     pop hl
     call xfs_select_slot0
+    call xfs_prime_mount
     ld (_spxn_regs + 5), hl
     ld hl, (_esx_buf)
     ld (_spxn_regs + 3), hl
@@ -737,6 +755,7 @@ xfs_rename_no_previous:
 ; Output: esx_result = 1 on success, 0 on error.
 _esx_mkdir:
     call xfs_select_slot0
+    call xfs_prime_mount
     ld (_spxn_regs + 5), hl
     call _spxn_rom_error_clear
     ld hl, ROM_MKDIR

@@ -13,11 +13,13 @@
 #include "../spxinfo.h"
 #include "../spxwifi.h"
 #include "../spxtls.h"
+#include "../spxssh.h"
+#include "../spxload.h"
 #include "../spxengine.h"
 #include "../spxmatch.h"
 
-#if SPXN_API_VERSION_MAJOR != 0u || SPXN_API_VERSION_MINOR != 12u || \
-    SPXN_API_VERSION_PATCH != 0u || SPXN_API_VERSION != 0x000C00UL
+#if SPXN_API_VERSION_MAJOR != 0u || SPXN_API_VERSION_MINOR != 13u || \
+    SPXN_API_VERSION_PATCH != 0u || SPXN_API_VERSION != 0x000D00UL
 #error unexpected public API version
 #endif
 
@@ -58,6 +60,15 @@ int main(void)
     result = (int16_t)(result + spxwifi_connect(&credentials));
     result = (int16_t)(result + spxwifi_disconnect());
     result = (int16_t)(result + spxtls_connect("example.com"));
+    result = (int16_t)(result + spxtls_connect_port("example.com", 8883u));
+    result = (int16_t)(result + spxssh_connect("user@example.com", 2220u));
+    {
+        uint32_t loaded;
+        char uri[SPXMOUNT_URI_MAX];
+        result = (int16_t)(result + spxload_pages("/A", 0u, 0xC0u, 0u, 1u,
+                                                  &loaded));
+        result = (int16_t)(result + spxmount_info(0u, uri));
+    }
     result = (int16_t)(result + spxengine_call("0:input.json", "output.bin",
                                               "jsonpath $.answer"));
     result = (int16_t)(result + spxf_rmdir(empty));

@@ -41,10 +41,18 @@ Relevant `include/errno.inc` values are `$02` `ENOENT`, `$0B` `EEXIST`, `$15`
 are Spectranet ROM values, not the host C library's errno numbers. A diagnostic
 must snapshot the byte from the call being diagnosed; an older carry byte is
 not evidence about a later call. On firmware `0.9-6fc153a3`, `UNLINK` of a
-missing `/`-absolute path returns `EIO` `$03`, not `ENOENT` `$02`; `OPEN` of
-that same missing path is still `ENOENT`. A flash-backed existing path also
-rejects `UNLINK` with `EIO`. `spxf_replace_atomic()` treats both `ENOENT` and
-`EIO` from its initial `UNLINK` as “temp absent”.
+missing `/`-absolute path returns carry with `$03`, not `ENOENT` `$02`; `OPEN`
+of that same missing path is still `ENOENT`. A flash-backed existing path also
+rejects `UNLINK` with `$03`. That byte was recorded as `EIO`. In
+`1.4-5217bab9` a failed `UNLINK`, `MKDIR`, `RMDIR`, `RENAME`, `CHMOD`, `CHDIR`
+or `GETCWD` leaves through page `$0B` `$20BE`, which reloads the caller's
+page-A number into `A` instead of an errno; page 3 is in page A after reset,
+so the `$03` observed on `0.9-6fc153a3` is consistent with that mechanism,
+although that build was not disassembled. Decide those seven calls by carry
+alone. `OPEN`, `READ`, `WRITE`, `STAT` and
+`MOUNT` translate a real errno. `spxf_replace_atomic()` treats any carry from
+its initial `UNLINK` as “temp absent” and lets the following `OPEN` report the
+real error.
 
 | Call | Addr | In | Out (carry clear) |
 | --- | --- | --- | --- |
@@ -119,7 +127,9 @@ O_RDWR    0x0003    O_ACCMODE 0x0003    O_EXCL   0x0400
 
 `O_CREAT` / `O_TRUNC` / `O_EXCL` therefore travel intact in `DE`. Do not use
 `O_EXCL` to distinguish new from existing paths: the physical RP2350 XFS
-accepted an exclusive create on an existing path on 2026-08-25.
+accepted an exclusive create on an existing path on 2026-08-25. The
+`1.4-5217bab9` RP2350 `OPEN` (`0x1004BA92`–`0x1004BB24`) ignores `O_EXCL`,
+and `O_TRUNC` alone also creates: `$0202` behaves as `$0302`.
 
 The compatibility seam exposes `esx_freplace`. It scans the parent directory
 for the basename, rather than probing a missing child with `OPEN`. If present,
@@ -168,7 +178,10 @@ portable wrapper therefore takes caller-owned raw scratch instead of hiding a
 small resident buffer: `SPXF_STAT_RAW_SIZE` leaves the prefix plus 255 bytes
 and NUL for one maximum string. The wrapper clears and decodes only the fixed
 prefix. The ROM call has no capacity argument and the exact maximum written by
-its variable string area is not bound by the available primary sources.
+its variable string area is not bound by the available primary sources. In
+`1.4-5217bab9` the XFS module writes exactly 32 bytes (page `$0B` `$27BA`,
+`ld bc,$0020`), but the TNFS module writes the reply length minus 5, which the
+server controls (page `$03` `$25CA`), so no fixed bound covers every mount.
 `spxf_stat()` is therefore absent from the default target API/build and exists
 only when `SPXF_ENABLE_STAT` is defined for the bounded target canary. Do not
 enable it in a production consumer until that canary proves the 278-byte region
@@ -205,7 +218,17 @@ see `status.md`.
   does not prove that a subsequent write updates flash in place.
 - Paths carry no `0:` prefix, but the ROM path parser still accepts an
   optional `n:` prefix and falls back to the current slot `$3F6F`.
-  `%fs n` selects a slot, it does not mount.
+  `%fs n` selects a slot, it does not mount. The dispatcher trims trailing
+  spaces backwards without a lower bound (`$0E7C` in `1.4-5217bab9`), and
+  `RENAME` does not prefix-parse its destination. `spxf_*` path calls
+  therefore reject an empty path or one ending in a space, and `spxf_rename()`
+  rejects an `N:` destination, with `SPXN_EINVAL`.
+- XFS `UNLINK`, `MKDIR`, `RMDIR` and `RENAME` never store their mount slot
+  (page `$0B` `$27DA`/`$2803`/`$282C`/`$2902` in `1.4-5217bab9`), so they act
+  on the mount of the previous XFS-module call, which may be an HTTP(S) or
+  SFTP slot. The driver, `spxf_replace_atomic()` and the compatibility adapter
+  first run `OPENDIR` on the same path (`RENAME`: its source), plus `CLOSEDIR`
+  if that opened, which stores the slot without writing a caller buffer.
 - A lookup against an unmounted slot fails before it reaches the
   filesystem driver: the path dispatcher reads `($3F97 + slot)` and
   returns carry with `A = $23` (`Filesystem not mounted`) when it is
@@ -222,6 +245,8 @@ see `status.md`.
 - `spxf_read` / `spxf_write` accept at most 32767 bytes per call because their
   public signed result must represent every successful byte count. Larger
   requests, NULL pointers and ROM over-counts fail before unsafe arithmetic.
+  `spxf_read` returns 0 at end of file (carry with `A = $21`) and for a `max`
+  of 0 without calling the ROM.
 - Foreground only. Not from an ISR, not from NMI.
 
 ## Ours
@@ -402,11 +427,38 @@ in IX, while `IXCALL` itself consumes IX as the entry address. The separately
 linked `spxmount_rom.asm` therefore uses `PAGEIN`, calls raw `MOUNT`, preserves
 carry/zero and caller IFF, then calls `PAGEOUT`. It adds no bytes unless
 `spxmount.c` is linked.
-Carry becomes `SPXN_EROM`; zero without carry means an unknown protocol and
+Carry with `A = $2B` (no module claims the protocol) becomes `SPXN_ENOTSUP`,
+carry with `A = $2A` (slot already in use) becomes `SPXMOUNT_EBUSY` (-13), and
+any other carry `SPXN_EROM`; in `1.4-5217bab9` both bytes come from the core
+dispatcher (`$0DF6`–`$0E3C`). Zero without carry means an unknown protocol and
 becomes `SPXN_ENOTSUP`. Mounting never changes the current slot implicitly.
 
+`spxmount_info(slot, uri128)` copies the NUL-terminated URI of a slot mounted
+by the XFS module (`xfs://`, `http(s)://`, `sftp://`) into a 128-byte buffer
+in Spectrum RAM outside Page B, through `MODULECALL` with `H` = `$3D` and
+`L` = `$FF` (page `$0B` `$2050`, `1.4-5217bab9`). Use it, for example, to
+check that slot 0 is `xfs://ram/` before writing or to find the launch mount.
+Slots of other modules and empty slots return `SPXN_EROM`. `MODULECALL`
+manages the cartridge mapping itself, so do not call it inside a
+`SPXN_ROM_HELD` burst.
+
+`spxload.c` is an optional bulk loader. `spxload_pages(path, offset, page,
+page_offset, length, &loaded)` uses SPECTRANEXT operation 8 to copy up to
+`length` bytes of a file, from `offset`, straight into cartridge SRAM from
+`page_offset` in `page` on through the following pages, at most to the end of
+`$DF`; pages `$C0`–`$DF` are accepted. There is no VFS handle and no Z80 copy;
+`loaded` receives the count, short at end of file. `path` is an absolute
+(`/...`) path of under 128 bytes on the controller's local RAM XFS
+(`xfs://ram/`); operation 8 never reads HTTP(S) or TNFS mounts. The
+controller does not check page ownership, so the caller must own every page
+the span touches (`RESERVEPAGE`). The call blocks with interrupts disabled
+until the controller finishes and uses the channel-0 mailbox, so the
+[`spxmatch` exclusion](driver.md) applies. It is not yet hardware-proven.
+
 Controller engine calls read their input through an explicit `N:path` mount
-prefix but always create their output in RAM XFS. The output argument therefore
+prefix, or from the current `$3F6F` slot when the input has no prefix
+(`1.4-5217bab9`; the `rm` engine accepts only that form), but always create
+their output in RAM XFS. The output argument therefore
 has no mount prefix and is independent of the current `$3F6F` slot. Select slot
 0 before opening that result through `spxf`; engine output is temporary until a
 caller explicitly commits it.
@@ -448,7 +500,8 @@ It first proves both committed preconditions survived, calls public `RENAME`
 with the existing destination, and requires the source to be absent and the
 destination to contain exactly `NEW`. The phase record is already flash-backed,
 so the proof overwrites it in place to `RENAMED` and re-reads it; it does not
-issue a second `CHMOD` commit (`EIO` `$03` on an existing flash path).
+issue a second `CHMOD` commit, which fails with carry on an existing flash path
+(observed `A = $03`, which is not an errno; see [Calls](#calls)).
 Power-cycle and run it a third time; `DURABLE PASS 3/3` plus `PASS OBSERVED`
 requires those exact postconditions to survive. The proof deliberately leaves
 both the success evidence and any failure state untouched.

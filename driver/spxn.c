@@ -55,20 +55,23 @@ static void rom_close(uint8_t fd)
     (void)spxn_rom_hlcall(ROM_CLOSE);
 }
 
-/* SOCKET(SOCK_STREAM). Returns 0 on success and leaves the fd in *fd. */
-static int16_t rom_socket(uint8_t *fd)
+/* SOCKET(SOCK_STREAM). Returns 0 on success and leaves the fd in *fd.
+   selector 0 is a plain stream; $FFF0/$FFF1 (D = $FF) select the TLS/SSH
+   backend on any port. Never leave a stale $FFxx from an earlier call. */
+static int16_t rom_socket(uint8_t *fd, uint16_t selector)
 {
     spxn_regs.bc = SOCK_STREAM;          /* C = type */
-    spxn_regs.de = 0u;                   /* D = $FF would make E a backend selector */
+    spxn_regs.de = selector;
     if (rom_failed(spxn_rom_hlcall(ROM_SOCKET))) return SPXN_EROM;
     *fd = spxn_regs.a;
     return SPXN_OK;
 }
 
-static int16_t connect_stream(const uint8_t *ip4be, uint16_t port)
+static int16_t connect_stream(const uint8_t *ip4be, uint16_t port,
+                              uint16_t selector)
 {
     uint8_t fd;
-    int16_t err = rom_socket(&fd);
+    int16_t err = rom_socket(&fd, selector);
 
     if (err != SPXN_OK) return err;
 
@@ -102,7 +105,7 @@ int16_t spxn_connect(const uint8_t *ip4be, uint16_t port) SPXN_CALLEE
        neither is the raw byte stream this call promises. */
     if (port == 22u || port == 443u) return SPXN_EPORT;
 
-    return connect_stream(ip4be, port);
+    return connect_stream(ip4be, port, 0u);
 }
 
 int16_t spxn_internal_require_closed(void)
@@ -110,13 +113,14 @@ int16_t spxn_internal_require_closed(void)
     return state == ST_CLOSED ? SPXN_OK : SPXN_EBADSTATE;
 }
 
-int16_t spxn_internal_connect_tls_ip(const uint8_t *ip4be) SPXN_FASTCALL
+int16_t spxn_internal_connect_offload(const uint8_t *ip4be, uint16_t port,
+                                      uint16_t selector) SPXN_CALLEE
 {
     if (state != ST_CLOSED) return SPXN_EBADSTATE;
 
-    /* spxtls_connect() has just completed the Spectranext-only resolver
-       call. Port 443 is the controller's explicit TLS client offload. */
-    return connect_stream(ip4be, 443u);
+    /* The caller has just resolved the hostname: the controller takes the
+       TLS SNI name / SSH user and host from its DNS cache by address. */
+    return connect_stream(ip4be, port, selector);
 }
 
 /* spxmatch opens the socket in its overlay; only the adoption is resident.
@@ -140,7 +144,7 @@ int16_t spxn_listen(uint16_t port) SPXN_FASTCALL
     if (state != ST_CLOSED) return SPXN_EBADSTATE;
     if (spxn_detect() != 1) return SPXN_ENOTSUP;
 
-    err = rom_socket(&fd);
+    err = rom_socket(&fd, 0u);
     if (err != SPXN_OK) return err;
 
     spxn_regs.a = fd;
@@ -227,6 +231,10 @@ int16_t spxn_poll(void)
 int16_t spxn_send(const void *buf, uint16_t len) SPXN_CALLEE
 {
     if (state < ST_CONNECTED) return SPXN_EBADSTATE;
+    /* The firmware queues the TX copy and reports $0800 free at once, so a
+       back-to-back 2047-byte SEND can overwrite unsent bytes. 1 KiB per
+       call leaves the worker milliseconds instead of ~0.1 ms. */
+    if (len > SPXN_SEND_MAX) len = SPXN_SEND_MAX;
 
     spxn_regs.a = conn_fd;
     spxn_regs.de = (uint16_t)(uintptr_t)buf;
@@ -241,6 +249,9 @@ int16_t spxn_send(const void *buf, uint16_t len) SPXN_CALLEE
 int16_t spxn_recv(void *buf, uint16_t max) SPXN_CALLEE
 {
     if (state < ST_CONNECTED) return SPXN_EBADSTATE;
+    /* ROM RECV has no zero-length check: BC=0 reaches LDIR and copies
+       64 KiB. Keep the poll grant for the next real read. */
+    if (max == 0u) return 0;
     /* RECV blocks until data arrives, so it is only safe once poll has
        said there is some. */
     if (!poll_in) return SPXN_EPOLLIN;
@@ -257,11 +268,13 @@ int16_t spxn_recv(void *buf, uint16_t max) SPXN_CALLEE
 
 void spxn_close(void)
 {
-    if (state >= ST_CONNECTED) rom_close(conn_fd);
+    /* Listener first: closing any socket re-listens a deferred ($40)
+       listener on the freed bank, which would only be closed again. */
     if (have_listen) {
         rom_close(listen_fd);
         have_listen = 0;
     }
+    if (state >= ST_CONNECTED) rom_close(conn_fd);
     poll_in = 0;
     state = ST_CLOSED;
 }

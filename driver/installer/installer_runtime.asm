@@ -90,6 +90,28 @@ IFNDEF INSTALL_FORCE_INSTALL
     defc INSTALL_FORCE_INSTALL = 0
 ENDIF
 
+; Controller fetch: firmware 1.4 only, off until a hardware proof. The
+; controller copies the package (cp) and loads it page by page (operation 8);
+; no Z80 network READ is made.
+IFNDEF INSTALL_CONTROLLER_FETCH
+    defc INSTALL_CONTROLLER_FETCH = 0
+ENDIF
+defc SPECTRANEXT = $3EF0        ; IXCALL, controller operation in A
+defc CONTROLLER_ENGINE = 6
+defc CONTROLLER_LOAD = 8
+; Operation 8 request: path[128], offset s32, page, page offset u16 (left 0),
+; length u32. Built in the output window, which stage P does not use.
+defc LOAD_REQUEST = OUT_BASE
+defc LOAD_OFFSET = LOAD_REQUEST + $80
+defc LOAD_PAGE = LOAD_REQUEST + $84
+defc LOAD_LENGTH = LOAD_REQUEST + $87
+defc LOAD_REQUEST_SIZE = $8B
+IF INSTALL_CONTROLLER_FETCH
+    defc FETCH_CHUNK = SRAM_PAGE_SIZE
+ELSE
+    defc FETCH_CHUNK = IO_CHUNK
+ENDIF
+
 IFNDEF PROGRESS_X
     defc PROGRESS_X = 12
 ENDIF
@@ -256,6 +278,95 @@ installer_rom_return_enabled:
     ei
     ret
 
+IF INSTALL_CONTROLLER_FETCH
+; Reserve the pages, let the controller copy the package from the current
+; mount (a prefix-less cp input) into its private RAM XFS, load the copy one
+; page per operation 8, then remove it whether or not that worked. Controller
+; failures read as EIO: their own bytes would collide with $FE, $FD and $01.
+fetch_package:
+IFDEF INSTALL_SOURCE_SLOT
+    ld a,INSTALL_SOURCE_SLOT
+    call select_slot
+    ret c
+ENDIF
+    call sram_reserve
+    ret c
+    ld hl,INSTALL_PACKAGE_PATH
+    ld de,controller_package
+    ld bc,engine_cp
+    call controller_engine
+    call nc,controller_load
+    push af
+    ld hl,controller_package
+    ld de,controller_package    ; rm reads no output
+    ld bc,engine_rm
+    call controller_engine
+    pop hl
+    ret c                       ; the copy could not be removed
+    push hl
+    pop af
+    ret c
+    jr staged_crc
+
+; HL = input, DE = output, BC = engine name.
+controller_engine:
+    ld a,CONTROLLER_ENGINE
+; A = controller operation.
+controller_call:
+    ld ix,SPECTRANEXT
+    call IXCALL
+    ret nc
+    ld a,XFS_EIO
+    ret
+
+; One operation 8 per reserved page: package offset sram_pos into page
+; sram_pages[fetch_pages], since fetch_progress counts the pages loaded.
+controller_load:
+    ld hl,LOAD_REQUEST
+    ld de,LOAD_REQUEST+1
+    ld bc,LOAD_REQUEST_SIZE-1
+    ld (hl),0
+    ldir
+    ld hl,controller_package
+    ld de,LOAD_REQUEST
+    ld bc,engine_cp-controller_package
+    ldir
+    ld hl,0
+    call sram_seek
+controller_load_loop:
+    call fetch_request          ; one page or the rest; Z when done
+    ret z
+    ld (LOAD_LENGTH),hl
+    ld (requested),hl
+    ld hl,(sram_pos)
+    ld (LOAD_OFFSET),hl
+    ld a,(sram_pos+2)
+    ld (LOAD_OFFSET+2),a
+    ld a,(fetch_pages)
+    ld e,a
+    ld d,0
+    ld hl,sram_pages
+    add hl,de
+    ld a,(hl)
+    ld (LOAD_PAGE),a
+    ld hl,LOAD_REQUEST
+    ld a,CONTROLLER_LOAD
+    call controller_call
+    ret c
+    ld a,d
+    or e
+    jp nz,io_error
+    ld bc,(requested)
+    sbc hl,bc
+    jp nz,io_error              ; short: the copy is truncated
+    call sram_skip
+    call fetch_progress
+    jr controller_load_loop
+
+controller_package: defm "/SPXI.PKG", 0
+engine_cp:          defm "cp", 0
+engine_rm:          defm "rm", 0
+ELSE
 ; Open the remote package, reserve its SRAM pages, read it whole into them
 ; through the bounce buffer, then close it. The network is never used again,
 ; and no XFS call happens before the CRC and every structural check have
@@ -306,28 +417,24 @@ fetch_loop:
 fetch_done:
     call close_source_checked
     ret c
-    ; Take the CRC from what SRAM hands back, not from the bounce buffer, so a
-    ; page that did not keep its bytes fails here, before any XFS call.
+ENDIF
+; Take the CRC from what SRAM hands back, not from the bounce buffer, so a
+; page that did not keep its bytes fails here, before any XFS call. Each page
+; is mapped once and checked in place. sram_crc cannot fail: the package ends
+; exactly at INSTALL_PACKAGE_SIZE.
+staged_crc:
     ld hl,0
     call sram_seek
     ld hl,$FFFF
     ld (package_crc),hl
-staged_crc_loop:
-    call fetch_request
-    jr z,staged_crc_done
-    ld b,h
-    ld c,l
-    push bc
-    ld hl,OUT_BASE
-    call sram_read
-    pop bc
-    ret c
-    ld hl,OUT_BASE
-    ld de,(package_crc)
-    call crc16_ccitt_continue
-    ld (package_crc),de
-    jr staged_crc_loop
-staged_crc_done:
+IF INSTALL_PACKAGE_SIZE > $F000
+    ld bc,$F000
+    call sram_crc
+    ld bc,INSTALL_PACKAGE_SIZE - $F000
+ELSE
+    ld bc,INSTALL_PACKAGE_SIZE
+ENDIF
+    call sram_crc
     ld hl,INSTALL_PACKAGE_CRC
     ld de,(package_crc)
     or a
@@ -337,7 +444,7 @@ staged_crc_done:
     scf
     ret
 
-; HL = min(INSTALL_PACKAGE_SIZE - sram_pos, IO_CHUNK). Z when nothing remains.
+; HL = min(INSTALL_PACKAGE_SIZE - sram_pos, FETCH_CHUNK). Z when nothing remains.
 fetch_request:
     ld hl,INSTALL_PACKAGE_SIZE & $FFFF
     ld de,(sram_pos)
@@ -352,10 +459,10 @@ fetch_request:
     or l
     ret z
     ld a,h
-    cp IO_CHUNK/256
+    cp FETCH_CHUNK/256
     ret c
 fetch_request_full:
-    ld hl,IO_CHUNK
+    ld hl,FETCH_CHUNK
     ld a,h
     or a
     ret

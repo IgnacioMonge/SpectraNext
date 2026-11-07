@@ -48,15 +48,15 @@ One jump-table slot. Operation in `A`. Carry set is error.
 | 2 | Scanned AP | `C` = index, `DE` = buffer ≥ 71 on current firmware | SSID[64], BSSID[6], signed RSSI at offset 70 |
 | 3 | Connect AP | `HL` = SSID, `DE` = password, `BC` = six-byte BSSID or 0 on current firmware | — |
 | 4 | Disconnect | — | — |
-| 5 | DNS | `HL` = hostname, `DE` → 4 bytes | IPv4 **host** order at `(DE)` |
-| 6 | Engine call (JSONPath) | `HL` = input path with mount prefix (`N:path`), `DE` = output path on RAM XFS, `BC` = argv operation string, space-separated; all NUL-terminated | — |
+| 5 | DNS | `HL` = hostname, `DE` → 4 bytes | IPv4 **host** order at `(DE)`, except `1.4-5217bab9` (below) |
+| 6 | Engine call (JSONPath) | `HL` = input path with mount prefix (`N:path`), or without one for the current slot (`1.4-5217bab9`), `DE` = output path on RAM XFS, `BC` = argv operation string, space-separated; all NUL-terminated | — |
 | 7 | Controller text/message | `HL` = buffer ≥ 128 | 128-byte NUL text at `(HL)`; 1.1 returns pending flag in `A` |
 | 8 | XFS range to cartridge RAM | `HL` = packed 139-byte request | actual count in `DEHL` |
 | 9 | Settings read | `HL` = buffer, `BC` = capacity | 16-byte payload; length in `BC` |
 | 10 | Settings write | `HL` = payload, `BC` = length | protected settings update; not a normal backend operation |
 | 11 | Diagnostics | `HL` = 10-byte output | bootloader version, policy, lock reason, safety support |
 | 12 | Upgrade | — | may initiate an upgrade; not a capability probe |
-| 15 | Firmware version (1.0+) | `HL` = buffer ≥ 32 | NUL build version, e.g. `1.1-88b77c01` |
+| 15 | Firmware version (1.0+) | `HL` = buffer ≥ 32 | NUL build version, e.g. `1.1-88b77c01`. OTA `1.4-5217bab9` returns `1.4-82a28c20`, the controller-page tag, not the OTA tag |
 
 The former `cp 0` … `cp 7` description was specific to the old 0.8 image.
 SDK 0.1.3 exposes operations 8–12 and 15 too. IDs 13/14 appear in the current
@@ -80,17 +80,20 @@ RAM layer, and reads the result back through the VFS (`storage.md`).
 
 Errors come back as carry set with a negative `int8_t` in `A`: `-1`
 unknown engine, `-2` I/O, `-3` JSON parse, `-4` JSONPath, `-5`
-non-scalar match, `-6` bad argv.
+non-scalar match, `-6` bad argv. For the `cp`, `rm` and `lz4` engines of
+`1.4-5217bab9`, `-3` means bad arguments, not a JSON parse error.
 
 The ROM copies the three arguments into the controller mailbox before
 issuing the command, which caps them: 128 bytes from `HL`, 128 from
 `DE`, 256 from `BC`.
 
 `driver/spxengine.c` exposes this as the optional zero-copy
-`spxengine_call(input, output, operation)` API. It validates the mount-prefixed
-input path and all three mailbox bounds before entering the ROM. The raw
-controller errors remain available through `spxn_rom_error()`; the public
-return value translates them into the disjoint `SPXENGINE_*` range `-30..-36`.
+`spxengine_call(input, output, operation)` API. It accepts a mount-prefixed
+input path or one without a prefix, which uses the current slot (`rm` accepts
+only that form), and validates all three mailbox bounds before entering the
+ROM. The raw controller errors remain available through `spxn_rom_error()`;
+the public return value translates them into the disjoint `SPXENGINE_*` range
+`-30..-36`. A `-3` from `cp`, `rm` or `lz4` becomes `SPXENGINE_EARGV`.
 Use `"jsonpath $.field"` for JSONPath; the generic operation string avoids a
 resident 256-byte concatenation buffer and permits other controller engines.
 
@@ -106,7 +109,9 @@ Checked in the shipped 1.1 controller binary: operation 7 still takes **HL**,
 saves it, and copies 128 bytes to that destination before returning the pending
 byte in A. The vendor syscall summary says DE and is inconsistent with the
 binary. Operation 15 takes HL and copies the NUL-terminated build version.
-Exact provenance and offsets: [firmware 1.1 review](firmware-1.1.md).
+Exact provenance and offsets: [firmware 1.1 review](firmware-1.1.md). In OTA
+`1.4-5217bab9` that string is the controller page's own tag, `1.4-82a28c20`
+(page `$48` `$2059`–`$2066`), not the OTA tag.
 
 ### Op 21: controller strings
 
@@ -138,7 +143,15 @@ Use `$3EF0` for existing backend calls. The old `$2000/$2001` mailbox layout
 does not describe 1.1; raw asynchronous channel support needs separate ownership,
 timeout and paging proofs before adoption. [Versioned layout source](https://github.com/speccytools/fusex/blob/30a3af3a6dd158bad04a5339e6f43d0e71d5e133/peripherals/nic/spectranext_controller_layout.h).
 
-Op 5 IPv4 is host order. `CONNECT` wants big-endian. Prefer
+`spxmatch` already posts asynchronous commands on channel 0, whose submit
+helper has no busy check (page `$48` `$21AD`, `1.4-5217bab9`). While its
+command is pending, issue no other controller operation, `GETHOSTBYNAME` or
+XFS read ([driver](driver.md)). Its optional `SPXMATCH_CHANNEL1` build uses
+channel 1 instead; FuseX support for that is not established.
+
+Op 5 IPv4 is host order, except in `1.4-5217bab9`: there op 5 and
+`GETHOSTBYNAME` run the same code (`$0F39`, `ld a,5 / jp $0F29`) and copy the
+four reply bytes verbatim. `CONNECT` wants big-endian. Prefer
 `GETHOSTBYNAME` (`$3E27`) when the next call is `CONNECT`.
 
 ## Destination ports that are not raw TCP
@@ -146,15 +159,24 @@ Op 5 IPv4 is host order. `CONNECT` wants big-endian. Prefer
 | Port | What `CONNECT` actually starts |
 | --- | --- |
 | **443** | TLS 1.2 client. Handshake, SNI, CA check, encrypt/decrypt on the cart. The Z80 sees plaintext application bytes. Failure is a failed `CONNECT` / socket error. No extra syscall. |
-| **22** | SSH client offload, with a `\r\n` control phase before the shell. Not a raw byte stream. |
+| **22** | SSH client offload, with a `\r\n` control phase before the shell: `TRUST?` (accept the host key), `PASSWORD?`, then `CONNECTED` or `ERROR ...`. One session at a time. Not a raw byte stream. |
 
-TLS is **only** destination port 443, client side. Port 8883 is not
-TLS. Port 1883 is plaintext TCP.
+Without a selector, TLS is only destination port 443 and SSH only 22, client
+side. Port 8883 is not TLS by itself. Port 1883 is plaintext TCP.
+
+In `1.4-5217bab9`, `SOCKET` with `C` = 1 and `D` = `$FF` stores `E` as the
+socket's protocol byte (`$05DC`–`$05E5`). The RP2350 then starts TLS for
+`E` = `$F0` and SSH for `E` = `$F1` on any destination port, as the vendor's
+`tls-custom-port` and `ssh-custom-port` self-tests do.
+`spxtls_connect_port()` (443 plain, other ports `DE` = `$FFF0`) and
+`spxssh_connect()` (22 plain, other ports `DE` = `$FFF1`) use that selector.
+Neither is hardware-proven yet.
 
 SNI and certificate hostname validation depend on the controller's reverse
 DNS cache. Resolve the hostname with `GETHOSTBYNAME` immediately before
-`CONNECT` to the resulting address. `spxtls_connect()` owns that ordering and
-does not expose a TLS-by-IP shortcut.
+`CONNECT` to the resulting address. `spxtls_connect()`,
+`spxtls_connect_port()` and `spxssh_connect()` own that ordering and do not
+expose a connect-by-IP shortcut.
 
 A comms layer that opens “a TCP socket” must not treat 443 or 22 as
 an ordinary stream unless the caller asked for those offloads.

@@ -10,6 +10,12 @@
 
 int16_t spxn_resolve(const char *name, uint8_t *ip4be) SPXN_CALLEE
 {
+    uint8_t n = 0;
+
+    /* Controller op 5 copies exactly 64 bytes: a longer name would reach
+       the controller without its terminator. */
+    while (name[n])
+        if (++n > SPXN_HOST_MAX) return SPXN_EINVAL;
     if (spxn_rom_detect() != 1) return SPXN_ENOTSUP;
 
     spxn_regs.hl = (uint16_t)(uintptr_t)name;

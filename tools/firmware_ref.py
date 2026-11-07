@@ -6,8 +6,10 @@ is not canon. Format facts and their evidence are in docs/firmware-image.md.
     firmware_ref.py fetch stable|beta [--dir DIR]   download the OTA image
     firmware_ref.py build SPECTRAN.EXT [--out DIR]   unpack and disassemble
     firmware_ref.py diff OLD_DIR NEW_DIR             compare two builds
+    firmware_ref.py check BUILD_DIR [--accept]       driver facts vs baseline
 
-`build` needs z88dk-dis (z88dk) and the capstone Python package.
+`build` needs z88dk-dis (z88dk) and the capstone Python package. `check` exits
+1 when a build changes a fact the backend driver depends on.
 """
 
 from __future__ import annotations
@@ -1098,6 +1100,137 @@ def diff(old: Path, new: Path) -> list[str]:
     return lines
 
 
+# ------------------------------------------------------------------------- check
+
+DEFAULT_BASELINE = ROOT / "tools" / "firmware_facts.json"
+COPY_OPS = (2, 3, 5, 6, 7, 8)
+# `ld bc,nn`, optionally `ld de,nn` or `ld hl,nn`, then `ldir`.
+COPY = re.compile(rb"\x01(..)(?:[\x11\x21]..)?\xed\xb0", re.S)
+SUBMIT = (
+    re.compile(
+        rb"\xf5\x3e\xff\x32\xff\x2f\xf1\x32\xfe\x2f\x3a\xff\x2f\xfe\xff\x28\xf9\xb7\xc9"
+    ),
+    "push af / ld a,$FF / ld ($2FFF),a / pop af / ld ($2FFE),a / "
+    "ld a,($2FFF) / cp $FF / jr z,-7 / or a / ret",
+)
+# Code at the jump-table targets in page 0; call targets and scratch addresses move.
+SHAPES = {
+    "SPECTRANEXT": (
+        re.compile(rb"\x08\x3e\x48\xcd..\x08\xcd\x00\x20\x08\xcd..\x08\xc9", re.S),
+        "ex af,af' / ld a,$48 / call nn / ex af,af' / call $2000 / "
+        "ex af,af' / call nn / ex af,af' / ret",
+    ),
+    "HLCALL": (
+        re.compile(rb"\x22(..)\x21\x7c\x00\xe5\x2a\1\xe9", re.S),
+        "ld (nn),hl / ld hl,$007C / push hl / ld hl,(nn) / jp (hl)",
+    ),
+    "IXCALL": (
+        re.compile(rb"\x22(..)\x21\x7c\x00\xe5\x2a\1\xdd\xe9", re.S),
+        "ld (nn),hl / ld hl,$007C / push hl / ld hl,(nn) / jp (ix)",
+    ),
+    "SETPAGEA": (
+        re.compile(rb"\xc5\x01\x3b\x00\x32\x06\x3f\xed\x79\xc1\xc9"),
+        "push bc / ld bc,$003B / ld ($3F06),a / out (c),a / pop bc / ret",
+    ),
+}
+# Page $0F copies through page $48 mapped at $1000: request in, reply out.
+MATCHMAKING = {
+    "request": re.compile(rb"\x11\x00\x18\x01(..)\xed\xb0", re.S),
+    "reply": re.compile(rb"\x21\x00\x18\x11..\x01(..)\xed\xb0", re.S),
+}
+
+
+def dispatch_cap(listing: str) -> int | None:
+    """`cmp rN,#cap / bhi / tbb|tbh [pc, rN` just after the "snx: dequeue cmd=" log."""
+    at = listing.find('"snx: dequeue cmd=')
+    lines = listing[at : at + 4096].splitlines()[:64] if at >= 0 else []
+    for a, b, c in zip(lines, lines[1:], lines[2:]):
+        m = re.search(r"\bcmp\s+(r\d+), #(\w+)$", a)
+        if m and " bhi" in b and re.search(rf"\btb[bh]\s+\[pc, {m[1]}\b", c):
+            return int(m[2], 0)
+    return None
+
+
+def firmware_facts(build_dir: Path) -> dict:
+    """Driver-visible facts of a `build` output: hashes and shapes, no vendor bytes."""
+    app = (build_dir / "rp2350" / "spectranext.bin").read_bytes()
+    data = bytes(APP_OFF) + app  # controller_ops() searches from the RP2350 offset
+    gateway = controller_ops(data)
+    if not gateway:
+        raise SystemExit(f"{build_dir}: controller page $48 dispatch chain not found")
+    start, ops = gateway
+    page = data[start : data.find(b"\0" * 32, start)]
+    tail = page.rfind(b"\0") + 1  # the version string closes the page ($2373 in 1.4)
+    if b"\x21" + struct.pack("<H", 0x2000 + tail) in page:  # op $0F: ld hl,version
+        page = page[:tail]
+    entries = sorted({target for _, target in ops}) + [0x2000 + len(page)]
+    facts: dict = {"controller.ops": sorted(op for op, _ in ops)}
+    for op, target in sorted(ops):
+        body = page[target - 0x2000 : entries[entries.index(target) + 1] - 0x2000]
+        facts[f"controller.op{op:02x}.sha256"] = sha(body)
+        if op in COPY_OPS:
+            facts[f"controller.op{op:02x}.copy_sizes"] = [
+                struct.unpack("<H", m[1])[0] for m in COPY.finditer(body)
+            ]
+    pattern, shape = SUBMIT
+    facts["controller.submit"] = shape if len(pattern.findall(page)) == 1 else None
+
+    rom = (build_dir / "z80" / "flash.bin").read_bytes()
+    for row in jump_table(rom):
+        if row["name"] in SHAPES:
+            pattern, shape = SHAPES[row["name"]]
+            ok = row["kind"] == "jp" and row["target"] < 0x1000  # page 0 at $0000
+            ok = ok and pattern.match(rom, row["target"])
+            facts[f"jump.{row['name']}"] = shape if ok else None
+    for key, pattern in MATCHMAKING.items():
+        found = pattern.findall(rom[0xF000:0x10000])
+        size = struct.unpack("<H", found[0])[0] if len(found) == 1 else None
+        facts[f"matchmaking.{key}_size"] = size
+
+    listing = build_dir / "rp2350" / "spectranext_text.s"
+    facts["rp2350.dispatch_cap"] = dispatch_cap(listing.read_text(encoding="utf-8"))
+    return facts
+
+
+def compare_facts(old: dict, new: dict) -> list[str]:
+    lines = []
+    for key in sorted(old.keys() | new.keys()):
+        if key not in new:
+            lines.append(f"removed: {key} (was {json.dumps(old[key])})")
+        elif key not in old:
+            lines.append(f"added: {key} = {json.dumps(new[key])}")
+        elif old[key] != new[key]:
+            lines.append(
+                f"changed: {key} {json.dumps(old[key])} -> {json.dumps(new[key])}"
+            )
+    return lines
+
+
+def check(build_dir: Path, baseline: Path, accept: bool) -> int:
+    manifest = json.loads((build_dir / "manifest.json").read_text(encoding="utf-8"))
+    version, facts = manifest["header"]["version"], firmware_facts(build_dir)
+    missing = [key for key, value in facts.items() if value is None]
+    if missing:
+        print(f"not extracted (null): {', '.join(missing)}")
+    if accept:
+        baseline.write_text(
+            json.dumps({"firmware": version, "facts": facts}, indent=1) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        print(f"{baseline}: accepted {version}")
+        return 0
+    if not baseline.exists():
+        print(f"{baseline} missing: review a build, then run check --accept")
+        return 1
+    old = json.loads(baseline.read_text(encoding="utf-8"))
+    lines = compare_facts(old["facts"], facts)
+    print(f"{old['firmware']} -> {version}: {len(lines)} driver facts changed")
+    for line in lines:
+        print(line)
+    return 1 if lines else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -1112,11 +1245,17 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("diff")
     p.add_argument("old", type=Path)
     p.add_argument("new", type=Path)
+    p = sub.add_parser("check")
+    p.add_argument("build_dir", type=Path)
+    p.add_argument("--baseline", type=Path, default=DEFAULT_BASELINE)
+    p.add_argument("--accept", action="store_true")
     args = parser.parse_args(argv)
     if args.command == "fetch":
         print(fetch(args.channel, args.dir))
     elif args.command == "build":
         print(build(args.image, args.out))
+    elif args.command == "check":
+        return check(args.build_dir, args.baseline, args.accept)
     else:
         print("\n".join(diff(args.old, args.new)))
     return 0

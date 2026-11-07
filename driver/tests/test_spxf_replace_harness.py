@@ -143,8 +143,21 @@ def execute(
     return result, get_word(memory, symbols["atomic_result"])
 
 
+def body(result):
+    """Calls after the mount primer: OPENDIR on the temp path (and CLOSEDIR if
+    it opened), which points the XFS module at the temp's slot before the
+    UNLINK that does not select one."""
+    calls = list(result.calls)
+    check(calls and calls[0].name == "OPENDIR", f"no mount primer: {result.trace()}")
+    check(calls[0].path == TEMP, "mount primer used the wrong path")
+    calls = calls[1:]
+    if calls and calls[0].name == "CLOSEDIR":
+        calls = calls[1:]
+    return calls
+
+
 def names(result):
-    return [call.name for call in result.calls]
+    return [call.name for call in body(result)]
 
 
 def assert_success_geometry(result, symbols, write_counts):
@@ -154,7 +167,7 @@ def assert_success_geometry(result, symbols, write_counts):
         + ["VCLOSE", "CHMOD", "RENAME"]
     )
     check(names(result) == expected, f"wrong success trace: {result.trace()}")
-    unlink, opened = result.calls[:2]
+    unlink, opened = body(result)[:2]
     check(unlink.path == TEMP, "initial UNLINK used the wrong path")
     check(
         opened.path == TEMP and opened.de == 0x0302 and opened.bc == 0,
@@ -205,7 +218,7 @@ def check_success(image, symbols):
             MockFile(TEMP, 0, b"STALE", committed=False),
         ],
     )
-    check(rc == 0 and result.calls[0].result == 0, "residual temporary was not removed")
+    check(rc == 0 and body(result)[0].result == 0, "residual temporary was not removed")
 
     result, rc = execute(
         image,
@@ -216,11 +229,14 @@ def check_success(image, symbols):
         ],
     )
     check(names(result)[0] == "UNLINK", "committed leftover skipped the initial UNLINK")
-    check(
-        result.calls[0].failed and result.calls[0].out_a == 0x03,
-        "committed leftover UNLINK was not EIO",
-    )
-    check("OPEN" in names(result), "UNLINK EIO failed closed before OPEN")
+    check(body(result)[0].failed, "committed leftover UNLINK did not fail")
+    check("OPEN" in names(result), "UNLINK carry failed closed before OPEN")
+
+    # A failed UNLINK returns the caller's page-A number, not an errno, so any
+    # carry continues to OPEN, which reports the real error.
+    result, rc = execute(image, symbols, faults={"unlink": 1})
+    check(rc == 0, f"UNLINK carry failed closed: {result.trace()}")
+    check(names(result)[:2] == ["UNLINK", "OPEN"], "UNLINK carry skipped OPEN")
 
     result, rc = execute(image, symbols, buf=0, length=0)
     check(
@@ -264,7 +280,6 @@ def check_count_failures(image, symbols):
 
 def check_stage_failures(image, symbols):
     cases = (
-        ("unlink", ["UNLINK"]),
         ("open", ["UNLINK", "OPEN"]),
         ("write", ["UNLINK", "OPEN", "WRITE", "VCLOSE", "UNLINK"]),
         ("close", ["UNLINK", "OPEN", "WRITE", "VCLOSE", "UNLINK"]),

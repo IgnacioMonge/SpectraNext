@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import importlib.util
+import io
+import json
 import struct
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -29,6 +33,49 @@ def chain(ops: list[int]) -> bytes:
         b"".join(bytes((0xFE, op, 0xCA, 0x00, 0x21)) for op in ops)
         + b"\x3e\x01\x37\xc9"
     )
+
+
+RET = b"\xaf\xc9"  # xor a / ret
+
+
+def copy(size: int) -> bytes:  # ld bc,size / ld hl,$2800 / ldir / ret
+    return b"\x01" + struct.pack("<H", size) + b"\x21\x00\x28\xed\xb0\xc9"
+
+
+def page48(handlers: dict[int, bytes], version: bytes = b"1.0-test") -> bytes:
+    """Chain at $2000, handler bodies, op $0F last (ld hl,version / ret), version."""
+    ops = {**handlers, 0x0F: b"\x21\0\0\xc9\0"}
+    addr = 0x2000 + 5 * len(ops) + 4
+    head, bodies = b"", b""
+    for op, body in ops.items():
+        head += bytes((0xFE, op, 0xCA)) + struct.pack("<H", addr + len(bodies))
+        bodies += body
+    at = addr + len(bodies)
+    return (
+        head
+        + b"\x3e\x01\x37\xc9"
+        + bodies[:-4]
+        + struct.pack("<H", at)
+        + (b"\xc9\0" + version + bytes(32))
+    )
+
+
+CAP_LISTING = """\
+  10000000  0048         ldr      r0, [pc, #0]  ; "snx: dequeue cmd=%u (%s)\\n"
+  10000002  152c         cmp      r4, #0x15
+  10000004  00f23a81     bhi.w    #0x10000100
+  10000008  dfe814f0     tbh      [pc, r4, lsl #1]
+"""
+
+
+def write_build(root: Path, page: bytes) -> Path:
+    (root / "rp2350").mkdir(parents=True, exist_ok=True)
+    (root / "z80").mkdir(exist_ok=True)
+    (root / "manifest.json").write_text(json.dumps({"header": {"version": "test"}}))
+    (root / "rp2350" / "spectranext.bin").write_bytes(bytes(16) + page)
+    (root / "rp2350" / "spectranext_text.s").write_text(CAP_LISTING)
+    (root / "z80" / "flash.bin").write_bytes(bytes(0x20000))
+    return root
 
 
 class FirmwareRefTests(unittest.TestCase):
@@ -121,6 +168,51 @@ class FirmwareRefTests(unittest.TestCase):
             firmware_ref.command_tables(data, image, base + 0x400, resolve)[0]["help"],
             "help text",
         )
+
+
+class FirmwareCheckTests(unittest.TestCase):
+    HANDLERS = {0: RET, 1: RET, 2: copy(0x47), 3: copy(0x40), 4: RET, 5: RET}
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.baseline = self.root / "facts.json"
+        build = write_build(self.root / "build", page48(self.HANDLERS))
+        self.assertEqual(self.check(build, accept=True), 0)
+
+    def check(self, build: Path, accept: bool = False) -> int:
+        with contextlib.redirect_stdout(io.StringIO()):
+            return firmware_ref.check(build, self.baseline, accept)
+
+    def test_identical_facts_pass_and_version_string_is_ignored(self) -> None:
+        facts = json.loads(self.baseline.read_text())["facts"]
+        self.assertEqual(facts["controller.op02.copy_sizes"], [0x47])
+        self.assertEqual(facts["rp2350.dispatch_cap"], 0x15)
+        self.assertIsNone(facts["jump.SPECTRANEXT"])  # blank flash: not extracted
+        new = write_build(self.root / "new", page48(self.HANDLERS, b"2.0-other"))
+        self.assertEqual(self.check(new), 0)
+
+    def test_changed_copy_size_fails(self) -> None:
+        new = write_build(self.root / "new", page48({**self.HANDLERS, 2: copy(0x48)}))
+        self.assertEqual(self.check(new), 1)
+        old = json.loads(self.baseline.read_text())["facts"]
+        self.assertIn(
+            "changed: controller.op02.copy_sizes [71] -> [72]",
+            firmware_ref.compare_facts(old, firmware_ref.firmware_facts(new)),
+        )
+
+    def test_removed_op_fails(self) -> None:
+        handlers = {op: body for op, body in self.HANDLERS.items() if op != 5}
+        new = write_build(self.root / "new", page48(handlers))
+        self.assertEqual(self.check(new), 1)
+
+    def test_missing_chain_or_baseline_fails(self) -> None:
+        new = write_build(self.root / "new", bytes(64))
+        with self.assertRaisesRegex(SystemExit, "dispatch chain not found"):
+            self.check(new)
+        self.baseline.unlink()
+        self.assertEqual(self.check(self.root / "build"), 1)
 
 
 if __name__ == "__main__":

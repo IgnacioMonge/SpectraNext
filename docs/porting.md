@@ -363,15 +363,15 @@ editing its schema. No Git mutation or publication is performed by `local-test`.
 | SD card as the data disk | XFS: RAM, flash, HTTP mount (`cart.md`) | Read-only data can be mounted; writes need XFS + commit |
 | UART byte pipe + ESP-AT modem | Gone. No `AT+…`, no `+IPD`, no `CIPMODE` | Delete; the ROM does connect / send / recv |
 | RX ring fed by polling a UART port | `POLLFD` then `RECV` | Ring can stay as the parser's buffer, fed by `RECV` |
-| "one send writes the whole buffer" | `SEND` returns `0…len`; zero is backpressure | Link `spxn_stream.c`, provide `spxn_send_idle()`, and call bounded `spxn_send_all()` |
-| Blocking-free reads | `RECV` and `ACCEPT` block until their events occur | Poll before `RECV`; call `ACCEPT` only when ready to wait for a peer |
+| "one send writes the whole buffer" | `SEND` returns `0…len`, and `spxn_send()` passes at most 1024 bytes per call; zero is retried within a budget | Link `spxn_stream.c`, provide `spxn_send_idle()`, and call bounded `spxn_send_all()` |
+| Blocking-free reads | `RECV` and `ACCEPT` block until their events occur | Poll before `RECV`; call `ACCEPT` only after `POLLCON`, at the product's wait-for-client point |
 | SNTP over the modem (`AT+CIPSNTP*`) | No time syscall. Link `spxtime.c` + `spxudp.c` + `spxresolve.c` and call `spxtime_sntp()` before the session socket opens | Driver returns UTC; product supplies server, scratch, timeout, idle hook, result application, and any civil-time policy |
 | esxDOS / NextZXOS RTC via `RST 8` | Same. No RTC is exposed to the Z80 | Same |
 | Own NMI handler | Forbidden. Magic is their NMI | Treat NMI as a hard pause |
 | 128K RAM banks | Assume unavailable (`memory.md`) | 48K budget only |
 | Next hardware: NextRegs, Layer 2, sprites, Next UART, `.nex` | Not this machine (`identity.md`) | Not a port. A different product |
 | Spectrum ROM calls while the cart is paged in | ROM is gone below `$4000` | `CALLBAS`, or keep the cart out |
-| TLS on any port but 443, SSH | 443 client TLS only; 22 is SSH offload | No MQTT 8883, no IRC 6697 |
+| TLS on any port but 443, SSH | `spxtls_connect()` on 443; `spxtls_connect_port()` (`DE` = `$FFF0`) and `spxssh_connect()` (22, or `DE` = `$FFF1`) elsewhere, not yet hardware-proven | MQTT 8883 or IRC 6697 depends on that proof |
 
 ## What survives untouched
 
@@ -405,10 +405,12 @@ rest are properties the tree must already satisfy.
    connection are closed separately by the backend.
 10. Destination 22 is rejected. Raw TCP also rejects 443; consumers that
     explicitly need TLS use `spxtls_connect(hostname)` and the normal stream
-    calls after it succeeds.
+    calls after it succeeds. TLS on another port (`spxtls_connect_port()`)
+    and SSH (`spxssh_connect()`) are not yet hardware-proven.
 11. For JSON APIs, prefer `spxengine_call()` with a `jsonpath ...` operation
-    over linking a Z80 JSON parser. Its input is an `N:path` file and its output
-    is a temporary file on RAM XFS.
+    over linking a Z80 JSON parser. Its input is an `N:path` file, or a path
+    without a prefix in the current slot, and its output is a temporary file
+    on RAM XFS.
 
 ## Storage migration recipe
 
@@ -585,29 +587,43 @@ the network after its first XFS operation:
 1. open the package on the resource mount, reserve one cartridge SRAM page
    per started 4 KiB of it from the ROM allocator, read it whole into those
    pages and close it;
-2. read the package back from SRAM to check its CRC, so a page that did not
-   keep its bytes fails here, then check the header, every table record and
-   every block header, all before any XFS call;
+2. compute the package CRC in place, one mapped SRAM page at a time (Page A
+   is mapped during these CRC passes), so a page that did not keep its bytes
+   fails here, then check the header, every table record and every block
+   header, all before any XFS call;
 3. expand each entry block by block, appending each block to a distinct
    reserved replace temporary (`SPXI.TMP`), then close, commit that
    temporary once, and verify its exact size (`LSEEK_END` DEHL) plus CRC
    **before** `RENAME` over the final path (existing destination included;
    Q13). Do not `O_TRUNC` the final path and never probe EOF with an extra
    `READ` (carry on hardware, Q11). `SPXI.TMP` is reserved and must not
-   appear as a package entry. A leftover committed `SPXI.TMP` cannot be
-   unlinked (`EIO` `$03`): `OPEN` it with `O_WRONLY|O_TRUNC` (`$0202`), skip
-   a second `CHMOD`, verify, and `RENAME`. A missing or RAM-layer leftover
-   still `UNLINK`s (ENOENT is ignored) then uses `OPEN $0302` and one
-   `CHMOD`. Any other leftover `UNLINK` error fails closed. Cleanup `UNLINK`
-   of a committed replace temporary is also EIO and leaves the leftover for
-   this retry path;
+   appear as a package entry. The installer first probes it with `OPEN`
+   `O_RDONLY`. On `ENOENT` it creates it with `OPEN $0302` and one `CHMOD`;
+   any other `OPEN` error fails. An existing `SPXI.TMP` is closed and
+   `UNLINK`ed; success also leads to `OPEN $0302` and one `CHMOD`. Any carry
+   from that `UNLINK` means a committed leftover, since its byte is the
+   caller's page A, not an errno (`storage.md`): `OPEN` it with
+   `O_WRONLY|O_TRUNC` (`$0202`), skip the second `CHMOD`, verify, and
+   `RENAME`. Cleanup `UNLINK` of a committed replace temporary also fails and
+   leaves the leftover for this retry path. After `RENAME` one `CHMOD`
+   commits the published name and any carry from it is accepted: a name that
+   replaced a flash-backed entry is already durable, and its bytes were
+   verified before `RENAME`;
 4. release every SRAM page on success and on failure.
 
-No copy of the package is ever written to XFS, so the only local writes are
-the installed files themselves. SPXI v1 staged the package in high RAM, wrote
-it to a product temporary on XFS and read each entry back; that capped both the
-package (48,128 bytes) and each expanded file (37,470 bytes) and doubled the
-flash traffic.
+In the default build no copy of the package is ever written to XFS, so the
+only local writes are the installed files themselves. SPXI v1 staged the
+package in high RAM, wrote it to a product temporary on XFS and read each
+entry back; that capped both the package (48,128 bytes) and each expanded file
+(37,470 bytes) and doubled the flash traffic.
+
+The opt-in `--controller-fetch` build of `tools/build_installer.py` (firmware
+1.4, not hardware-proven) replaces the Z80 network reads of step 1. It
+reserves the pages, has the controller `cp` the package from the resource
+mount to `/SPXI.PKG` on its RAM XFS, loads that copy with one operation 8 per
+page, then `rm`s it whether or not the load succeeded, and continues with
+step 2. That temporary is the one package copy on XFS; it is removed before
+any installed file is written.
 
 The raw TAP/OVL/DAT set may exceed the Spectrum RAM left above the installer.
 Each entry is therefore stored as independently compressed ZX0 blocks of at
@@ -630,8 +646,8 @@ the allocator manages. The runtime obtains pages with `RESERVEPAGE` under a
 non-zero owner tag and never assumes that developer pages are free,
 contiguous or tagged by someone else; if the allocator cannot supply every
 page, the installer closes the package and stops with `ERROR P FD`. Page A is
-mapped only for bounded copies, between a matched `PUSHPAGEA`/`POPPAGEA` pair
-in one stack frame (`memory.md`). ROM file I/O still uses Spectrum RAM as
+mapped only for bounded copies and the in-place CRC passes, each between a
+matched `PUSHPAGEA`/`POPPAGEA` pair in one stack frame (`memory.md`). ROM file I/O still uses Spectrum RAM as
 required by the VFS ABI. Package bytes never enter `$4000..$5AFF`, so the
 supplied 6912-byte SCR remains visible and unchanged except for the configured
 two-row status panel. No compressed screen copy is embedded in `.INS`. A
@@ -649,7 +665,11 @@ Failures render `ERROR <stage> <code>`. Stage `P` is download and package
 validation, `V` the check of an existing installation and `I` the local
 transaction. Codes below `$24` are Spectranet ROM errno bytes, `FE` a failed
 integrity or structure check, `FD` too few free SRAM pages and `01` a file that
-failed its post-write verification. Before its first ROM call the installer
+failed its post-write verification. A failed `RENAME` or temporary-commit
+`CHMOD` in stage `I` shows the caller's page-A number, not an errno
+(`storage.md`). In the
+`--controller-fetch` build `P 03` means a `cp`, operation 8 or `rm` failure,
+and a short controller copy is `P FE`. Before its first ROM call the installer
 disarms the programmable trap (`DISABLETRAP`, `$3E7B`), which an earlier `%tapein` in the
 same session leaves armed (`memory.md`); the product's own `%tapein` launch
 arms it again.
@@ -658,7 +678,7 @@ The installer exposes user work, not ROM calls. Its initial status is the exact
 uppercase `<STEM> <VERSION>` identity generated from the manifest; it remains
 visible through package download and validation instead of a generic
 `PREPARING` message, while the bar advances with each staged SRAM page up to
-two fifths of its span. `INSTALLING` advances by cumulative raw bytes published
+two fifths of its span, also in the `--controller-fetch` build. `INSTALLING` advances by cumulative raw bytes published
 and verified; `READY` is rendered only after the SRAM pages are released, with
 a full bar held briefly before launch. Internal `OPEN`, `CHMOD`, `RENAME` and cleanup calls never create
 transient status messages. The product cannot launch unless all final entries
@@ -944,7 +964,8 @@ Before opening mutable state, select slot 0 explicitly. Check `/CFG` with
 immediately with a successful `OPENDIR`, then close that directory handle. A
 missing or invalid versioned `APP.CFG` falls back to application defaults.
 Commit a new configuration file once. Later in-place writes to that same
-flash path must not `CHMOD` commit again (`EIO` `$03`). Native consumers that
+flash path must not `CHMOD` commit again: it fails with carry, and its `A`
+byte is not an errno (`storage.md`). Native consumers that
 must keep the previous durable file until a complete `NEW` exists use
 `spxf_replace_atomic()`: write a distinct temp, commit it once, then public
 `RENAME` over the existing target. The compact `esx_freplace` seam still

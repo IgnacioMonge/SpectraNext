@@ -14,6 +14,8 @@ static int16_t datagram_io(struct spxudp_socket *socket, void *buffer,
     if (length >= 2048u) return SPXUDP_EINVAL;
     if (!socket->open) return SPXN_EBADSTATE;
     if (receive) {
+        /* ROM RECVFROM has no zero-length check (64 KiB LDIR). */
+        if (length == 0u) return 0;
         if (!socket->poll_in) return SPXN_EPOLLIN;
         socket->poll_in = 0u;
     }

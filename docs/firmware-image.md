@@ -13,6 +13,7 @@ recorded beside the claim. The surface documents (`cart.md`, `memory.md`,
 python tools/firmware_ref.py fetch beta
 python tools/firmware_ref.py build build/firmware/downloads/beta-1.4-5217bab9-SPECTRAN.EXT
 python tools/firmware_ref.py diff build/firmware/1.3-f844ddb7 build/firmware/1.4-5217bab9
+python tools/firmware_ref.py check build/firmware/1.4-5217bab9
 ```
 
 - `fetch stable|beta` reads the OTA manifest the firmware itself polls
@@ -25,10 +26,18 @@ python tools/firmware_ref.py diff build/firmware/1.3-f844ddb7 build/firmware/1.4
   10 s and writes about 64 MB.
 - `diff` compares two builds' `manifest.json`: changed components, Z80 pages,
   jump-table targets, new controller operations and extracted files.
+- `check BUILD [--accept]` extracts the facts the driver depends on (the
+  `SPECTRANEXT`, `SETPAGEA`, `HLCALL` and `IXCALL` code, the channel-0 submit
+  helper, controller
+  operations with their handler hashes and copy sizes, the matchmaking layout
+  and the RP2350 dispatch cap), as hashes and shapes without vendor bytes. It
+  compares them with the baseline `tools/firmware_facts.json`
+  (`1.4-5217bab9`) and exits 1 when a fact changes or the baseline is missing.
+  `--accept` rewrites the baseline from the build.
 
-On a new OTA release: `fetch`, `build`, `diff` against the previous build,
-then review the changed Z80 pages, controller operations and mailbox commands
-against the surface documents. Record behavioural findings in a versioned
+On a new OTA release: `fetch`, `build`, `diff` against the previous build and
+`check` against the baseline, then review the changed Z80 pages, controller
+operations and mailbox commands against the surface documents. Record behavioural findings in a versioned
 review such as [firmware-1.2.md](firmware-1.2.md).
 
 `build/` is ignored by Git. The vendor declares no licence for the firmware,
@@ -56,7 +65,9 @@ text. Data inside code ranges also decodes as instructions.
 The self-test programs exercise the cartridge API from Z80 code and BASIC:
 detection, controller status, Wi-Fi scan, name resolution, XFS, HTTPS, TLS
 and SSH sockets, SFTP, the JSON and XPath engines, DivMMC and esxDOS
-compatibility. They are worked examples of the calls our programs make.
+compatibility. They are worked examples of the calls our programs make. They
+report `TEST_RESULT` text to the RP2350 through `out ($043B)`, the cartridge
+stdout port (for example `channels.asm` `$80D0`–`$80DA`).
 
 ## Container format
 
@@ -250,6 +261,10 @@ The ESP application (`./main`) is the network back end:
 - **Web:** an HTTP server on port 80 serves the device web tools
   (`/www<path>.gz` from the `web` SPIFFS partition).
 - **Debugger:** the RSP debugger bridge, on raw TCP or WebSocket.
+  `tools/rsp.py HOST monitor|read` is our diagnostics-only client for it and
+  for FuseX: console commands through `qRcmd` and memory reads through `m`.
+  It is unauthenticated on the LAN and refuses `wifi-connect`
+  ([toolchain](toolchain.md#firmware-and-rsp-diagnostics)).
 - **USB-C:** the role is managed through a TUSB320 over I2C.
 
 Both chips log the Wi-Fi password in clear when connecting: the RP2350 to
@@ -262,5 +277,4 @@ its USB console, the ESP32-C3 to its UART.
   exact meaning of port `$063B`.
 - The fields of mailbox commands 11 and 14 beyond those listed above.
 - The pin roles of the ESP32-C3 reset/boot lines, and the RSP listening port.
-- How the self-tests return `TEST_RESULT` text from the Z80 to the RP2350.
 - The purpose of the ESP strings `gre-tcp`, `macraw` and `10.254.0.2`.

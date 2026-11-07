@@ -10,17 +10,17 @@ PUBLIC _spxf_replace_atomic
 
 EXTERN _spxn_rom_hlcall
 EXTERN _spxn_rom_ixcall
-EXTERN _spxn_rom_error
 EXTERN _spxn_rom_error_clear
 EXTERN _spxn_regs
 
+defc ROM_OPENDIR    = $3EAE
 defc ROM_OPEN       = $3EB1
 defc ROM_UNLINK     = $3EB4
 defc ROM_CHMOD      = $3EC6
 defc ROM_WRITE      = $3ECC
 defc ROM_VCLOSE     = $3ED2
+defc ROM_CLOSEDIR   = $3EDB
 defc ROM_RENAME     = $3EE4
-defc ROM_ERR_ENOENT = $02
 
 defc OPEN_CREATE_TRUNC = $0302
 defc COMMIT             = $8000
@@ -88,24 +88,26 @@ replace_paths_differ:
     jr z,replace_einval
 
 replace_args_valid:
+    ; XFS UNLINK does not store its mount slot (page 0B $27DA) and would act
+    ; on the previous XFS call's mount. OPENDIR on the temp path stores it
+    ; first and writes no buffer; close the directory if one opened.
+    call replace_set_temp
+    ld hl,ROM_OPENDIR
+    call _spxn_rom_ixcall
+    rr l                        ; carry = OPENDIR failed; LD keeps it
+    ld hl,ROM_CLOSEDIR
+    call nc,_spxn_rom_hlcall    ; A = the directory it opened
     call _spxn_rom_error_clear
     call replace_set_temp
 IF SPXF_ATOMIC_PROOF
     ld a,STAGE_UNLINK
     call replace_mark
 ENDIF
+    ; Best effort. A failed UNLINK returns the caller's page-A number in A,
+    ; not an errno (page 0B $20BE), so its carry only means "absent or not
+    ; removable"; OPEN below reports the real error.
     ld hl,ROM_UNLINK
     call _spxn_rom_ixcall
-    rr l
-    jr nc,replace_open
-    call _spxn_rom_error
-    ld a,l
-    ; Missing `/` paths return EIO $03 on 0.9-6fc153a3, not ENOENT.
-    ; Committed leftovers are also EIO. Neither must fail-close here.
-    sub ROM_ERR_ENOENT
-    cp ROM_ERR_ENOENT
-    jr c,replace_open
-    jp replace_erom
 
 replace_open:
     call replace_set_temp

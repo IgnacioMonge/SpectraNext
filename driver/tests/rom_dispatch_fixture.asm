@@ -104,7 +104,8 @@ dispatch_paged_hl:
     or   a
     jr   nz, dispatch_paged_hl_fail
     ld   a, l
-    cp   1
+    and  $41
+    cp   $01
     jr   nz, dispatch_paged_hl_fail
     ld   hl, (_spxn_regs + 1)
     ld   de, $A1B2
@@ -179,7 +180,8 @@ dispatch_paged_ix:
     cp   0
     jr   nz, dispatch_paged_ix_fail
     ld   a, l
-    cp   2
+    and  $41
+    cp   $40
     jr   nz, dispatch_paged_ix_fail
     ld   a, (_spxn_rom_last_error)
     cp   $E1
@@ -245,7 +247,8 @@ dispatch_mount:
     or   a
     jr   nz, dispatch_mount_fail
     ld   a, l
-    cp   3
+    and  $41
+    cp   $41
     jr   nz, dispatch_mount_fail
     ld   a, (_spxn_rom_last_error)
     cp   $E2
@@ -280,7 +283,8 @@ dispatch_held_hl:
     or   a
     jr   nz, dispatch_held_hl_fail
     ld   a, l
-    cp   1
+    and  $41
+    cp   $01
     jr   nz, dispatch_held_hl_fail
     ld   a, (pagein_count)
     cp   4
@@ -314,7 +318,8 @@ dispatch_held_ix:
     cp   0
     jr   nz, dispatch_held_ix_fail
     ld   a, l
-    cp   2
+    and  $41
+    cp   $40
     jr   nz, dispatch_held_ix_fail
     ld   a, (pagein_count)
     cp   4

@@ -18,10 +18,10 @@
    MINOR for backward-compatible surface additions, PATCH for fixes that
    restore the documented semantics without changing declarations. */
 #define SPXN_API_VERSION_MAJOR 0u
-#define SPXN_API_VERSION_MINOR 12u
+#define SPXN_API_VERSION_MINOR 13u
 #define SPXN_API_VERSION_PATCH 0u
 /* Packed as 0xMMmmpp: major, minor, patch. */
-#define SPXN_API_VERSION 0x000C00UL
+#define SPXN_API_VERSION 0x000D00UL
 
 #ifdef SPXN_HOST
 #define SPXN_CALLEE
@@ -60,6 +60,16 @@ struct spxn_status {
     uint8_t ip4host[4];
 };
 
+/* spxn_status.controller. Op 0 answers from controller memory without an
+   ESP round trip, so it is safe to poll. Require READY before Wi-Fi or
+   engine calls. */
+#define SPXN_CONTROLLER_NOT_READY 0u
+#define SPXN_CONTROLLER_UPDATING  1u
+#define SPXN_CONTROLLER_READY     2u
+
+/* Longest name spxn_resolve() accepts: controller op 5 copies 64 bytes. */
+#define SPXN_HOST_MAX 63u
+
 /* Pointer arguments are caller preconditions: required objects and byte
    buffers are non-NULL; send/recv counts do not exceed SPXN_MAX_IO_SIZE. */
 
@@ -68,7 +78,8 @@ struct spxn_status {
    SPXN_OMIT_STATUS leaves it out of spxn.c; link spxn_status.c instead. */
 int16_t spxn_status(struct spxn_status *out) SPXN_FASTCALL;
 
-/* Writes four big-endian IPv4 bytes, ready for spxn_connect(). */
+/* Writes four big-endian IPv4 bytes, ready for spxn_connect(). Names longer
+   than SPXN_HOST_MAX return SPXN_EINVAL without reaching the ROM. */
 int16_t spxn_resolve(const char *name, uint8_t *ip4be) SPXN_CALLEE;
 
 /* Raw TCP. Rejects destination 22 and 443 with SPXN_EPORT: those are
@@ -78,7 +89,10 @@ int16_t spxn_connect(const uint8_t *ip4be, uint16_t port) SPXN_CALLEE;
 int16_t spxn_listen(uint16_t port) SPXN_FASTCALL;
 
 /* Accept one peer and make the returned fd the connected stream. Hardware
-   proof requires a distinct listener fd and accepted fd. SPXN_OMIT_ACCEPT
+   proof requires a distinct listener fd and accepted fd. ROM ACCEPT spins
+   with interrupts off, no timeout and no exit on disconnect until a peer
+   arrives: call it only after poll() reported SPXN_POLLCON, when it returns
+   at once. SPXN_OMIT_ACCEPT
    leaves it out of spxn.c for consumers that only call spxn_accept_single(). */
 int16_t spxn_accept(void);
 
@@ -95,12 +109,16 @@ int16_t spxn_accept_single(void);
    Every call replaces any prior POLLIN receive grant. */
 int16_t spxn_poll(void);
 
-/* Returns bytes sent, 0..len. A short send is success, not an error:
-   the caller sends the remainder. */
+/* Largest single ROM SEND; longer requests return a short send. */
+#define SPXN_SEND_MAX 1024u
+
+/* Returns bytes sent, 0..min(len, SPXN_SEND_MAX). A short send is success,
+   not an error: the caller sends the remainder. */
 int16_t spxn_send(const void *buf, uint16_t len) SPXN_CALLEE;
 
 /* Returns bytes received. Only after the latest poll() reported SPXN_POLLIN,
-   else SPXN_EPOLLIN: the ROM's RECV blocks. One POLLIN permits one recv. */
+   else SPXN_EPOLLIN: the ROM's RECV blocks. One POLLIN permits one recv.
+   max == 0 returns 0 without the ROM and keeps the grant. */
 int16_t spxn_recv(void *buf, uint16_t max) SPXN_CALLEE;
 
 /* Valid from every state, including CLOSED. */

@@ -6,6 +6,7 @@
 ;
 ;   $007C PAGEOUT   $3FF9 PAGEIN   $3FFA HLCALL   $3FFD IXCALL
 ;   $3EAE.. VFS jump table, three bytes per slot
+;   $3EF0 SPECTRANEXT: controller operations 6 (cp/rm engines) and 8 (load)
 ;   $3F6F current mount point, $3F97+slot mount presence
 ;
 ; Every jump-table call is journalled (id, A, BC, DE, HL, current slot, the
@@ -91,6 +92,7 @@ defc ID_SETMOUNTPOINT = 12
 defc ID_UNSUPPORTED   = 13
 defc ID_RENAME        = 14
 defc ID_TRAPOFF       = 15
+defc ID_SPECTRANEXT   = 16
 
 defc ERR_NOENT   = $02
 defc ERR_EIO     = $03            ; errno.inc EIO
@@ -284,6 +286,19 @@ finish_err:
     ld iy,(sv_iy)
     scf
     ret
+
+; Firmware 1.4 UNLINK/MKDIR/CHMOD/RENAME failures leave the caller's page A in
+; A, not errno (F4). The host picks that byte; zero keeps the errno model.
+finish_pagea:
+    push hl
+    ld hl,fw14_page_a
+    inc (hl)
+    dec (hl)
+    jr z,finish_pagea_errno
+    ld a,(hl)
+finish_pagea_errno:
+    pop hl
+    jp finish_err
 
 ; HL = fault byte, a countdown to the one call that must fail. Each hit consumes
 ; one; only the hit that reaches zero returns a ROM error with carry. This lets
@@ -589,8 +604,14 @@ do_open:
     ld hl,(sv_hl)
     call find_file
     jr nc,do_open_have
-    ld a,(sv_flags+1)
-    and $01                       ; O_CREAT
+    ld a,(fw14_page_a)
+    or a
+    ld a,$01                      ; O_CREAT
+    jr z,do_open_mask
+    ld a,$03                      ; firmware 1.4: O_TRUNC alone creates (F7)
+do_open_mask:
+    ld hl,sv_flags+1
+    and (hl)
     jr nz,do_open_create
     ld a,ERR_NOENT
     jp finish_err
@@ -969,10 +990,10 @@ do_lseek_bad_kind:
 do_unlink:
     ld hl,fault_unlink
     call fault_hit
-    jp c,finish_err
+    jp c,finish_pagea
     ld hl,(sv_hl)
     call find_file
-    jp c,finish_err
+    jp c,finish_pagea
     ; Flash-backed files reject UNLINK with EIO; RAM exists still clears.
     bit 1,(ix+25)
     jr nz,do_unlink_committed
@@ -982,7 +1003,7 @@ do_unlink:
 do_unlink_committed:
 do_chmod_committed:
     ld a,ERR_EIO
-    jp finish_err
+    jp finish_pagea
 
 do_mkdir:
     call find_file
@@ -991,9 +1012,9 @@ do_mkdir:
     push hl
     call parent_exists
     pop hl
-    jp c,finish_err
+    jp c,finish_pagea
     call create_file
-    jp c,finish_err
+    jp c,finish_pagea
     ld (ix+25),13                 ; exists + directory + RAM parent
     xor a
     jp finish_ok
@@ -1007,15 +1028,15 @@ do_mkdir_exists:
     jp finish_ok
 do_mkdir_already_writable:
     ld a,ERR_EXIST
-    jp finish_err
+    jp finish_pagea
 
 do_chmod:
     ld hl,fault_chmod
     call fault_hit
-    jp c,finish_err
+    jp c,finish_pagea
     ld hl,(sv_hl)
     call find_file
-    jp c,finish_err
+    jp c,finish_pagea
     ld a,(sv_flags+1)
     and $80                       ; XFS commit flag $8000
     jr z,do_chmod_done
@@ -1782,10 +1803,10 @@ stub_trapoff:
 do_rename:
     ld hl,fault_rename
     call fault_hit
-    jp c,finish_err
+    jp c,finish_pagea
     ld hl,(sv_hl)
     call find_file
-    jp c,finish_err
+    jp c,finish_pagea
     push ix
     pop hl
     ld (parent_slash),hl
@@ -1828,6 +1849,138 @@ do_write_count_special:
 do_write_count_zero:
     ld bc,0
 do_write_count_finish:
+    xor a
+    jp finish_ok
+
+; $3EF0 SPECTRANEXT, only what the installer's controller fetch uses.
+; Operation 6 runs an engine: "cp" aliases the source found on the current
+; mount (prefix-less input) as the controller temporary named by DE; "rm"
+; forgets it, a missing one being success. Operation 8 copies from that
+; temporary into one cartridge page, never past the page end, and returns the
+; count in DEHL; EOF gives a short count. Its request bytes $80..$8A go to the
+; journal's spare bytes 37..47. Anything else fails with carry.
+do_spectranext:
+    ld hl,fault_ctl
+    call fault_hit
+    jp c,finish_err
+    ld a,(sv_a)
+    cp 8
+    jr z,do_load
+    cp 6
+    jr nz,do_ctl_fail
+    ld hl,(sv_bc)
+    ld a,(hl)
+    cp 'r'
+    jr z,do_engine_rm
+    cp 'c'
+    ld a,$FF                      ; engine -1: unknown
+    jp nz,finish_err
+    call phase_watch
+    ld hl,(sv_hl)
+    call find_file
+    ld a,$FE                      ; engine -2: I/O
+    jp c,finish_err
+    ld (ctl_file),ix
+    ld hl,(sv_de)
+    ld de,ctl_path
+    ld bc,24
+    ldir
+    jr do_engine_done
+do_engine_rm:
+    call ctl_named
+    jr nz,do_engine_done
+    ld hl,0
+    ld (ctl_file),hl
+do_engine_done:
+    xor a
+    jp finish_ok
+
+; Z when the path at sv_hl names the controller temporary.
+ctl_named:
+    ld hl,(sv_hl)
+    ld (sv_path),hl
+    ld ix,ctl_path
+    jp name_matches
+
+do_ctl_fail:
+    ld a,1
+    jp finish_err
+
+do_load:
+    ld hl,(sv_hl)
+    ld de,$80
+    add hl,de
+    push hl                       ; request fields from the offset on
+    ld hl,(log_last)
+    ld de,37
+    add hl,de
+    ex de,hl
+    pop hl
+    push hl
+    ld bc,11
+    ldir
+    call ctl_named
+    pop ix                        ; IX = request + $80
+    jr nz,do_ctl_fail
+    ld iy,(ctl_file)
+    bit 6,(iy+25)                 ; flat sources only
+    jr nz,do_ctl_fail
+    ld l,(ix+5)                   ; page offset
+    ld h,(ix+6)
+    ld e,(ix+7)                   ; length, low word
+    ld d,(ix+8)
+    add hl,de
+    jr c,do_ctl_fail
+    ld bc,PAGE_SIZE+1
+    or a
+    sbc hl,bc
+    jr nc,do_ctl_fail             ; past the end of the page
+    ld l,(iy+26)
+    ld h,(iy+27)
+    ld c,(ix+0)                   ; file offset, low word
+    ld b,(ix+1)
+    or a
+    sbc hl,bc
+    jr nc,do_load_left
+    ld hl,0
+do_load_left:
+    push hl
+    or a
+    sbc hl,de
+    pop hl
+    jr c,do_load_count            ; less left than asked: short count
+    ex de,hl
+do_load_count:
+    ld b,h
+    ld c,l
+    ld a,b
+    or c
+    jr z,do_load_done
+    ld a,(page_a)
+    push af
+    ld a,(ix+4)                   ; page
+    call page_setpagea
+    ld e,(ix+5)
+    ld d,(ix+6)
+    ld hl,PAGE_WINDOW
+    add hl,de
+    ex de,hl
+    ld l,(iy+30)
+    ld h,(iy+31)
+    push bc
+    ld c,(ix+0)
+    ld b,(ix+1)
+    add hl,bc
+    pop bc
+    push bc
+    ldir
+    pop bc
+    pop af
+    call page_setpagea
+do_load_done:
+    ld h,b
+    ld l,c
+    ld de,0
     xor a
     jp finish_ok
 
@@ -1896,6 +2049,10 @@ file_crc:      defs FILE_MAX * 2
 file_written:  defs FILE_MAX * 3
 fd_table:      defs FD_COUNT * FD_STRIDE
 page_table:    defs PAGE_COUNT
+fault_ctl:     defb 0
+fw14_page_a:   defb 0
+ctl_file:      defw 0
+ctl_path:      defs 24
 
 defc harness_log_ptr = log_ptr
 defc harness_result_bc = result_bc
@@ -1927,6 +2084,9 @@ defc harness_completed = completed
 defc harness_page_table = page_table
 defc harness_file_crc = file_crc
 defc harness_file_written = file_written
+defc harness_fault_ctl = fault_ctl
+defc harness_fw14_page_a = fw14_page_a
+defc harness_ctl_file = ctl_file
 
 ; ------------------------------------------------------------ jump table
     defs $3E7B - ASMPC
@@ -1961,8 +2121,17 @@ defc harness_file_written = file_written
     jp stub_unsupported           ; $3EE1 GETCWD
     jp stub_rename                ; $3EE4 RENAME
     jp stub_setmountpoint         ; $3EE7 SETMOUNTPOINT
+    defs $3EF0 - ASMPC
+    jp stub_spectranext           ; $3EF0 SPECTRANEXT
 
-; $3EEA..$3FF8 sits between SETMOUNTPOINT and PAGEIN.
+; $3EF3..$3F6E sits below the mount sysvars.
+stub_spectranext:
+    ld (log_id_store),a
+    ld a,ID_SPECTRANEXT
+    ld (log_id),a
+    ld a,(log_id_store)
+    call log_enter
+    jp do_spectranext
 stub_rename:
     ld (log_id_store),a
     ld a,ID_RENAME
@@ -1977,7 +2146,9 @@ stub_unsupported:
     ld a,(log_id_store)
     call log_enter
     jp do_unsupported
-
+IF ASMPC > CUR_SLOT
+    ERROR "jump-table stubs overlap the mount sysvars"
+ENDIF
 
     defs $3FF9 - ASMPC
     ret                           ; $3FF9 PAGEIN

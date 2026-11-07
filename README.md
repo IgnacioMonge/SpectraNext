@@ -8,7 +8,7 @@ an ESP-AT modem, esxDOS, SD storage, NextRegs, or a raw W5100 interface. It
 wraps the cartridge ROM jump table in a small z88dk C/ASM driver and supplies
 the tooling needed to integrate, verify, and deliver consumer programs.
 
-**Current contract:** driver API `0.12.0`. The latest physical-cartridge
+**Current contract:** driver API `0.13.0`. The latest physical-cartridge
 firmware with hardware acceptance is `1.0` (direct HTTPS launch, 2026-10-06);
 the minimum supported firmware is `0.9-6fc153a3`. Firmware 1.0 adds a version
 call (`spxinfo_version()`) that products can use to require it. Outbound TCP, inbound TCP, and XFS VFS
@@ -29,12 +29,13 @@ overlay rules. Firmware 1.1 and 1.2 hardware acceptance remain pending.
 | ROM bridge | `driver/spxn_rom.asm` | Jump-table dispatch, paging, register marshalling, carry/zero, and ROM error capture |
 | TCP and DNS | `spxn.c`, `spxresolve.c` | Detect, status, resolve, connect, listen, accept, poll, send, receive, close (`SPXN_OMIT_STATUS`/`SPXN_OMIT_ACCEPT` drop status and accept; `spxn_status.c` builds status alone) |
 | Wi-Fi management | `spxwifi.c` | Optional scan, SSID/BSSID/RSSI, join and disconnect with legacy firmware compatibility |
-| Complete TCP writes | `spxn_stream.c` | Finish positive short sends with bounded retry on zero-byte backpressure |
+| Complete TCP writes | `spxn_stream.c` | Finish positive short sends with bounded retry on zero-byte sends |
 | UDP and SNTP | `spxudp.c`, `spxtime.c` | Caller-owned datagrams and validated UTC/FAT timestamps |
-| TLS 1.2 | `spxtls.c` | Hostname-safe client connection through the cartridge's port-443 offload |
+| TLS 1.2 and SSH | `spxtls.c`, `spxssh.c` | Hostname-safe client connections through the cartridge's port-443 TLS offload; TLS on other ports and all of `spxssh` use the SSH/TLS offloads and backend selector and are not yet hardware-proven |
 | Native VFS | `spxf.c`, `spxf_replace.asm` | XFS files, directories, seek, persistence, and atomic replacement |
 | VFS compatibility | `adapters/xfs_compat.asm` | Compact, parameterized `esx_*` seam for existing consumers |
-| Mount management | `spxmount.c`, `spxmount_rom.asm` | Optional XFS, HTTP(S), and TNFS slot bindings |
+| Mount management | `spxmount.c`, `spxmount_rom.asm` | Optional XFS, HTTP(S), and TNFS slot bindings and slot URIs |
+| SRAM loading | `spxload.c` | Optional operation-8 load of a local XFS file into reserved cartridge SRAM pages |
 | Controller services | `spxinfo.c`, `spxengine.c` | Opaque controller text/messages, firmware version (1.0+), controller strings such as serial and matchmaking names (1.2+) and zero-copy engine calls such as JSONPath |
 | Proofs and tests | `driver/tests/`, `driver/*_proof/` | Host logic, real Z80 ABI/artifact gates, emulator checks, and bounded hardware proofs |
 | Port and delivery tools | `tools/dev.py`, `tools/port_pipeline.py` | Consumer gates, installer generation, deployment, TNFS, HTTP, and FuseX |
@@ -93,8 +94,10 @@ the assets and state that an existing application reads through esxDOS.
   descriptors are private and distinct.
 - TCP byte counts are limited to `SPXN_MAX_IO_SIZE` (32767); UDP datagrams are
   limited by the ROM to 2047 bytes.
-- Raw TCP destination ports 22 and 443 are rejected. SSH is unsupported; TLS
-  is client-only and explicitly provided by `spxtls_connect()` on port 443.
+- Raw TCP destination ports 22 and 443 are rejected. TLS is client-only and
+  explicitly provided by `spxtls_connect()` on port 443. TLS on other ports
+  (`spxtls_connect_port()`) and SSH (`spxssh_connect()`) are not yet
+  hardware-proven.
 - The cartridge owns NMI. Magic is a hard pause; applications do not install
   their own NMI handler.
 
@@ -204,7 +207,7 @@ unchanged. The binding workflow and exact manifest contract are in
 ## TCP API and state
 
 The public contract is [`driver/spxn.h`](driver/spxn.h). It exposes API version
-`0.12.0` as `SPXN_API_VERSION` (`0x000C00`) and the following operations:
+`0.13.0` as `SPXN_API_VERSION` (`0x000D00`) and the following operations:
 
 | Function | Contract |
 | --- | --- |
@@ -213,9 +216,9 @@ The public contract is [`driver/spxn.h`](driver/spxn.h). It exposes API version
 | `spxn_resolve(name, ip4be)` | DNS to four big-endian bytes suitable for connect |
 | `spxn_connect(ip4be, port)` | Open one outbound raw TCP stream |
 | `spxn_listen(port)` | Create, bind, and retain one listener |
-| `spxn_accept()` | Blocking accept; retain the distinct returned connection fd |
+| `spxn_accept()` | Blocking accept, only after poll reported `SPXN_POLLCON`; retain the distinct returned connection fd |
 | `spxn_poll()` | `0`, poll flag bits, or a negative driver error |
-| `spxn_send(buf, len)` | Return `0..len`; a positive short send is success |
+| `spxn_send(buf, len)` | Return `0..min(len, SPXN_SEND_MAX)` (1024); a positive short send is success |
 | `spxn_recv(buf, max)` | Receive once only after the latest poll granted `POLLIN` |
 | `spxn_close()` | Close all private socket fds; valid from every state |
 | `spxn_rom_error()` | Read the transient raw ROM error byte left by the latest shared trampoline failure |
@@ -237,8 +240,9 @@ Important stream rules:
 
 1. `SEND` may make a positive short write. Use `spxn_send_all()` when the
    caller needs all-or-error behavior.
-2. A zero-byte send is backpressure, not disconnect. The caller supplies the
-   total retry budget and a cooperative `spxn_send_idle()` hook.
+2. A zero-byte send is retried, not treated as disconnect; it is not
+   backpressure on firmware `1.4-5217bab9`. The caller supplies the total
+   retry budget and a cooperative `spxn_send_idle()` hook.
 3. ROM `RECV` blocks. Call `spxn_poll()` and require `SPXN_POLLIN` first.
    Each poll replaces the prior receive grant; one `POLLIN` permits one recv.
 4. For `POLLIN | POLLHUP`, drain the available data before handling hangup.
@@ -301,6 +305,12 @@ TLS 1.2 offload receives the hostname needed for SNI and certificate
 validation. After success, use ordinary `spxn_poll/send/recv/close`; bytes at
 the Z80 boundary are plaintext. Do not replace the hostname with a raw IP or
 separate resolution from the connect.
+
+`spxtls_connect_port(hostname, port)` does the same on any destination port,
+and [`spxssh.h`](driver/spxssh.h) exposes `spxssh_connect("user@host", port)`,
+whose stream starts with a text control phase (`TRUST?`, `PASSWORD?`, then
+`CONNECTED` or `ERROR ...`). Both use the backend selector off ports 443 and
+22 and are not yet hardware-proven.
 
 ## XFS storage
 
@@ -402,7 +412,12 @@ Join success means request acceptance; the consumer checks Wi-Fi/IP completion.
 
 - `spxmount_mount()` binds an exact caller-owned mount descriptor to slot 0-3;
   empty optional strings are `""`, not NULL. It does not select the slot.
-  Close a slot's files and directories before `spxmount_unmount()`.
+  Close a slot's files and directories before `spxmount_unmount()`. An
+  occupied slot returns `SPXMOUNT_EBUSY`. `spxmount_info(slot, uri128)` reads
+  the URI of a slot mounted by the XFS module.
+- `spxload_pages()` loads a local XFS file into caller-reserved cartridge SRAM
+  pages `$C0`–`$DF` through operation 8, with interrupts disabled; it is not
+  yet hardware-proven.
 - `spxinfo_read()` returns operation 7's result byte and opaque 128-byte text
   with guaranteed termination. Firmware 1.1 uses a message queue; empty text
   is valid and reading may consume a message. Use `spxinfo_version()` for
@@ -414,8 +429,9 @@ Join success means request acceptance; the consumer checks Wi-Fi/IP completion.
   string.
 - `spxengine_call(input, output, operation)` validates the controller mailbox
   limits and forwards an operation such as `jsonpath $.answer`. Input uses an
-  explicit `N:path` mount prefix; output is a path in RAM XFS without a mount
-  prefix and remains temporary until explicitly committed.
+  explicit `N:path` mount prefix or none for the current slot (required by
+  `rm`); output is a path in RAM XFS without a mount prefix and remains
+  temporary until explicitly committed.
 
 These modules add no code when they are not linked.
 

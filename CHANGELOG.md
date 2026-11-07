@@ -4,6 +4,31 @@
 
 ### Added
 
+- Driver API 0.13.0 takes firmware 1.4-5217bab9 as its baseline and adds:
+  `spxtls_connect_port()` (TLS on any port: other ports than 443 open the
+  socket with the `$FFF0` backend selector, as the vendor self-test does);
+  the optional `spxssh` module (`spxssh_connect("user@host", port)`, the SSH
+  offload with its TRUST?/PASSWORD?/CONNECTED control phase);
+  `spxmount_info()` (the URI of an XFS-module slot through MODULECALL
+  `$3D`/`$FF`); the optional `spxload` module (`spxload_pages()`, controller
+  op 8 loading a local XFS file straight into owned SRAM pages `$C0-$DF`);
+  `SPXMOUNT_EBUSY`, `SPXN_SEND_MAX`, `SPXN_HOST_MAX` and the
+  `SPXN_CONTROLLER_*` states; and opt-in `SPXMATCH_CHANNEL1`, which moves
+  matchmaking to controller mailbox channel 1. Host tests cover each; none is
+  proven on FuseX or the cartridge yet.
+- The generic installer has an opt-in `--controller-fetch` variant: the
+  controller copies the package to `/SPXI.PKG` with its `cp` engine and op 8
+  stages it into the reserved pages before the CRC, then `rm` removes it. The
+  default installer is unchanged in behaviour; the variant needs a hardware
+  proof before it can become the default.
+- `tools/firmware_ref.py check BUILD [--accept]` compares the facts the driver
+  depends on (controller ops and handler hashes, jump-table shapes, mailbox
+  submit, copy sizes, matchmaking sizes, RP2350 dispatch cap) with the
+  accepted baseline `tools/firmware_facts.json` and exits 1 on any change.
+- `tools/rsp.py` is a diagnostics-only GDB RSP client for FuseX and the
+  cartridge debugger bridge: console commands through `qRcmd` and memory
+  reads. It refuses `wifi-connect`, which the firmware logs in clear.
+
 - `tools/firmware_ref.py` downloads an OTA `SPECTRAN.EXT` (stable or beta),
   checks its header digest, and unpacks it into `build/firmware/<version>/`:
   the 32 Z80 flash pages and controller page `$48` disassembled with
@@ -160,6 +185,31 @@
 
 ### Changed
 
+- `spxn_send()` sends at most `SPXN_SEND_MAX` (1024) bytes per ROM SEND: on
+  1.4 the controller reports `$0800` free at once and copies the TX ring
+  later, so back-to-back 2047-byte SENDs could overwrite unsent bytes.
+- `spxf_read()` returns 0 at end of file (ROM carry with A = `$21`) and for a
+  zero-size request, instead of `SPXN_EROM`.
+- `spxmount_mount()` maps the page-0 dispatcher's `$2B` (no module claims the
+  protocol) to `SPXN_ENOTSUP` and `$2A` (slot already mounted) to
+  `SPXMOUNT_EBUSY`.
+- `spxengine_call()` accepts an input without an `N:` prefix (the current
+  slot), which the `rm` engine requires, and maps `-3` from `cp`, `rm` and
+  `lz4` to `SPXENGINE_EARGV` instead of a JSON error.
+- The ROM bridges return the raw ROM F (`ROM_ZERO` is now `0x40`); the IXCALL
+  target no longer passes through BSS, and held builds test the held flag
+  once, which shortens both bridges; every caller already masks the result.
+- `spxn_close()` closes the listener before the connected stream, so a
+  deferred firmware listener is not re-armed on the freed bank.
+- The installer computes the package CRC in place in the mapped SRAM window,
+  probes `SPXI.TMP` with a read-only OPEN, and decides leftovers and the
+  post-RENAME commit by carry (+9 bytes).
+- The sockets, storage, cart, driver, porting and toolchain docs take firmware
+  1.4-5217bab9 as the reference and record the behaviour the driver relies
+  on: zero-length RECV, asynchronous TX, mount-slot selection, page-A error
+  bytes, server-sized TNFS STAT, ACCEPT only after `SPXN_POLLCON`, and the
+  matchmaking mailbox exclusion.
+
 - `tools/dev bootstrap-fusex` pins stable FuseX `1.10.0-fusex-0.3` with firmware
   `1.1-88b77c01`, verifies the portable Windows x64 ZIP and extracts it without
   7z. Its ROM has no SN Index module, so the profile keeps such a ROM
@@ -206,6 +256,24 @@
   recorded in `docs/status.md`.
 
 ### Fixed
+
+- `spxn_recv()` and `spxudp_recvfrom()` with a zero size no longer reach ROM
+  RECV/RECVFROM, which has no zero-length check and copied 64 KiB over the
+  whole address space when data was pending.
+- XFS UNLINK, MKDIR, RMDIR and RENAME never select their mount slot, so after
+  a call on another XFS-module mount (HTTPS, SFTP) they acted on that mount.
+  `spxf_*`, `spxf_replace_atomic()` and the XFS adapter now run OPENDIR on the
+  same path first, which selects the slot without writing a buffer.
+- Failed UNLINK, MKDIR, RMDIR, RENAME, CHMOD, CHDIR and GETCWD return the
+  caller's page-A number, not an errno; the documented "EIO `$03`" was page 3.
+  `spxf_replace_atomic()` and the installer decide by carry, so a consumer
+  that leaves a reserved page mapped no longer fails every save.
+- `spxn_resolve()` rejects names longer than 63 characters, which controller
+  op 5 (64-byte copy) would pass without a terminator; path calls reject an
+  empty path, a trailing space (the ROM trims backwards without a bound) and
+  an `N:` prefix on a RENAME destination.
+- `spxmatch` refuses cartridge reads unless `spxn_rom_held` is set and links
+  only against a `SPXN_ROM_HELD` bridge; without it, it read the Spectrum ROM.
 
 - ROM HL/IX and MOUNT bridges restore caller IX/IY before restoring IFF,
   closing the interrupt window that could expose a ROM-clobbered IY to IM1.

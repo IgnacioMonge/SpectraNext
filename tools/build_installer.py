@@ -611,6 +611,7 @@ def _config_text(
     bar_palette: str | None = None,
     text_palette: str | None = None,
     force_install: bool = False,
+    controller_fetch: bool = False,
     panel_width: int = spectrum_screen.INSTALLER_PANEL_WIDTH,
 ) -> str:
     if len(package) > installer_package.MAX_PACKAGE_SIZE:
@@ -628,6 +629,7 @@ def _config_text(
             f"defc INSTALL_PACKAGE_SIZE = {len(package)}",
             f"defc INSTALL_PACKAGE_CRC = ${installer_package.crc16_ccitt(package):04X}",
             f"defc INSTALL_FORCE_INSTALL = {int(force_install)}",
+            f"defc INSTALL_CONTROLLER_FETCH = {int(controller_fetch)}",
             f"defc PROGRESS_X = {x}",
             f"defc PROGRESS_Y = {y}",
             f"defc PROGRESS_WIDTH = {panel_width}",
@@ -777,6 +779,7 @@ def build(
     assembler: str = "z88dk-z80asm",
     preview: Path | None = None,
     force_install: bool = False,
+    controller_fetch: bool = False,
 ) -> list[Path]:
     manifest_path = manifest_path.resolve()
     output = output.resolve()
@@ -805,6 +808,7 @@ def build(
         bar_palette=inputs.bar_palette,
         text_palette=inputs.text_palette,
         force_install=force_install,
+        controller_fetch=controller_fetch,
         panel_width=inputs.panel_width,
     )
     paths = _paths_text(
@@ -881,6 +885,11 @@ def main(argv: Iterable[str] | None = None) -> int:
         action="store_true",
         help="development only: reinstall even when local artifacts are current",
     )
+    parser.add_argument(
+        "--controller-fetch",
+        action="store_true",
+        help="firmware 1.4 proof only: fetch through controller cp and operation 8",
+    )
     args = parser.parse_args(argv)
     try:
         written = build(
@@ -890,6 +899,7 @@ def main(argv: Iterable[str] | None = None) -> int:
             assembler=args.assembler,
             preview=args.preview,
             force_install=args.force_install,
+            controller_fetch=args.controller_fetch,
         )
     except BuildError as error:
         print(f"error: {error}")

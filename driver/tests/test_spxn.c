@@ -114,6 +114,26 @@ static void test_connect_and_stream(void)
     /* One poll permits one recv. */
     assert(spxn_recv(buf, sizeof buf) == SPXN_EPOLLIN);
 
+    /* A zero-size recv never reaches ROM RECV (it would copy 64 KiB) and
+       keeps the grant for the next real read. */
+    expect(ROM_POLLFD, 0, 0, SPXN_POLLIN);
+    assert(spxn_poll() == SPXN_POLLIN);
+    assert(spxn_recv(buf, 0u) == 0);
+    expect(ROM_RECV, 0, 0, 1);
+    assert(spxn_recv(buf, sizeof buf) == 1);
+
+    /* One ROM SEND carries at most SPXN_SEND_MAX bytes. */
+    {
+        static const char big[3000];
+        struct rom_step s = { 0 };
+        s.addr = ROM_SEND;
+        s.check_bc = 1;
+        s.want_bc = SPXN_SEND_MAX;
+        s.out_bc = SPXN_SEND_MAX;
+        fake_rom_expect(s);
+        assert(spxn_send(big, sizeof big) == (int16_t)SPXN_SEND_MAX);
+    }
+
     /* A short send is success, not an error. */
     expect(ROM_SEND, 0, 0, 3);
     assert(spxn_send("hello", 5) == 3);
@@ -367,17 +387,19 @@ static void test_listen_accept_and_stream(void)
     fake_rom_expect(send_peer);
     assert(spxn_send("R", 1) == 1);
 
-    struct rom_step close_peer = { 0 };
-    close_peer.addr = ROM_CLOSE;
-    close_peer.check_a = 1;
-    close_peer.want_a = 3;
-    fake_rom_expect(close_peer);
-
+    /* Listener first: closing the stream first would re-listen a
+       deferred listener on the freed bank. */
     struct rom_step close_listener = { 0 };
     close_listener.addr = ROM_CLOSE;
     close_listener.check_a = 1;
     close_listener.want_a = 2;
     fake_rom_expect(close_listener);
+
+    struct rom_step close_peer = { 0 };
+    close_peer.addr = ROM_CLOSE;
+    close_peer.check_a = 1;
+    close_peer.want_a = 3;
+    fake_rom_expect(close_peer);
     spxn_close();
     assert(fake_rom_drained());
 }
@@ -485,6 +507,18 @@ static void test_resolve(void)
     assert(spxn_resolve("nowhere.invalid", out) == SPXN_EROM);
     assert(spxn_rom_error() == 0xEF);
     assert(fake_rom_drained());
+
+    /* Op 5 copies 64 bytes: 63 characters still fit, 64 never reach it. */
+    {
+        char name[SPXN_HOST_MAX + 2u];
+        memset(name, 'a', sizeof name - 1u);
+        name[sizeof name - 1u] = '\0';
+        assert(spxn_resolve(name, out) == SPXN_EINVAL);
+        name[SPXN_HOST_MAX] = '\0';
+        fake_rom_expect(s);
+        assert(spxn_resolve(name, out) == SPXN_OK);
+        assert(fake_rom_drained());
+    }
 }
 
 static void test_rom_error_latch_controls(void)

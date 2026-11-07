@@ -109,6 +109,8 @@ TEST_WIFI_JOIN := $(BUILD)/test_wifi_join_proof.exe
 TEST_PERSISTENCE := $(BUILD)/test_persistence_proof.exe
 TEST_TLS := $(BUILD)/test_spxtls.exe
 TEST_ENGINE := $(BUILD)/test_spxengine.exe
+TEST_LOAD := $(BUILD)/test_spxload.exe
+TEST_MATCH_CH1 := $(BUILD)/test_spxmatch_ch1.exe
 TEST_UDP := $(BUILD)/test_spxudp.exe
 TEST_TIME := $(BUILD)/test_spxtime.exe
 TEST_TIME_UDP := $(BUILD)/test_spxtime_udp.exe
@@ -225,7 +227,7 @@ accept-data-check: $(TAP) $(ACCEPT_DATA_TAP)
 		--normal-map $(BUILD)/proof.map \
 		--normal-code $(BUILD)/proof_CODE.bin
 
-test: test-tools $(TEST) $(TEST_FS) $(TEST_MOUNT) $(TEST_INFO) $(TEST_INFO_STRING) $(TEST_MATCH) $(TEST_INFO_PROOF) $(TEST_WIFI) $(TEST_WIFI_PROOF) $(TEST_WIFI_JOIN) $(TEST_PERSISTENCE) $(TEST_TLS) $(TEST_ENGINE) $(TEST_UDP) $(TEST_TIME) $(TEST_TIME_UDP) $(TEST_STREAM) $(TEST_ACCEPT) $(TEST_ACCEPT_DATA) $(TEST_STATUS_SPLIT) $(TEST_OMIT)
+test: test-tools $(TEST) $(TEST_FS) $(TEST_MOUNT) $(TEST_INFO) $(TEST_INFO_STRING) $(TEST_MATCH) $(TEST_INFO_PROOF) $(TEST_WIFI) $(TEST_WIFI_PROOF) $(TEST_WIFI_JOIN) $(TEST_PERSISTENCE) $(TEST_TLS) $(TEST_ENGINE) $(TEST_LOAD) $(TEST_MATCH_CH1) $(TEST_UDP) $(TEST_TIME) $(TEST_TIME_UDP) $(TEST_STREAM) $(TEST_ACCEPT) $(TEST_ACCEPT_DATA) $(TEST_STATUS_SPLIT) $(TEST_OMIT)
 	@./$(TEST)
 	@./$(TEST_FS)
 	@./$(TEST_MOUNT)
@@ -239,6 +241,8 @@ test: test-tools $(TEST) $(TEST_FS) $(TEST_MOUNT) $(TEST_INFO) $(TEST_INFO_STRIN
 	@./$(TEST_PERSISTENCE)
 	@./$(TEST_TLS)
 	@./$(TEST_ENGINE)
+	@./$(TEST_LOAD)
+	@./$(TEST_MATCH_CH1)
 	@./$(TEST_UDP)
 	@./$(TEST_TIME)
 	@./$(TEST_TIME_UDP)
@@ -299,7 +303,7 @@ $(WIFI_JOIN_TAP): spxwifi.c wifi_proof/main.c spxn_rom.asm console.asm spxwifi.h
 
 $(TLS_TAP): spxn.c spxn_status.c spxresolve.c spxn_stream.c spxtls.c tls_proof/main.c spxn_rom.asm console.asm spxn.h spxn_internal.h spxn_stream.h spxtls.h spxn_rom.h | $(BUILD)
 	$(CC) $(CFLAGS) spxn.c spxresolve.c spxn_stream.c spxtls.c tls_proof/main.c spxn_rom.asm console.asm -o $(BUILD)/tls-proof -create-app
-	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/tls-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxtls_connect' in t and '_spxn_internal_connect_tls_ip' in t and '_spxn_resolve' in t, 'TLS proof composition is incomplete'"
+	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/tls-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxtls_connect' in t and '_spxn_internal_connect_offload' in t and '_spxn_resolve' in t, 'TLS proof composition is incomplete'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(TLS_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
 $(ENGINE_TAP): spxengine.c spxf.c engine_proof/main.c spxn_rom.asm spxengine.h spxf.h spxn.h spxn_rom.h | $(BUILD)
@@ -353,8 +357,8 @@ $(ADAPTER_CHECK): spxn_rom.asm adapters/xfs_compat.asm tests/check_adapter_artif
 	@$(PYTHON) tests/test_xfs_adapter_harness.py
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ADAPTER_CHECK)'); print(p, p.stat().st_size, 'bytes')"
 
-$(Z80_CHECK): Makefile spxmatch.c spxmatch.h spxn.c spxn_status.c spxresolve.c spxn_stream.c spxudp.c spxtime.c spxf.c spxf_replace.asm spxmount.c spxinfo.c spxwifi.c spxtls.c spxengine.c spxn_rom.asm spxmount_rom.asm tests/z80_surface_check.c tests/check_mount_artifact.py spxn.h spxn_internal.h spxn_stream.h spxudp.h spxtime.h spxf.h spxmount.h spxmount_rom.h spxinfo.h spxwifi.h spxtls.h spxengine.h spxn_rom.h | $(BUILD)
-	$(CC) $(CFLAGS) spxn.c spxmatch.c spxresolve.c spxn_stream.c spxudp.c spxtime.c spxf.c spxf_replace.asm spxmount.c spxinfo.c spxwifi.c spxtls.c spxengine.c tests/z80_surface_check.c spxn_rom.asm spxmount_rom.asm -o $(Z80_CHECK_BASE)
+$(Z80_CHECK): Makefile spxmatch.c spxmatch.h spxn.c spxn_status.c spxresolve.c spxn_stream.c spxudp.c spxtime.c spxf.c spxf_replace.asm spxmount.c spxinfo.c spxwifi.c spxtls.c spxssh.c spxengine.c spxload.c spxn_rom.asm spxmount_rom.asm tests/z80_surface_check.c tests/check_mount_artifact.py spxn.h spxn_internal.h spxn_stream.h spxudp.h spxtime.h spxf.h spxmount.h spxmount_rom.h spxinfo.h spxwifi.h spxtls.h spxengine.h spxn_rom.h | $(BUILD)
+	$(CC) $(CFLAGS) -Ca-DSPXN_ROM_HELD spxn.c spxmatch.c spxresolve.c spxn_stream.c spxudp.c spxtime.c spxf.c spxf_replace.asm spxmount.c spxinfo.c spxwifi.c spxtls.c spxssh.c spxengine.c spxload.c tests/z80_surface_check.c spxn_rom.asm spxmount_rom.asm -o $(Z80_CHECK_BASE)
 	@$(PYTHON) tests/check_mount_artifact.py --map $(Z80_CHECK_BASE).map --bin $(Z80_CHECK)
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(Z80_CHECK_BASE).map').read_text(encoding='utf-8', errors='replace'); assert '_spxn_rom_dump' not in t and '_spxn_rom_probe' not in t, 'proof ROM diagnostics leaked into product surface'; assert '_spxf_rename' in t and '_spxf_replace_atomic' in t, 'RENAME/replace-atomic missing from target surface'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(Z80_CHECK)'); print(p, p.stat().st_size, 'bytes')"
@@ -407,11 +411,18 @@ $(TEST_WIFI_JOIN): spxwifi.c wifi_proof/main.c tests/test_wifi_proof.c tests/wif
 $(TEST_PERSISTENCE): persistence_proof/main.c tests/test_persistence_proof.c spxf.h spxn.h spxn_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) -I. tests/test_persistence_proof.c -o $@
 
-$(TEST_TLS): spxn.c spxn_status.c spxresolve.c spxtls.c tests/test_spxtls.c tests/fake_rom.c spxn.h spxn_internal.h spxtls.h spxn_rom.h tests/fake_rom.h | $(BUILD)
-	$(HOSTCC) $(HOSTFLAGS) spxn.c spxresolve.c spxtls.c tests/test_spxtls.c tests/fake_rom.c -o $@
+$(TEST_TLS): spxn.c spxn_status.c spxresolve.c spxtls.c spxssh.c tests/test_spxtls.c tests/fake_rom.c spxn.h spxn_internal.h spxtls.h spxssh.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) spxn.c spxresolve.c spxtls.c spxssh.c tests/test_spxtls.c tests/fake_rom.c -o $@
 
 $(TEST_ENGINE): spxengine.c tests/test_spxengine.c tests/fake_rom.c spxengine.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxengine.c tests/test_spxengine.c tests/fake_rom.c -o $@
+
+$(TEST_LOAD): spxload.c tests/test_spxload.c tests/fake_rom.c spxload.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) spxload.c tests/test_spxload.c tests/fake_rom.c -o $@
+
+# The same matchmaking rules on controller mailbox channel 1.
+$(TEST_MATCH_CH1): spxn.c spxn_status.c spxresolve.c spxmatch.c tests/test_spxmatch.c tests/fake_rom.c spxmatch.h spxn.h spxn_internal.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) -DSPXMATCH_CHANNEL1 spxn.c spxresolve.c tests/test_spxmatch.c tests/fake_rom.c -o $@
 
 $(TEST_UDP): spxudp.c tests/test_spxudp.c tests/fake_rom.c spxudp.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxudp.c tests/test_spxudp.c tests/fake_rom.c -o $@

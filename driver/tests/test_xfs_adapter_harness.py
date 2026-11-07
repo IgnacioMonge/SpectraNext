@@ -90,12 +90,46 @@ def build_driver(
     return image, symbols
 
 
+PRIMED = ("MKDIR", "UNLINK", "RENAME")
+
+
+def strip_primers(calls):
+    """XFS MKDIR, UNLINK and RENAME do not select their mount, so the adapter
+    first runs OPENDIR (and CLOSEDIR when it opens) on the same path. Require
+    that primer before each of them, then drop it so the remaining assertions
+    see the storage protocol itself."""
+    out = []
+    i = 0
+    while i < len(calls):
+        call = calls[i]
+        if call.name == "OPENDIR":
+            j = i + 1
+            if not call.failed and j < len(calls) and calls[j].name == "CLOSEDIR":
+                j += 1
+            if (
+                j < len(calls)
+                and calls[j].name in PRIMED
+                and calls[j].path == call.path
+            ):
+                out.append(calls[j])
+                i = j + 1
+                continue
+        check(
+            call.name not in PRIMED,
+            f"{call.name} {call.path!r} ran without a mount primer",
+        )
+        out.append(call)
+        i += 1
+    return out
+
+
 def save(image, symbols, files, *, faults=None, mode=0):
     candidate = bytearray(image)
     candidate[symbols["xfs_test_mode"] - 0x6000] = mode
     result = run_installer(
         bytes(candidate), files, mounted=(0, 2), start_slot=2, faults=faults
     )
+    result.calls = strip_primers(result.calls)
     stage = result.memory[symbols["xfs_stage"]]
     failed = result.memory[symbols["xfs_failed"]]
     return result, stage, failed
@@ -309,7 +343,9 @@ def case_missing_dir_open_fails(image, symbols) -> None:
 
 
 def case_created_dir_must_verify(image, symbols) -> None:
-    result, stage, failed = save(image, symbols, [], faults={"opendir": 2})
+    # OPENDIR 1 finds no /CFG, OPENDIR 2 is the MKDIR mount primer, and
+    # OPENDIR 3 is the verification that must fail.
+    result, stage, failed = save(image, symbols, [], faults={"opendir": 3})
     check(failed == 1, "an invisible newly created directory must fail the save")
     check(stage == STAGE_DIR_VERIFY, f"directory verify failure reported stage {stage}")
     check(not result.named("OPEN"), "child creation ran after failed directory verify")

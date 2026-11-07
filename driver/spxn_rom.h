@@ -49,13 +49,14 @@
 #define ROM_CLOSEDIR       0x3EDB  /* HLCALL: A dir */
 #define ROM_RENAME         0x3EE4  /* IXCALL: HL source, DE destination */
 #define ROM_SETMOUNTPOINT  0x3EE7  /* HLCALL: A slot 0..3 */
+#define ROM_MODULECALL     0x3FF8  /* IXCALL: HL = module ID << 8 | function */
 
 #define SOCK_STREAM        0x01    /* include/sockdefs.inc */
 #define SOCK_DGRAM         0x02    /* include/sockdefs.inc */
 
 /* Flags returned by the primitives. */
 #define ROM_CARRY          0x01    /* the ROM reported an error */
-#define ROM_ZERO           0x02    /* POLLFD: nothing ready */
+#define ROM_ZERO           0x40    /* POLLFD: nothing ready (Z80 F bit 6) */
 #define ROM_ERR_ENOENT     0x02    /* include/errno.inc: no such file */
 #define ROM_ERR_EIO        0x03    /* include/errno.inc: I/O error */
 #define ROM_ERR_EOF        0x21    /* include/errno.inc: READDIR exhausted */
@@ -94,7 +95,9 @@ extern uint8_t spxn_rom_held;
 #endif
 
 /* Both page the cart in, call, and return with it paged out. IX and IY
-   are preserved. A, BC, DE and HL are written back into spxn_regs. */
+   are preserved. A, BC, DE and HL are written back into spxn_regs. The
+   result is the ROM's raw F register: test it with ROM_CARRY and ROM_ZERO,
+   never compare it whole. */
 uint8_t spxn_rom_hlcall(uint16_t addr) SPXN_FASTCALL;
 uint8_t spxn_rom_ixcall(uint16_t addr) SPXN_FASTCALL;
 

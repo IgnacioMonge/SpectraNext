@@ -3,6 +3,7 @@
 #include <stdio.h>
 
 #include "../spxtls.h"
+#include "../spxssh.h"
 #include "fake_rom.h"
 
 static const uint8_t ip[4] = { 93u, 184u, 216u, 34u };
@@ -126,9 +127,60 @@ static void test_failures_rollback(void)
     assert(fake_rom_drained());
 }
 
+/* Any other port selects the backend in SOCKET's DE ($FFF0 TLS, $FFF1 SSH);
+   443 and 22 keep the plain socket the controller already offloads. */
+static void expect_offload(const char *host, uint16_t selector, uint16_t port)
+{
+    struct rom_step step = { 0 };
+
+    expect_resolve(host);
+    step.addr = ROM_SOCKET;
+    step.check_de = 1u;
+    step.want_de = selector;
+    step.out_a = 5u;
+    fake_rom_expect(step);
+    step = (struct rom_step){ 0 };
+    step.addr = ROM_CONNECT;
+    step.check_bc = 1u;
+    step.want_bc = port;
+    fake_rom_expect(step);
+}
+
+static void test_selected_ports(void)
+{
+    static const char host[] = "mqtt.example.com";
+    static const char login[] = "user@shell.example.com";
+
+    driver_reset(1);
+    expect_offload(host, 0xFFF0u, 8883u);
+    assert(spxtls_connect_port(host, 8883u) == SPXN_OK);
+    expect(ROM_CLOSE, 0u, 0u, 0u);
+    spxn_close();
+
+    expect_offload(host, 0u, 443u);
+    assert(spxtls_connect_port(host, 443u) == SPXN_OK);
+    expect(ROM_CLOSE, 0u, 0u, 0u);
+    spxn_close();
+
+    expect_offload(login, 0xFFF1u, 2220u);
+    assert(spxssh_connect(login, 2220u) == SPXN_OK);
+    expect(ROM_CLOSE, 0u, 0u, 0u);
+    spxn_close();
+
+    expect_offload(login, 0u, 22u);
+    assert(spxssh_connect(login, 22u) == SPXN_OK);
+    expect(ROM_CLOSE, 0u, 0u, 0u);
+    spxn_close();
+
+    assert(spxtls_connect_port(host, 0u) == SPXN_EINVAL);
+    assert(spxssh_connect("", 22u) == SPXN_EINVAL);
+    assert(fake_rom_drained());
+}
+
 int main(void)
 {
     test_tls_sequence();
+    test_selected_ports();
     test_guards();
     test_failures_rollback();
     puts("all TLS offload rules hold");

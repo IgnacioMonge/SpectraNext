@@ -10,7 +10,12 @@
 /* TLS must resolve a hostname before CONNECT so the controller can recover
    SNI from its DNS cache. Keep the state check before that ROM call. */
 int16_t spxn_internal_require_closed(void);
-int16_t spxn_internal_connect_tls_ip(const uint8_t *ip4be) SPXN_FASTCALL;
+/* SOCKET with DE = selector, then CONNECT. 0: plain (443 is TLS and 22 SSH
+   by port); SPXN_SELECT_TLS / SPXN_SELECT_SSH: that backend on any port. */
+#define SPXN_SELECT_TLS 0xFFF0u
+#define SPXN_SELECT_SSH 0xFFF1u
+int16_t spxn_internal_connect_offload(const uint8_t *ip4be, uint16_t port,
+                                      uint16_t selector) SPXN_CALLEE;
 
 /* A matchmaking host opens a stream socket itself and never issues ROM
    CONNECT. Call only in CLOSED (spxn_internal_require_closed() first): make

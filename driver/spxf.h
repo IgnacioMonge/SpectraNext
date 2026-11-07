@@ -56,7 +56,9 @@ int16_t spxf_open(const char *path, uint16_t flags, uint16_t mode) SPXN_CALLEE;
 /* DE reaches the ROM exactly as given; BC is zero. Kept for proof code. */
 int16_t spxf_open_raw(const char *path, uint16_t de) SPXN_CALLEE;
 
-/* Both return the byte count, which may be short, or a negative error. */
+/* Both return the byte count, which may be short, or a negative error.
+   spxf_read returns 0 at end of file (ROM carry with A = EOF $21) and for
+   max == 0 without calling the ROM. */
 int16_t spxf_read(uint8_t fd, void *buf, uint16_t max) SPXN_CALLEE;
 int16_t spxf_write(uint8_t fd, const void *buf, uint16_t len) SPXN_CALLEE;
 
@@ -66,12 +68,19 @@ int16_t spxf_seek(uint8_t fd, int32_t offset, uint8_t whence,
                   uint32_t *position) SPXN_CALLEE;
 
 int16_t spxf_close(uint8_t fd) SPXN_FASTCALL;
+
+/* Path calls refuse an empty path or one ending in a space (SPXN_EINVAL).
+   XFS UNLINK, MKDIR, RMDIR and RENAME do not select their mount, so each of
+   these first runs OPENDIR/CLOSEDIR on the same path (RENAME: the source) to
+   point the XFS module at the right slot. On failure the carry is the
+   result; A is the caller's page-A number, not an errno. */
 int16_t spxf_unlink(const char *path) SPXN_FASTCALL;
 int16_t spxf_mkdir(const char *path) SPXN_FASTCALL;
 int16_t spxf_rmdir(const char *path) SPXN_FASTCALL;
 
 /* Public RENAME vector, hardware-proven on the platform minimum firmware
-   0.9-6fc153a3. */
+   0.9-6fc153a3. The destination is not prefix-parsed: an N: prefix there
+   returns SPXN_EINVAL. */
 int16_t spxf_rename(const char *source, const char *destination) SPXN_CALLEE;
 
 /* Moves a visible RAM file/directory into flash on local XFS. Older accepted

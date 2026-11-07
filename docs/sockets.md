@@ -46,8 +46,16 @@ The UDP endpoint layout, bound from the stock ROM on 2026-08-19, is:
 | 4 | 2 | remote/source port, host-order `uint16_t` in RAM |
 | 6 | 2 | local port, host-order `uint16_t` in RAM; zero on SENDTO selects an ephemeral port |
 
-The ROM rejects UDP payload lengths of 2048 bytes or more. `RECVFROM`, like
-`RECV`, is blocking; use `POLLFD` and require `POLLIN` first. TCP remains
+UDP payloads are limited to 2047 bytes. Firmware `1.4-5217bab9` `SENDTO`
+truncates a payload of 2048 bytes or more to 2047 instead of rejecting it
+(`$081A`–`$0829`), so `spxudp_sendto()` rejects such lengths before the ROM.
+That build reads the destination endpoint when the controller's worker sends
+the datagram, not when `SENDTO` returns: use one destination per socket.
+`RECVFROM`, like `RECV`, is blocking; use `POLLFD` and require `POLLIN` first.
+Neither checks for a zero length (`$0319`–`$036F` in `1.4-5217bab9`): with
+data pending, `BC = 0` reaches `LDIR` and copies 64 KiB. `spxn_recv()` and
+`spxudp_recvfrom()` therefore return 0 for a zero size without calling the
+ROM. TCP remains
 `SOCKET` / `BIND` / `LISTEN` / `ACCEPT` / `CONNECT` / `SEND` / `RECV`.
 
 The portable C TCP API is narrower than the 16-bit ROM word: its signed
@@ -67,6 +75,7 @@ Checked 2026-10-29; the boundary depends on the firmware build:
 | [spectranext/rom](https://github.com/spectranext/rom/commit/097b9bc48c2f6a40d4c04e810503b91e41eaad38) source; `1.2-c11ebaa1` (FuseX 0.4/0.6) | At most one datagram: the payload length from the 8-byte header bounds the copy, and a tail longer than `max` is discarded silently. A zero-length `SENDTO` payload is sent (source only) | Source; `F_datagram_body` at `$0510` in the image |
 | `1.2-148c48bd`, `1.2-f844ddb7` (FuseX 0.7/0.8) | `min(max, bytes queued)`, as in the stock Spectranet ROM. With more than one datagram queued, one call can continue into the next | Disassembly of `RECVFROM` at `$0826` |
 | Physical 1.2 OTA | Unknown | — |
+| `1.4-5217bab9` | The 8-byte header, then `min(max, bytes queued)`, which crosses datagram boundaries: a short `max` leaves a tail that the next call reads as a header. Pass the full buffer capacity | Disassembly of `RECVFROM` at `$082F`–`$0891` |
 
 Inference, not a binding: keep at most one datagram outstanding per exchange,
 and give `RECVFROM` room for the largest expected datagram. `spxtime.c` sends

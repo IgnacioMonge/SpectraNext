@@ -23,9 +23,15 @@
 
 /* Run one controller engine operation.
  *
- * input must be "N:path" for mount slot N=0..3. output is a path on the
+ * input is "N:path" for mount slot N=0..3, or a path without a prefix, which
+ * uses the current slot (rm accepts only that form). output is a path on the
  * controller RAM XFS and must not carry a mount prefix. operation is an
- * argv-shaped command such as "jsonpath $.answer". All three strings are
+ * argv-shaped command of at most 32 arguments; single quotes group an
+ * argument. Engines: "jsonpath" (alias "json"), "xpath" (each expression is
+ * one output column), "cp" / "cp OFFSET LENGTH" (deletes the output first,
+ * so copy to a fresh temporary and rename), "rm" (a missing file is
+ * success) and "lz4". For cp, rm and lz4 a raw -3 means bad arguments and
+ * translates to SPXENGINE_EARGV, not SPXENGINE_EJSON. All three strings are
  * copied by the ROM into fixed controller mailboxes, so this wrapper rejects
  * unterminated or overlong values before touching the ROM.
  *

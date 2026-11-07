@@ -44,6 +44,9 @@ O_WRONLY_TRUNC = 0x0202
 O_WRONLY_CREATE_TRUNC = 0x0302
 XFS_COMMIT = 0x8000
 SOURCE_SLOT = 2
+# Firmware 1.4 leaves the caller's page A in A when UNLINK/CHMOD/RENAME fail.
+# A reserved-page number proves the installer decides on carry alone.
+PAGE_A = 0xC3
 # Large sources sit above the installer's fetch bounce buffer, which is the
 # only RAM the fetch phase writes besides the SRAM window.
 LARGE_SOURCE = installer_package.OUT_BASE + 0x400
@@ -118,6 +121,7 @@ def source(package: bytes, slot: int = SOURCE_SLOT) -> MockFile:
 
 def run(installer: bytes, files: list[MockFile], **options):
     options.setdefault("start_slot", SOURCE_SLOT)
+    options.setdefault("firmware_14_page_a", PAGE_A)
     return run_installer(installer, files, paging=True, **options)
 
 
@@ -383,7 +387,8 @@ def case_multi_block_install() -> None:
 def case_leftover_committed_replace_temp(
     installer: bytes, package: bytes, launcher: bytes, payload: bytes
 ) -> None:
-    """Hardware UNLINK of leftover committed SPXI.TMP is EIO $03; truncate, skip CHMOD."""
+    """UNLINK of a leftover committed SPXI.TMP carries with page A, not errno;
+    the carry alone makes the installer truncate it and skip the second CHMOD."""
     result = run(
         installer,
         [
@@ -400,8 +405,8 @@ def case_leftover_committed_replace_temp(
         if call.slot == 0 and call.path == REPLACE_NAME
     ]
     check(
-        unlinks and unlinks[0].failed and unlinks[0].out_a == 0x03,
-        "leftover committed SPXI.TMP UNLINK was not EIO $03",
+        unlinks and unlinks[0].failed and unlinks[0].out_a == PAGE_A,
+        "leftover committed SPXI.TMP UNLINK did not carry with page A",
     )
     write_opens = [
         call
@@ -723,31 +728,73 @@ def case_truncated_package(installer: bytes, package: bytes) -> None:
     assert_pages_released(result, "truncated package")
 
 
-def case_replace_unlink_failure_stops_install(installer: bytes, package: bytes) -> None:
-    result = run(installer, [source(package)], faults={"unlink": 1})
-    check(result.result_bc == 1, "a failed leftover UNLINK must fail the installer")
+def case_missing_replace_temp_is_not_unlinked(installer: bytes, package: bytes) -> None:
+    """A missing SPXI.TMP is found by OPEN's real ENOENT, not by UNLINK."""
+    result = run(installer, [source(package)])
+    check(result.result_bc == 0, "fresh install reported failure")
+    check(not result.named("UNLINK"), "a missing SPXI.TMP was UNLINKed")
+    probes = [
+        c
+        for c in result.named("OPEN")
+        if c.path == REPLACE_NAME and c.de == O_RDONLY and c.failed
+    ]
+    check(
+        len(probes) == 3 and all(c.out_a == 0x02 for c in probes),
+        "each entry did not probe SPXI.TMP with OPEN before creating it",
+    )
+
+
+def case_leftover_unlink_carry_takes_committed_path(
+    installer: bytes, package: bytes, launcher: bytes, payload: bytes
+) -> None:
+    """Any UNLINK carry is a committed leftover: the byte in A is page A."""
+    result = run(
+        installer,
+        [
+            MockFile(REPLACE_NAME, 0, b"RAM-LEFTOVER", committed=False, capacity=0x0400),
+            source(package),
+        ],
+        faults={"unlink": 1},
+    )
+    check(result.result_bc == 0, "an UNLINK carry on a leftover failed the installer")
     unlinks = result.named("UNLINK")
     check(
         unlinks and unlinks[0].failed and unlinks[0].path == REPLACE_NAME,
         "leftover UNLINK fault was not exercised",
     )
+    write_opens = [
+        c
+        for c in result.named("OPEN")
+        if not c.failed and c.path == REPLACE_NAME and c.de != O_RDONLY
+    ]
     check(
-        not any(c.name == "RENAME" and not c.failed for c in result.calls),
-        "a failed leftover UNLINK still renamed over the destination",
+        write_opens and write_opens[0].de == O_WRONLY_TRUNC,
+        "an UNLINK carry did not truncate the leftover with $0202",
     )
-    for name in (LAUNCHER, DATA_NAME, MARKER):
-        check(live(result, name) is None, f"{name} was published after UNLINK failed")
+    first_rename = next(
+        index
+        for index, call in enumerate(result.calls)
+        if call.name == "RENAME" and not call.failed
+    )
+    check(
+        not any(
+            c.name == "CHMOD" and c.path == REPLACE_NAME
+            for c in result.calls[:first_rename]
+        ),
+        "an UNLINK carry still committed the leftover a second time",
+    )
+    check(installed(result, LAUNCHER, launcher), "launcher was not installed")
+    check(installed(result, DATA_NAME, payload), "payload was not installed")
 
 
 def case_rollback_unlink_failure(installer: bytes, package: bytes) -> None:
-    result = run(installer, [source(package)], faults={"write": 1, "unlink": 2})
+    result = run(installer, [source(package)], faults={"write": 1, "unlink": 1})
     check(result.result_bc == 1, "failed rollback unlink reported success")
     unlinks = result.named("UNLINK")
     check(
-        len(unlinks) == 2 and unlinks[0].result == 0x02,
-        "the leftover probe (ENOENT) did not precede the rollback",
+        len(unlinks) == 1 and unlinks[0].failed,
+        "the rollback UNLINK fault was not exercised",
     )
-    check(unlinks[-1].failed, "rollback unlink fault was not exercised")
     residue = live(result, REPLACE_NAME)
     check(
         residue is not None and not residue.committed,
@@ -767,10 +814,34 @@ def case_commit_failure(installer: bytes, package: bytes) -> None:
     check(live(result, REPLACE_NAME) is None, "a failed commit left the replace temporary")
 
 
+def case_publish_commit_carry_is_tolerated(
+    installer: bytes, package: bytes, launcher: bytes, payload: bytes
+) -> None:
+    """The CHMOD after RENAME carries with page A when the name is already
+    durable; no byte separates that from a failure, so any carry is accepted."""
+    result = run(installer, [source(package)])
+    check(result.result_bc == 0, "a carry from the post-RENAME CHMOD failed the install")
+    published = [
+        c for c in result.named("CHMOD") if c.path in (LAUNCHER, DATA_NAME, MARKER)
+    ]
+    check(
+        len(published) == 3 and all(c.failed and c.out_a == PAGE_A for c in published),
+        "the post-RENAME CHMOD did not carry with page A",
+    )
+    check(installed(result, LAUNCHER, launcher), "launcher was not installed")
+    check(installed(result, DATA_NAME, payload), "payload was not installed")
+    check(
+        installed(result, MARKER, b"SPXV" + bytes(VERSION)),
+        "version marker was not installed",
+    )
+
+
 def case_late_commit_failure_has_no_current_marker(
     installer: bytes, package: bytes
 ) -> None:
-    result = run(installer, [source(package)], faults={"chmod": 2})
+    # CHMOD 1 commits the launcher's temporary, 2 publishes it (any carry is
+    # tolerated there), 3 commits the payload's temporary and must fail.
+    result = run(installer, [source(package)], faults={"chmod": 3})
     check(result.result_bc == 1, "a later entry commit failure must fail the installer")
     launcher = live(result, LAUNCHER)
     check(
@@ -1020,6 +1091,113 @@ def case_entry_larger_than_ram() -> int:
     return len(big)
 
 
+CONTROLLER_COPY = "/SPXI.PKG"
+
+
+def c_string(result, address: int) -> bytes:
+    return result.memory[address : result.memory.index(0, address)]
+
+
+def error_text(result) -> str:
+    """The rendered "ERROR <stage> <code>" text, read from the image."""
+    at = result.memory.find(b"ERROR ", installer_package.INSTALLER_ADDR)
+    return result.memory[at : at + 10].decode("ascii")
+
+
+def case_controller_fetch() -> None:
+    """Variant: the controller copies the package (cp), each reserved page is
+    loaded by operation 8, the copy is removed (rm) and the pages are checked
+    in place. The shared "ctl" fault counts cp, then each load, then rm."""
+    package, payloads = large_fixture(0x53505849, (15_000, 14_500, 3_000))
+    pages = installer_package.sram_pages(len(package))
+    installer = assemble(package, controller_fetch=True)
+    result = run(installer, [source(package)])
+    check(result.result_bc == 0, "controller fetch install reported failure")
+    for name, data in payloads.items():
+        check(installed(result, name, data), f"controller fetch corrupted {name}")
+    check(not result.controller_temp, "the controller copy was not removed")
+    assert_pages_released(result, "controller fetch")
+    check(result.phase_fault == 0, "controller fetch returned to the source slot")
+    check(
+        not [c for c in result.calls if c.slot == SOURCE_SLOT and c.name in ("OPEN", "READ")],
+        "controller fetch still read the package through the ROM",
+    )
+    ctl = result.named("SPECTRANEXT")
+    check(
+        [c.a for c in ctl] == [6] + [8] * pages + [6],
+        f"controller operations were {[c.a for c in ctl]}",
+    )
+    copy, remove = ctl[0], ctl[-1]
+    check(
+        c_string(result, copy.bc) == b"cp"
+        and copy.path == PACKAGE_NAME
+        and copy.slot == SOURCE_SLOT
+        and c_string(result, copy.de) == CONTROLLER_COPY.encode(),
+        "cp did not copy the package from the current mount",
+    )
+    check(
+        c_string(result, remove.bc) == b"rm" and remove.path == CONTROLLER_COPY,
+        "rm did not remove the controller copy",
+    )
+    used = set()
+    for index, load in enumerate(ctl[1:-1]):
+        offset = int.from_bytes(load.request[0:4], "little")
+        page = load.request[4]
+        length = int.from_bytes(load.request[7:11], "little")
+        check(
+            load.path == CONTROLLER_COPY
+            and offset == index * 0x1000
+            and load.request[5:7] == bytes(2)
+            and length == min(0x1000, len(package) - offset)
+            and 0xC0 <= page <= 0xDF
+            and page not in used,
+            f"operation 8 request {index} was {load.request.hex()}",
+        )
+        used.add(page)
+    first_local = min(
+        index
+        for index, call in enumerate(result.calls)
+        if call.slot == 0 and call.name != "SETMOUNTPOINT"
+    )
+    check(
+        result.calls.index(remove) < first_local,
+        "a local XFS call ran before the controller copy was removed",
+    )
+
+    panels = {}
+    for label, hit, code in (
+        ("cp", 1, "03"),
+        ("second load", 3, "03"),
+        ("rm", pages + 2, "03"),
+    ):
+        failed = run(installer, [source(package)], faults={"ctl": hit})
+        panels[label] = bytes(
+            failed.memory[address] for address in sorted(installer_panel_addresses("bottom"))
+        )
+        rejected_before_local_calls(failed, f"controller {label} failure")
+        last = failed.named("SPECTRANEXT")[-1]
+        check(
+            last.a == 6 and c_string(failed, last.bc) == b"rm",
+            f"controller {label} failure did not remove the copy",
+        )
+        check(
+            failed.controller_temp == (label == "rm"),
+            f"controller {label} failure left the wrong copy state",
+        )
+        check(
+            error_text(failed) == f"ERROR P {code}",
+            f"controller {label} failure rendered {error_text(failed)!r}",
+        )
+    check(
+        panels["cp"] != panels["rm"],
+        "the bar did not advance while operation 8 loaded the pages",
+    )
+    short = run(installer, [source(package[:-1])])
+    rejected_before_local_calls(short, "a truncated controller copy")
+    check(not short.controller_temp, "a truncated controller copy was not removed")
+    check(error_text(short) == "ERROR P FE", f"short copy rendered {error_text(short)!r}")
+
+
 SRAM_SELFTEST = r"""
 ; Host-only self-test composed with the real installer modules. It drives the
 ; staging primitives across every reserved page and the 64K boundary; BC = 0
@@ -1170,6 +1348,11 @@ st_tail_compare:
     call st_seek24
     call fetch_request
     jp nz,st_fail
+    ld a,7
+    ld (st_stage),a
+    call crc_table_init
+    call staged_crc               ; in place, across every page and 64K
+    jp nz,st_fail
     call sram_release
     ld bc,0
     ld hl,0
@@ -1273,6 +1456,17 @@ st_gen:   defs 3
 """
 
 
+def selftest_pattern(size: int) -> bytes:
+    """The bytes st_fill writes at every package offset."""
+    out = bytearray(size)
+    for offset in range(size):
+        middle = (offset >> 8) & 0xFF
+        high = (offset >> 16) & 0xFF
+        mix = ((high << 3) | (high >> 5)) & 0xFF ^ (middle * 3) & 0xFF
+        out[offset] = (((offset & 0xFF) ^ mix) + 0x5A) & 0xFF
+    return bytes(out)
+
+
 def assemble_sram_selftest(package_size: int) -> tuple[bytes, int]:
     import re
     import shutil
@@ -1285,7 +1479,8 @@ def assemble_sram_selftest(package_size: int) -> tuple[bytes, int]:
             if asm.name not in {"installer_config.asm", "installer_paths.asm", "harness_rom.asm"}:
                 shutil.copy2(asm, work / asm.name)
         (work / "installer_config.asm").write_text(
-            build_installer._config_text(bytes(package_size), "bottom"), encoding="ascii"
+            build_installer._config_text(selftest_pattern(package_size), "bottom"),
+            encoding="ascii",
         )
         (work / "installer_paths.asm").write_text(
             build_installer._paths_text(PACKAGE_NAME), encoding="ascii"
@@ -1343,9 +1538,11 @@ def main() -> int:
     case_write_failure(installer, package)
     case_read_failure(installer, package)
     case_truncated_package(installer, package)
-    case_replace_unlink_failure_stops_install(installer, package)
+    case_missing_replace_temp_is_not_unlinked(installer, package)
+    case_leftover_unlink_carry_takes_committed_path(installer, package, launcher, payload)
     case_rollback_unlink_failure(installer, package)
     case_commit_failure(installer, package)
+    case_publish_commit_carry_is_tolerated(installer, package, launcher, payload)
     case_late_commit_failure_has_no_current_marker(installer, package)
     case_resource_mount(installer, package, payload)
     case_runtime_rejects_launcher_cardinality(package)
@@ -1355,6 +1552,7 @@ def main() -> int:
     case_staged_bytes_are_checked(installer, package)
     case_sram_exhaustion(package)
     staged = case_multi_page_staging_round_trip()
+    case_controller_fetch()
     large = case_entry_larger_than_ram()
     case_sram_staging_24bit()
     print(

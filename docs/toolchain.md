@@ -550,8 +550,9 @@ the Spectrum off normally, power it on, and run the same TAP: `ATOMIC PASS 2/3`,
 `TARGET NEW EXACT`, `SOURCE ABSENT`. Power off, power on, and run it again:
 `DURABLE PASS 3/3` and `PASS OBSERVED`. Never pull the cart or connect USB-C
 while the Spectrum is powered. Platform-minimum firmware `0.9-6fc153a3` is
-required. The helper ignores `EIO` `$03` from the initial `UNLINK` of a missing
-`/`-absolute temp; that is the firmware code, not `ENOENT`.
+required. The helper ignores any carry from its initial `UNLINK` of the temp:
+for a missing `/`-absolute temp the firmware returns `$03`, which is not an
+errno ([storage](storage.md#calls)).
 
 ### TLS/HTTPS proof
 
@@ -600,6 +601,37 @@ Compile with `-debug` and `-m`. RAM at `$4000+` permits four software
 breakpoints; ROM below `$4000` has one hardware breakpoint. On a trap the cart
 maps its debugger stub at `$0000-$0FFF`; the Z80 executes that stub rather than
 being electrically halted.
+
+## Firmware and RSP diagnostics
+
+`tools/firmware_ref.py` unpacks and disassembles an OTA image
+([firmware image](firmware-image.md)). After `build`, `check` compares the
+facts the driver depends on with the accepted baseline
+`tools/firmware_facts.json` (`1.4-5217bab9`):
+
+```
+python tools/firmware_ref.py check build/firmware/<version>
+python tools/firmware_ref.py check build/firmware/<version> --accept
+```
+
+`check` exits 1 when a driver fact changes or the baseline is missing. Review
+each listed change against the canon before `--accept` rewrites the baseline.
+
+`tools/rsp.py` is a diagnostics-only GDB remote-serial-protocol client for
+FuseX and the cartridge's ESP32-C3 debugger bridge:
+
+```
+python tools/rsp.py HOST [--port 1337] monitor "controller-debug on"
+python tools/rsp.py HOST [--port 1337] read 0x5C00 16
+```
+
+`monitor` sends a console command through `qRcmd`, such as
+`controller-debug on` to trace every mailbox operation or `metadata` for the
+OTA build tag; `read` reads memory with `m`. The port defaults to the FuseX
+GDB port 1337; the cartridge's RSP port is not established. The debugger is
+unauthenticated on the LAN, so use it only on a trusted network. The client
+refuses `wifi-connect`, because the firmware logs the Wi-Fi password in clear.
+Delivery stays TNFS pull.
 
 ## BASIC command traps
 

@@ -31,6 +31,26 @@ static void reset(void)
     fake_rom_reset(1);
 }
 
+/* XFS UNLINK/MKDIR/RMDIR/RENAME do not select their mount: the driver first
+   runs OPENDIR on the same path, and CLOSEDIR if that opened a directory. */
+static void expect_prime(const char *p, uint8_t opened)
+{
+    struct rom_step o = { 0 };
+    o.addr = ROM_OPENDIR;
+    o.check_hl = 1;
+    o.want_hl = (uint16_t)(uintptr_t)p;
+    o.carry = (uint8_t)!opened;
+    o.out_a = opened ? 9u : 0x02u;
+    fake_rom_expect(o);
+    if (opened) {
+        struct rom_step c = { 0 };
+        c.addr = ROM_CLOSEDIR;
+        c.check_a = 1;
+        c.want_a = 9;
+        fake_rom_expect(c);
+    }
+}
+
 static void test_open_passes_full_flags_and_mode(void)
 {
     reset();
@@ -72,6 +92,18 @@ static void test_read_uses_de_and_write_uses_hl(void)
     r.out_bc = 20;
     fake_rom_expect(r);
     assert(spxf_read(5, buf, sizeof buf) == 20);
+
+    /* XFS end of file is carry with A = EOF: a zero-byte read, not an error.
+       A zero-size request never reaches the ROM. */
+    r.carry = 1;
+    r.out_a = ROM_ERR_EOF;
+    r.out_bc = 0;
+    fake_rom_expect(r);
+    assert(spxf_read(5, buf, sizeof buf) == 0);
+    assert(spxf_read(5, buf, 0u) == 0);
+    r.out_a = ROM_ERR_EIO;
+    fake_rom_expect(r);
+    assert(spxf_read(5, buf, sizeof buf) == SPXN_EROM);
 
     struct rom_step w = { 0 };
     w.addr = ROM_WRITE;
@@ -263,6 +295,7 @@ static void test_seek_uses_signed_dehl_and_returns_position(void)
 static void test_mkdir_uses_path_in_hl(void)
 {
     reset();
+    expect_prime(path, 0);
     struct rom_step s = { 0 };
     s.addr = ROM_MKDIR;
     s.check_hl = 1;
@@ -270,6 +303,7 @@ static void test_mkdir_uses_path_in_hl(void)
     fake_rom_expect(s);
     assert(spxf_mkdir(path) == SPXN_OK);
 
+    expect_prime(path, 1);
     struct rom_step bad = { 0 };
     bad.addr = ROM_MKDIR;
     bad.carry = 1;
@@ -282,6 +316,7 @@ static void test_unlink_uses_path_in_hl(void)
 {
     reset();
     {
+        expect_prime(path, 0);
         struct rom_step s = { 0 };
         s.addr = ROM_UNLINK;
         s.check_hl = 1;
@@ -290,6 +325,7 @@ static void test_unlink_uses_path_in_hl(void)
         assert(spxf_unlink(path) == SPXN_OK);
     }
     {
+        expect_prime(path, 1);
         struct rom_step s = { 0 };
         s.addr = ROM_UNLINK;
         s.carry = 1;
@@ -303,6 +339,7 @@ static void test_rmdir_uses_path_in_hl(void)
 {
     reset();
     {
+        expect_prime(path, 0);
         struct rom_step s = { 0 };
         s.addr = ROM_RMDIR;
         s.check_hl = 1;
@@ -311,6 +348,7 @@ static void test_rmdir_uses_path_in_hl(void)
         assert(spxf_rmdir(path) == SPXN_OK);
     }
     {
+        expect_prime(path, 1);
         struct rom_step s = { 0 };
         s.addr = ROM_RMDIR;
         s.carry = 1;
@@ -326,6 +364,7 @@ static void test_rename_uses_both_paths(void)
 
     reset();
     {
+        expect_prime(path, 0);
         struct rom_step s = { 0 };
         s.addr = ROM_RENAME;
         s.check_hl = 1;
@@ -336,6 +375,7 @@ static void test_rename_uses_both_paths(void)
         assert(spxf_rename(path, destination) == SPXN_OK);
     }
     {
+        expect_prime(path, 0);
         struct rom_step s = { 0 };
         s.addr = ROM_RENAME;
         s.carry = 1;
@@ -344,6 +384,8 @@ static void test_rename_uses_both_paths(void)
         assert(spxf_rename(path, destination) == SPXN_EROM);
         assert(spxn_rom_error() == 0x02u);
     }
+    /* RENAME does not parse a slot prefix on its destination. */
+    assert(spxf_rename(path, "3:/X") == SPXN_EINVAL);
     assert(fake_rom_drained());
 }
 
@@ -504,6 +546,9 @@ static void test_argument_and_namespace_guards(void)
     assert(spxf_select_slot(4) == SPXN_EINVAL);
     assert(spxf_open(0, SPXF_RDONLY, 0) == SPXN_EINVAL);
     assert(spxf_unlink(0) == SPXN_EINVAL);
+    assert(spxf_unlink("") == SPXN_EINVAL);
+    assert(spxf_unlink("/A ") == SPXN_EINVAL);   /* ROM trims spaces unbounded */
+    assert(spxf_rename(path, "") == SPXN_EINVAL);
     assert(spxf_mkdir(0) == SPXN_EINVAL);
     assert(spxf_rmdir(0) == SPXN_EINVAL);
     assert(spxf_rename(0, path) == SPXN_EINVAL);

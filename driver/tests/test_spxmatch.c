@@ -20,8 +20,15 @@ static uint8_t socket_table[256];      /* $3F00 | fd */
 
 #include "fake_rom.h"
 
+uint8_t spxn_rom_held = 1u;            /* the consumer's held burst */
+
+#ifdef SPXMATCH_CHANNEL1
+#define COMMAND   0x3FCu              /* $1FFC */
+#define STATUS    0x3FDu              /* $1FFD */
+#else
 #define COMMAND   0x7FEu              /* $1FFE */
 #define STATUS    0x7FFu              /* $1FFF */
+#endif
 #define UNTOUCHED 0xA5u
 
 static uint8_t controller_page = 0x48u;
@@ -396,8 +403,20 @@ static void test_peer_requests_and_snapshot(void)
     }
 }
 
+/* Without a held burst the reads would hit the Spectrum ROM: refuse them
+   before any ROM call. */
+static void test_requires_held_burst(void)
+{
+    fake_rom_reset(1);
+    spxn_rom_held = 0u;
+    assert(spxmatch_status() == SPXN_EROM);
+    assert(fake_rom_position() == 0);
+    spxn_rom_held = 1u;
+}
+
 int main(void)
 {
+    test_requires_held_burst();
     test_open_index();
     test_current_socket_index();
     test_open_failures();

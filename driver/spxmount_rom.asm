@@ -18,7 +18,8 @@ defc PAGEOUT   = $007C
 defc ROM_MOUNT = $3EA8
 
 ; uint8_t spxmount_rom_mount(const struct spxmount_spec *spec) fastcall
-; HL = descriptor, _spxn_regs.a = slot. Returns ROM_CARRY/ROM_ZERO bits.
+; HL = descriptor, _spxn_regs.a = slot. Returns the raw ROM F; test it with
+; ROM_CARRY/ROM_ZERO.
 _spxmount_rom_mount:
     call asm_z80_push_di
     push iy
@@ -46,13 +47,6 @@ _spxmount_rom_mount:
     jr   nc, no_rom_error
     ld   (_spxn_rom_last_error), a
 no_rom_error:
-    ld   l, 0
-    jr   nc, no_carry
-    set  0, l
-no_carry:
-    jr   nz, no_zero
-    set  1, l
-no_zero:
+    ld   l, c               ; raw ROM F: ROM_CARRY bit 0, ROM_ZERO bit 6
     ld   h, 0
-
     ret

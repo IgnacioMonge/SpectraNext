@@ -187,6 +187,26 @@ static void test_udp_pointer_and_count_guards(void)
     assert(spxudp_poll(&socket) == SPXN_POLLIN);
     assert(spxudp_recvfrom(&socket, buffer, 1u, &endpoint) == SPXN_EPROTO);
     assert(fake_rom_drained());
+
+    /* A zero-size recvfrom never reaches the ROM and keeps the grant. */
+    fake_rom_reset(1);
+    step = (struct rom_step){0};
+    step.addr = ROM_SOCKET;
+    step.out_a = 0x34u;
+    fake_rom_expect(step);
+    step = (struct rom_step){0};
+    step.addr = ROM_POLLFD;
+    step.out_bc = SPXN_POLLIN;
+    fake_rom_expect(step);
+    step = (struct rom_step){0};
+    step.addr = ROM_RECVFROM;
+    step.out_bc = 1u;
+    fake_rom_expect(step);
+    assert(spxudp_open(&socket) == SPXN_OK);
+    assert(spxudp_poll(&socket) == SPXN_POLLIN);
+    assert(spxudp_recvfrom(&socket, buffer, 0u, &endpoint) == 0);
+    assert(spxudp_recvfrom(&socket, buffer, 1u, &endpoint) == 1);
+    assert(fake_rom_drained());
 }
 
 int main(void)

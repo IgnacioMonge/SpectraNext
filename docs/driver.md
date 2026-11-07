@@ -117,8 +117,12 @@ bytes BSS over the empty bridge baseline; the ASM body is 349 bytes and uses at
 most 14 additional driver-owned stack bytes beyond function entry, including
 the bridge's transient IXCALL pushes. `spxf_replace_atomic()` writes and commits
 a caller-owned temp, then renames it over the existing target so `OLD` is not
-truncated first. Its initial `UNLINK` treats both `ENOENT` and `EIO` as absent:
-firmware `0.9-6fc153a3` returns `EIO` `$03` for a missing `/`-absolute path.
+truncated first. It first runs `OPENDIR` on the temp path, plus `CLOSEDIR`
+if that opened, so that the `UNLINK` after it acts on the right mount
+([storage](storage.md#limits-and-rules)). That initial `UNLINK` is best effort: any carry
+counts as absent, because a failed `UNLINK` returns the caller's page-A number
+in `A`, not an errno; the following `OPEN` reports the real error. Firmware
+`0.9-6fc153a3` returned `$03` there for a missing `/`-absolute path.
 The compact `esx_freplace` remains non-atomic, but slash-free paths now use
 `GETCWD` so the parent scan and relative `OPEN` address the same directory.
 
@@ -130,8 +134,20 @@ not select it.
 `spxtls.c` is an optional client extension for the cartridge's transparent
 TLS 1.2 offload. Its hostname-only `spxtls_connect()` performs DNS immediately
 before the reserved port-443 connect so SNI and certificate validation use the
-same name. Successful connections reuse `spxn_poll/send/recv/close`; raw
-`spxn_connect()` continues to reject 443 and 22.
+same name. `spxtls_connect_port(hostname, port)` does the same on any
+destination port: 443 stays the plain port-443 socket, and other ports open
+the socket with the TLS selector (`DE` = `$FFF0`,
+[cart](cart.md#destination-ports-that-are-not-raw-tcp)). The handshake may
+still be running when it returns; a `SPXN_POLLHUP` before data means the
+handshake or certificate check failed. `spxssh.c` is the matching optional SSH
+client: `spxssh_connect("user@host", port)` resolves immediately before
+connecting, uses port 22 plainly and `DE` = `$FFF1` on any other port, and
+leaves a text control phase on the stream (`TRUST?`, `PASSWORD?`, then
+`CONNECTED` before shell bytes, or `ERROR ...`). The controller runs one SSH
+session at a time. Neither the non-443 TLS path nor `spxssh` is
+hardware-proven yet. Successful connections reuse
+`spxn_poll/send/recv/close`; raw `spxn_connect()` continues to reject 443 and
+22.
 
 `spxengine.c` is an optional controller-compute extension. Its zero-copy
 `spxengine_call()` validates the fixed ROM mailbox bounds and forwards input
@@ -174,7 +190,22 @@ A consumer schedules the one-at-a-time commands, cancels or leaves
 through `MATCH` and then closes with `spxn_close()`. Because it reads
 `$1800..$1FFF` and `$3F00..$3FFF` directly, it works only while the caller
 holds the cartridge mapped (`SPXN_ROM_HELD`, see [Execution](#execution)).
+`spxmatch.c` therefore links only against a `SPXN_ROM_HELD` build of
+`spxn_rom.asm`, and while `spxn_rom_held` is 0 its reads return `SPXN_EROM`
+(`spxmatch_socket_index()`: `SPXN_EBADSTATE`) without touching memory.
 Layouts: [firmware 1.2 review](firmware-1.2.md#matchmaking-host-without-the-menu).
+
+Mailbox exclusion: `spxmatch` requests return without waiting, and the
+channel-0 submit helper has no busy check (page `$48` `$21AD`,
+`1.4-5217bab9`). While `spxmatch_status()` reports `SPXMATCH_BUSY`, issue no
+other controller call: no `$3EF0` operation (`spxn_status`, `spxinfo`,
+`spxwifi`, `spxengine`, `spxload`), no `spxn_resolve()` (`GETHOSTBYNAME` is
+controller op 5 there) and no XFS file read (op 8). From that build's listing,
+such a call returns when the match command completes and takes its reply as
+its own, and the controller then overwrites that reply; this is inferred, not
+observed. The optional `SPXMATCH_CHANNEL1` build moves the requests to
+mailbox channel 1 (workspace `$1C00`, command/status `$1FFC`/`$1FFD`), which
+the 1.4 controller serves; FuseX support for it is not established.
 
 The compatibility adapter has one active file-or-directory binding. By default,
 opening another closes its owned predecessor. The optional
@@ -254,7 +285,7 @@ compatibility adapter remain in this repository.
 | `spectrum_net_listen` | `SOCKET` → `BIND` → `LISTEN`; retain the listener fd |
 | `spectrum_net_wait_pc_connect` | `ACCEPT(listener_fd)`; retain the distinct returned connection fd |
 | `spectrum_net_read_payload` | `POLLFD` → `RECV` into the tree's existing ring, then the tree's own line/payload parser |
-| `spectrum_net_send_text` | `spxn_send_all()` finishes positive short sends and bounded zero-send backpressure |
+| `spectrum_net_send_text` | `spxn_send_all()` finishes positive short sends and retries zero-byte sends within a bound |
 | `spectrum_net_send_ping` | same loop, protocol unchanged |
 | `spectrum_net_background_drain` | `POLLFD`, then `RECV` only on `POLLIN` |
 | `spectrum_net_payload_scratch`, `_payload_flags`, `_link_activity` | unchanged semantics, backed by the adapter's own state |
@@ -284,10 +315,12 @@ caller supplies larger scratch. Live UDP remains a consumer-product validation.
 `spxn_send()` deliberately preserves the ROM result `0…len`; products that
 need all-or-error semantics link `spxn_stream.c`, provide one cooperative
 `spxn_send_idle()` hook, and call `spxn_send_all()`. Positive short sends
-advance the pointer immediately. A zero-byte send means W5100 backpressure,
-not disconnect: the helper idles and retries until its caller-supplied total
-zero-send budget is exhausted. A negative driver result is returned unchanged;
-budget exhaustion returns `SPXN_ESENDSTALL`.
+advance the pointer immediately. A zero-byte send is not a disconnect: the
+helper idles and retries until its caller-supplied total zero-send budget is
+exhausted. It is not backpressure on `1.4-5217bab9` either: that controller
+always reports `$0800` bytes of TX space free and copies the data
+asynchronously (RP2350 `0x20004328`–`0x2000434C`). A negative driver result
+is returned unchanged; budget exhaustion returns `SPXN_ESENDSTALL`.
 
 ## What the backend absorbs
 
@@ -295,7 +328,7 @@ These are the reasons the seam is at `link.h` and not lower. The reusable
 driver plus the consumer's seam absorb them so no session code changes:
 
 1. **Short send.** `SEND` returns `0…len`. The adapter uses
-   `spxn_send_all()` or an equivalent loop; zero is retryable backpressure.
+   `spxn_send_all()` or an equivalent loop; zero is retried within a budget.
 2. **Poll before recv.** `RECV` blocks; the adapter never calls it
    without `POLLIN`.
 3. **Drain before hangup.** `POLLIN|POLLHUP` drains first, then reports
@@ -303,7 +336,10 @@ driver plus the consumer's seam absorb them so no session code changes:
 4. **Two inbound fds.** LISTEN retains `listen_fd`; successful ACCEPT stores
    its returned `conn_fd`. POLL/RECV/SEND use `conn_fd`; close releases both.
 5. **Blocking accept.** `ACCEPT` waits for a peer. Enter it only at the
-   product's existing wait-for-client seam.
+   product's existing wait-for-client seam, and only after `spxn_poll()`
+   reported `SPXN_POLLCON`, when it returns at once. ROM `ACCEPT` spins with
+   interrupts disabled, no timeout and no exit on disconnect (`$0695`–`$069E`
+   in `1.4-5217bab9`).
 6. **Paging.** `HLCALL` / `IXCALL` page in and out per call. No public
    function leaves the cart in.
 7. **No AT dialogue.** Preflight, prompts, guard waits, and baud
@@ -318,11 +354,11 @@ tree must answer them before its first Spectranext build:
 | --- | --- |
 | 48K only; assume no host banking (`memory.md`) | A tree that needs 128K has no Spectranext build |
 | No time syscall (`porting.md` q2) | Wall-clock time comes from `spxtime_sntp()` over UDP/123 or nowhere; relative clocks fine |
-| TLS only on destination 443 | No MQTT 8883, no IRC 6697 |
+| TLS off port 443 and SSH off port 22 only through the selector (`spxtls_connect_port()`, `spxssh_connect()`), not yet hardware-proven | MQTT 8883 or IRC 6697 depends on that proof |
 | Storage is XFS; HTTP mounts read-only | Config and saves need the RAM layer plus commit |
 | NMI belongs to the cart | No own NMI handler; Magic is a hard pause |
 | Foreground only | No jump-table call from an ISR |
-| `ACCEPT` blocks until a peer arrives | The existing wait-for-client UI must surround the call; do not invoke it from a frame loop or ISR |
+| `ACCEPT` blocks until a peer arrives, with interrupts disabled and no timeout | The existing wait-for-client UI must surround the call; call it only after `SPXN_POLLCON`, never from a frame loop or ISR |
 
 Refuse at compile time (`#error`) or return the existing failure code.
 Do not emulate.
@@ -390,14 +426,22 @@ If `SOCKET` succeeds and a later `BIND`, `LISTEN`, or `CONNECT` fails,
 the driver `CLOSE`s that fd before returning. No leaked handle.
 
 `close` is valid from every state, including `CLOSED`. It closes
-whichever of listen-fd and conn-fd are open, then enters `CLOSED`. A
+whichever of listen-fd and conn-fd are open, the listener first, then enters
+`CLOSED`. That order avoids a spurious re-listen: in `1.4-5217bab9` the next
+`CLOSE` of any socket re-opens a deferred listener (`$06E0`–`$06F3`). A
 failed `CLOSE` from the ROM still forgets the fd: the handle is unusable
 and must not be reused.
 
 ## Stream
 
 `send` may return `0 … len`. A positive short send is success, not an error,
-and zero is ordinary backpressure. Raw callers must finish the remainder.
+and zero is retried, although it is not backpressure on `1.4-5217bab9`. Raw
+callers must finish the remainder. `spxn_send()` passes at most
+`SPXN_SEND_MAX` (1024) bytes to each ROM `SEND` and returns a short send for
+a longer request: `1.4-5217bab9` reports TX free `$0800` and copies
+asynchronously from a queue with no fullness check, so back-to-back 2047-byte
+sends could overwrite bytes not yet sent. The cap mitigates that; it does not
+remove it.
 The reference adapter path is `spxn_send_all(buf, len, zero_budget)` from
 `spxn_stream.h`: it returns `SPXN_OK`, preserves a negative `spxn_send()`
 error, or returns `SPXN_ESENDSTALL` after the bounded number of zero-byte
@@ -411,7 +455,9 @@ out-of-contract count with `SPXN_EPROTO`, and `spxn_send_all` relies on that
 checked bound when advancing its pointer.
 
 `recv` is called only when `poll` has `POLLIN`. Otherwise the driver
-returns `SPXN_EPOLLIN` and does **not** call `RECV` (which blocks).
+returns `SPXN_EPOLLIN` and does **not** call `RECV` (which blocks). A `max` of
+0 returns 0 without the ROM and keeps the grant: ROM `RECV` has no zero-length
+check and would copy 64 KiB ([sockets](sockets.md#calls)).
 
 If `poll` returns `POLLIN|POLLHUP`, drain with `recv` first, then treat
 hangup. Do not `close` while unread data is flagged.
@@ -428,8 +474,11 @@ state; successful `ACCEPT` does.
 destinations **22** and **443** (`SPXN_EPORT`). Unsupported hardware returns
 `SPXN_ENOTSUP` before port policy is applied.
 
-TLS on 443 is exposed explicitly by `spxtls_connect(hostname)`. SSH (22) is
-out.
+TLS on 443 is exposed explicitly by `spxtls_connect(hostname)`, and on any
+other port by `spxtls_connect_port(hostname, port)` (`SOCKET` `DE` = `$FFF0`).
+SSH is `spxssh_connect("user@host", port)`: port 22 plainly, any other port
+with `DE` = `$FFF1`. The non-443 TLS path and SSH are not yet
+hardware-proven.
 
 `listen` binds a local port. Offload is a **destination** feature;
 `listen` does not reject 22 or 443.
@@ -524,10 +573,16 @@ table.
 `status` invokes `$3EF0` operation 0. It returns controller state, Wi-Fi
 state, and four IPv4 bytes in the cartridge's **host order**. It is the
 backend primitive used by family adapters for cold-start and warm preflight;
-it performs no UART, AT dialogue, or radio reconfiguration.
+it performs no UART, AT dialogue, or radio reconfiguration. `spxn.h` names
+the controller byte `SPXN_CONTROLLER_NOT_READY` (0), `SPXN_CONTROLLER_UPDATING`
+(1) and `SPXN_CONTROLLER_READY` (2); require READY before Wi-Fi or engine
+calls.
 
 `resolve` writes four **big-endian** IPv4 bytes (`GETHOSTBYNAME`). Do
-not use `$3EF0` op 5 here.
+not use `$3EF0` op 5 here. Names longer than `SPXN_HOST_MAX` (63) return
+`SPXN_EINVAL` before the ROM: controller op 5 copies exactly 64 bytes from
+`HL` (page `$48` `$214C`, `1.4-5217bab9`), so a longer name would arrive
+without its terminator.
 
 `poll` returns `0` if idle, or the wiki flag bits (`POLLCON=1`,
 `POLLHUP=2`, `POLLIN=4`, `POLLNVAL=128`), or a negative `SPXN_*`.
@@ -549,7 +604,9 @@ Do not link `libsocket` in v0. The body is an ASM jump-table shim.
 intended semantics; minor changes only add backward-compatible surface; patches
 preserve declarations and may correct behavior that violated the documented
 semantics. The
-current contract is **0.12.0**, for firmware `0.9-6fc153a3` or later. Source files remain selectively linkable: DNS
+current contract is **0.13.0**, for firmware `0.9-6fc153a3` or later; its
+`1.4-5217bab9`-derived surfaces (`spxtls_connect_port()`, `spxssh_connect()`,
+`spxmount_info()`, `spxload_pages()`) have not been checked on earlier builds. Source files remain selectively linkable: DNS
 is `spxresolve.c`, not part of the TCP state machine.
 
 ```
@@ -565,12 +622,14 @@ driver/
   spxtime.c       reusable SNTP-to-UTC service
   spxf.h spxf.c   general storage backend (docs/storage.md)
   spxf_replace.asm  standalone native atomic replace
-  spxmount.c      optional mount/unmount API
+  spxmount.c      optional mount/unmount/mount-info API
   spxmount_rom.asm  IX-argument MOUNT bridge, linked only with spxmount
   spxinfo.c       optional raw controller message/version/string API
   spxwifi.c       optional stateless Wi-Fi scan/AP/connect/disconnect API
-  spxtls.c        optional hostname-safe TLS 1.2 client API
+  spxtls.c        optional hostname-safe TLS 1.2 client API, any port
+  spxssh.c        optional SSH client API, any port
   spxengine.c     optional controller engine-call API
+  spxload.c       optional operation-8 loader into reserved SRAM pages
   spxmatch.c      optional stateless matchmaking-host mailbox API
   adapters/       compact compatibility seams owned by this driver
   console.asm     $043B console for the proof TAP
@@ -593,8 +652,9 @@ entry point, so every call that carries a pointer or the low offset word in HL
 change.
 `MOUNT` alone wants its descriptor in IX, so optional `spxmount_rom.asm` pages
 the cart explicitly, calls the raw entry and pages out while preserving IX,
-IY, carry and zero. `tests/check_mount_artifact.py` binds that sequence in the
-linked target artifact.
+IY, carry and zero, and returns the raw ROM F like the shared bridges.
+`tests/check_mount_artifact.py` binds that sequence in the linked target
+artifact.
 
 `con.asm` would be a better name for the console, but `CON` is a reserved
 device on Windows and git cannot open such a path.
@@ -602,8 +662,9 @@ device on Windows and git cannot open such a path.
 Registers reach the ROM through one struct rather than the C calling
 convention, because the ROM wants A, BC, DE and HL in combinations no C
 prototype expresses. `spxn_rom_hlcall` and `spxn_rom_ixcall` load that
-block, call the trampoline, and write back what came out, reporting carry
-and zero as bits. IX and IY are pushed around every call: IX is SDCC's frame
+block, call the trampoline, and write back what came out, returning the raw
+ROM F. Callers only mask it with `ROM_CARRY` (`0x01`) and `ROM_ZERO` (`0x40`,
+Z80 F bit 6). IX and IY are pushed around every call: IX is SDCC's frame
 pointer under `sdcc_iy`, IY is reserved by z88dk, and the ROM promises neither.
 The shared bridges and MOUNT save IX/IY above the saved IFF word and restore
 both before `asm_z80_pop_ei` can enable interrupts. The ROM-dispatch harness

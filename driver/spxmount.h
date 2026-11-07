@@ -23,12 +23,25 @@ struct spxmount_spec {
     const char *password;
 };
 
+#define SPXMOUNT_EBUSY -13  /* the slot already holds a mount */
+
 /* Bind protocol://host/path to slot 0..3. Unknown protocols return
-   SPXN_ENOTSUP; a recognized protocol that cannot mount returns SPXN_EROM. */
+   SPXN_ENOTSUP; an occupied slot returns SPXMOUNT_EBUSY; a recognized
+   protocol that cannot mount returns SPXN_EROM. */
 int16_t spxmount_mount(uint8_t slot,
                        const struct spxmount_spec *spec) SPXN_CALLEE;
 
 /* Remove a slot binding. Close its files/directories before calling. */
 int16_t spxmount_unmount(uint8_t slot) SPXN_FASTCALL;
+
+#define SPXMOUNT_URI_MAX 128u
+
+/* Copy the URI of a slot mounted by the XFS module (xfs://, http(s)://,
+   sftp://) into uri128, NUL-terminated; for example check that slot 0 is
+   xfs://ram/ before writing, or find the launch mount. Other modules' slots
+   and empty slots return SPXN_EROM. uri128 lives in Spectrum RAM outside
+   Page B. Not for use inside a SPXN_ROM_HELD burst: MODULECALL manages the
+   cartridge mapping itself. */
+int16_t spxmount_info(uint8_t slot, char *uri128) SPXN_CALLEE;
 
 #endif

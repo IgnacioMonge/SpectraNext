@@ -34,8 +34,11 @@ struct spxudp_socket {
    record; close it before opening it again. */
 int16_t spxudp_open(struct spxudp_socket *socket) SPXN_FASTCALL;
 
-/* One datagram per call. The ROM limit is 2047 bytes. Success returns the
-   number of payload bytes accepted by the ROM. */
+/* One datagram per call. The ROM limit is 2047 bytes; lengths of 2048 or
+   more are rejected here because ROM SENDTO would truncate them. Success
+   returns the number of payload bytes accepted by the ROM. The firmware reads
+   the destination when its worker sends, not when SENDTO returns: use one
+   destination per socket, or wait a frame before changing it. */
 int16_t spxudp_sendto(struct spxudp_socket *socket, const void *buffer,
                       uint16_t length,
                       const struct spxudp_endpoint *destination) SPXN_CALLEE;
@@ -44,6 +47,10 @@ int16_t spxudp_sendto(struct spxudp_socket *socket, const void *buffer,
    receive grant; one POLLIN permits one recvfrom. */
 int16_t spxudp_poll(struct spxudp_socket *socket) SPXN_FASTCALL;
 
+/* maximum == 0 returns 0 without the ROM and keeps the grant. Pass the full
+   buffer capacity: ROM RECVFROM reads min(maximum, bytes queued) and does
+   not stop at a datagram boundary, so a short maximum leaves a tail that the
+   next call misreads as a datagram header. */
 int16_t spxudp_recvfrom(struct spxudp_socket *socket, void *buffer,
                         uint16_t maximum,
                         struct spxudp_endpoint *source) SPXN_CALLEE;

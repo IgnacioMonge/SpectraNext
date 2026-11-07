@@ -103,10 +103,15 @@ int16_t spxf_read(uint8_t fd, void *buf, uint16_t max) SPXN_CALLEE
 {
     if (!buf || max > SPXN_MAX_IO_SIZE) return SPXN_EINVAL;
     if (!has_kind(fd, HANDLE_FILE)) return SPXF_EBADF;
+    if (max == 0u) return 0;     /* XFS READ takes BC=0 as end of file */
     spxn_regs.a = fd;
     spxn_regs.de = (uint16_t)(uintptr_t)buf;    /* READ takes DE */
     spxn_regs.bc = max;
-    if (rom_failed(spxn_rom_hlcall(ROM_READ))) return SPXN_EROM;
+    if (rom_failed(spxn_rom_hlcall(ROM_READ))) {
+        /* XFS reports end of file as carry with A = EOF ($21). */
+        if (spxn_regs.a == ROM_ERR_EOF) return 0;
+        return SPXN_EROM;
+    }
     if (spxn_regs.bc > max) return SPXN_EPROTO;
     return (int16_t)spxn_regs.bc;
 }
@@ -165,9 +170,32 @@ void spxf_close_all(void)
     }
 }
 
+/* The VFS dispatcher trims trailing spaces backwards without a lower bound,
+   so an empty or space-ended path is refused before the ROM sees it. */
+static uint8_t path_bad(const char *path)
+{
+    uint16_t n = 0;
+
+    if (!path || !path[0]) return 1u;
+    while (path[n + 1u]) ++n;
+    return (uint8_t)(path[n] == ' ');
+}
+
+/* XFS UNLINK, MKDIR, RMDIR and RENAME never store their mount slot, so they
+   act on the mount of the previous XFS call (page 0B $27DA). OPENDIR on the
+   same path stores the slot before its command and writes no caller buffer;
+   close the directory if it opened. */
+static void prime_mount(const char *path)
+{
+    spxn_regs.hl = (uint16_t)(uintptr_t)path;
+    if (!rom_failed(spxn_rom_ixcall(ROM_OPENDIR)))
+        (void)spxn_rom_hlcall(ROM_CLOSEDIR);
+}
+
 static int16_t path_ixcall(const char *path, uint16_t rom)
 {
-    if (!path) return SPXN_EINVAL;
+    if (path_bad(path)) return SPXN_EINVAL;
+    prime_mount(path);
     spxn_regs.hl = (uint16_t)(uintptr_t)path;
     if (rom_failed(spxn_rom_ixcall(rom))) return SPXN_EROM;
     return SPXN_OK;
@@ -190,7 +218,10 @@ int16_t spxf_rmdir(const char *path) SPXN_FASTCALL
 
 int16_t spxf_rename(const char *source, const char *destination) SPXN_CALLEE
 {
-    if (!source || !destination) return SPXN_EINVAL;
+    /* RENAME does not parse an N: prefix on its destination. */
+    if (path_bad(source) || path_bad(destination) || destination[1] == ':')
+        return SPXN_EINVAL;
+    prime_mount(source);
     spxn_regs.hl = (uint16_t)(uintptr_t)source;
     spxn_regs.de = (uint16_t)(uintptr_t)destination;
     if (rom_failed(spxn_rom_ixcall(ROM_RENAME))) return SPXN_EROM;

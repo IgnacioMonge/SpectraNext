@@ -235,6 +235,7 @@ open_source_readonly:
     call select_local_slot
     jr c,open_source_select_failed
     pop hl
+open_selected_readonly:
     ld de,O_RDONLY
     ld bc,0
     ld ix,OPEN
@@ -324,9 +325,9 @@ install_block:
     jr nz,install_bad
     call close_dest_checked
     ret c
-    ld a,(replace_touched)
-    rrca
-    jr nc,replace_verified
+    ld a,(replace_skip_commit)
+    or a
+    jr nz,replace_verified
     ld hl,INSTALL_REPLACE_PATH
     ld de,XFS_COMMIT
     ld ix,CHMOD
@@ -345,20 +346,15 @@ replace_verified:
     ; the RAM temporary, so without this the install survives a reset and dies
     ; on a power cut. Commit the published name.
     ;
-    ; Accepted firmware returns EIO here when RENAME replaced a flash-backed
-    ; name and the published entry is already durable. That byte is ambiguous
-    ; with an unrelated I/O failure; hardware binds this firmware-specific
-    ; assumption. Any other byte fails the transaction.
+    ; Accepted firmware fails this CHMOD when RENAME replaced a flash-backed
+    ; name and the published entry is already durable. A failed CHMOD leaves
+    ; the caller's page A in A, not errno (1.4), so no byte can tell that case
+    ; from an unrelated failure: any carry is accepted. The bytes were verified
+    ; before RENAME.
     ld hl,name_buffer
     ld de,XFS_COMMIT
     ld ix,CHMOD
     call IXCALL
-    ret nc
-    cp XFS_EIO                  ; accepted firmware: already flash-backed
-    jr z,publish_already_durable
-    scf
-    ret
-publish_already_durable:
     or a
     ret
 install_bad:
@@ -370,27 +366,38 @@ target_fail:
     scf
     ret
 
-; Leftover SPXI.TMP: NC/ENOENT create+CHMOD; EIO truncates without a second commit.
+; SPXI.TMP missing (OPEN ENOENT) or a RAM-layer leftover that UNLINKs: create
+; it and commit it once. A failed UNLINK leaves the caller's page A in A, not
+; errno (1.4), so only its carry counts: the leftover is committed, so truncate
+; it and skip the second commit. OPEN failures are real errno.
 open_replace:
     call select_local_slot
     ret c
     ld hl,INSTALL_REPLACE_PATH
+    call open_selected_readonly
+    jr nc,replace_leftover
+    cp XFS_ENOENT
+    scf
+    ret nz
+    xor a
+    jr replace_create
+replace_leftover:
+    call close_source_checked
+    ret c
+    ld hl,INSTALL_REPLACE_PATH
     ld ix,UNLINK
     call IXCALL
+    sbc a,a                     ; $FF: committed leftover
+replace_create:
+    ld (replace_skip_commit),a
     ld de,O_WRONLY_CREATE_TRUNC
     ld bc,CREATE_MODE
-    jr nc,replace_open
-    cp XFS_ENOENT
+    or a
     jr z,replace_open
-    cp XFS_EIO
-    jr z,replace_flash
-    scf
-    ret
-replace_flash:
-    dec d                       ; $0302 -> $0202
+    ld de,O_WRONLY_TRUNC        ; 1.4 creates with O_TRUNC alone too
     ld bc,0
 replace_open:
-    ld a,d                      ; $03 = RAM-new CHMOD, $02 = leftover flash
+    ld a,1
     ld (replace_touched),a
     ld hl,INSTALL_REPLACE_PATH
     ld ix,OPEN
@@ -559,6 +566,10 @@ sram_skip:
     or a
     ret
 
+; BC = count: fold the staged bytes into package_crc where they lie.
+sram_crc:
+    ld a,2
+    jr sram_transfer
 ; HL = Spectrum RAM destination, BC = count: copy from the staged package.
 sram_read:
     ld a,1
@@ -619,7 +630,7 @@ sram_span_ready:
     ld a,(sram_dir)
     or a
     jr z,sram_copy_ready        ; write: RAM -> window
-    ex de,hl                    ; read: window -> RAM
+    ex de,hl                    ; read or CRC: HL = window
 sram_copy_ready:
     push bc
     call sram_copy
@@ -641,7 +652,8 @@ sram_pos_ready:
     ld c,l
     jr sram_transfer_loop
 
-; Copy BC bytes HL -> DE with sram_current mapped into Page A.
+; Copy BC bytes HL -> DE with sram_current mapped into Page A, or for a CRC
+; pass fold them into package_crc (CRC_TABLE is Spectrum RAM).
 ; PUSHPAGEA and POPPAGEA are one matched pair inside a single frame: the ROM
 ; keeps the displaced Page A on the Z80 stack between them, so neither may be
 ; reached by a jump and nothing else may be pushed or popped across the pair.
@@ -659,7 +671,16 @@ sram_copy_iff_ok:
     call PAGEIN
     ld a,(sram_current)
     call PUSHPAGEA
+    ld a,(sram_dir)
+    cp 2
+    jr z,sram_copy_crc
     ldir
+    jr sram_copy_done
+sram_copy_crc:
+    ld de,(package_crc)
+    call crc16_ccitt_continue
+    ld (package_crc),de
+sram_copy_done:
     call POPPAGEA
     call PAGEOUT
     pop ix

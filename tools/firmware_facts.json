@@ -1,0 +1,72 @@
+{
+ "firmware": "1.4-5217bab9",
+ "facts": {
+  "controller.ops": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8,
+   9,
+   10,
+   11,
+   12,
+   13,
+   14,
+   15,
+   21
+  ],
+  "controller.op00.sha256": "3c98b87198c8ba22ff358f1fb1e36b09fa942b97b0791a2ec8e60dbcd2f1baa6",
+  "controller.op01.sha256": "780296c12a8491ddbfd049c0cfbb7fba16f0efc7a32618692c30ec64519e2e02",
+  "controller.op02.sha256": "3a929272ef411ec2c8429709c89f8ec50c6dfaeb8ec7c51337a6655b6ec1d7e3",
+  "controller.op02.copy_sizes": [
+   71
+  ],
+  "controller.op03.sha256": "f454fb4a9d473f97ab9c2a79880091488816fdf020d929a8314a906d54003241",
+  "controller.op03.copy_sizes": [
+   64,
+   64,
+   6
+  ],
+  "controller.op04.sha256": "070fddeb35830f724725095932e949ff5e3a3f2c92b67b2bdabdeff2e61d565c",
+  "controller.op05.sha256": "317169996519209dc8d04a08bcfd932d60f0b70aa938863e85978f1c00826f68",
+  "controller.op05.copy_sizes": [
+   64,
+   4
+  ],
+  "controller.op06.sha256": "abfd93b7a0f07f395887acbd8c45a57b00ab1f43d75f9ddf6e00fce9c7f0cd2b",
+  "controller.op06.copy_sizes": [
+   128,
+   128,
+   256
+  ],
+  "controller.op07.sha256": "13209392ed96d1c73ea53070f40638a219bf98f19f7e93699c7b5ef57b559d42",
+  "controller.op07.copy_sizes": [
+   128
+  ],
+  "controller.op08.sha256": "18259fa7d04decd01ff5d6a78b756003eed4b128aebc2ce1c6bd63d84e421f72",
+  "controller.op08.copy_sizes": [
+   139
+  ],
+  "controller.op09.sha256": "2b302980d5a1ff2e6e1e56ec3e45ebc3c9d2e5321b3665581738dfce12c19c04",
+  "controller.op0a.sha256": "e2b61cc601bb54e0c4b9cc7e473c3c04c667fca05346fef74358ba185eaf372f",
+  "controller.op0b.sha256": "dc886d991e92557e79439b88ba6599751a4cf9e0c139f923e1bd114f7dc6b826",
+  "controller.op0c.sha256": "2452f3577bf60b2aef67f3ff0083cc7fda85d7496462e53d10aaddb3b250092b",
+  "controller.op0d.sha256": "bdf35f1edf80b7b74fa2bb8112d6ba1e57b6ebe2fdcdcf10cebf2da6d41e9ed4",
+  "controller.op0e.sha256": "a48bff32f358038bc17a5b794b045e8796cb4ab899987518a2a8b089859acdb2",
+  "controller.op0f.sha256": "0a2832da06226a4ad4c2315c870ffc4793052a10154d8385933228ae7936105c",
+  "controller.op15.sha256": "eb6a5e765d2c93c1219fbb67f523e95031422f99a433ec37ba2ab7f7016b2c9b",
+  "controller.submit": "push af / ld a,$FF / ld ($2FFF),a / pop af / ld ($2FFE),a / ld a,($2FFF) / cp $FF / jr z,-7 / or a / ret",
+  "jump.SETPAGEA": "push bc / ld bc,$003B / ld ($3F06),a / out (c),a / pop bc / ret",
+  "jump.SPECTRANEXT": "ex af,af' / ld a,$48 / call nn / ex af,af' / call $2000 / ex af,af' / call nn / ex af,af' / ret",
+  "jump.HLCALL": "ld (nn),hl / ld hl,$007C / push hl / ld hl,(nn) / jp (hl)",
+  "jump.IXCALL": "ld (nn),hl / ld hl,$007C / push hl / ld hl,(nn) / jp (ix)",
+  "matchmaking.request_size": 29,
+  "matchmaking.reply_size": 220,
+  "rp2350.dispatch_cap": 21
+ }
+}

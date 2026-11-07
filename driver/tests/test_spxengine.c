@@ -54,7 +54,6 @@ static void test_local_guards(void)
     assert(spxengine_call(input, 0, operation) == SPXN_EINVAL);
     assert(spxengine_call(input, output, 0) == SPXN_EINVAL);
     assert(spxengine_call("", output, operation) == SPXN_EINVAL);
-    assert(spxengine_call("input.json", output, operation) == SPXN_EINVAL);
     assert(spxengine_call("4:input.json", output, operation) == SPXN_EINVAL);
     assert(spxengine_call("0:", output, operation) == SPXN_EINVAL);
     assert(spxengine_call(input, "0:output.bin", operation) == SPXN_EINVAL);
@@ -93,9 +92,48 @@ static void test_error_translation(void)
     assert(fake_rom_drained());
 }
 
+/* A prefix-less input uses the current slot; rm accepts nothing else. The
+   file engines report -3 for bad arguments, not JSON. */
+static void call_once(const char *in, const char *op, uint8_t carry,
+                      uint8_t raw, int16_t want)
+{
+    struct rom_step s = { 0 };
+
+    fake_rom_reset(1);
+    s.addr = ROM_SPECTRANEXT;
+    s.check_hl = 1u;
+    s.want_hl = (uint16_t)(uintptr_t)in;
+    s.check_bc = 1u;
+    s.want_bc = (uint16_t)(uintptr_t)op;
+    s.carry = carry;
+    s.out_a = raw;
+    fake_rom_expect(s);
+    assert(spxengine_call(in, output, op) == want);
+    assert(fake_rom_drained());
+}
+
+static void test_file_engines_and_vendor_argv(void)
+{
+    static const char plain[] = "input.json";
+    static const char rm[] = "rm";
+    static const char cp[] = "cp 0 16";
+    static const char lz4[] = "lz4";
+    /* Argument strings from the vendor engine-local self-test. */
+    static const char jsonpath[] = "jsonpath '$[*][\"id\",\"title\"]'";
+    static const char xpath[] = "xpath '//a/text()' '//a/@href'";
+
+    call_once(plain, rm, 0u, 0u, SPXN_OK);
+    call_once(input, cp, 1u, 0xFDu, SPXENGINE_EARGV);
+    call_once(input, lz4, 1u, 0xFDu, SPXENGINE_EARGV);
+    call_once(input, jsonpath, 0u, 0u, SPXN_OK);
+    call_once(input, jsonpath, 1u, 0xFDu, SPXENGINE_EJSON);
+    call_once(input, xpath, 0u, 0u, SPXN_OK);
+}
+
 int main(void)
 {
     test_exact_register_contract();
+    test_file_engines_and_vendor_argv();
     test_local_guards();
     test_error_translation();
     puts("all controller engine rules hold");

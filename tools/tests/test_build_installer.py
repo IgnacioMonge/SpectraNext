@@ -309,6 +309,13 @@ class BuildInstallerTests(unittest.TestCase):
         self.assertIn("defc INSTALL_FORCE_INSTALL = 0", normal)
         self.assertIn("defc INSTALL_FORCE_INSTALL = 1", forced)
 
+    def test_controller_fetch_is_off_by_default(self) -> None:
+        normal = build_installer._config_text(b"package", "bottom")
+        proof = build_installer._config_text(b"package", "bottom", controller_fetch=True)
+
+        self.assertIn("defc INSTALL_CONTROLLER_FETCH = 0", normal)
+        self.assertIn("defc INSTALL_CONTROLLER_FETCH = 1", proof)
+
     def test_exact_identity_sets_one_build_time_panel_width(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

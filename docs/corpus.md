@@ -75,10 +75,11 @@ reescribe la aplicación.
 | Wi-Fi | `spxwifi.c` | Scan, SSID/BSSID/RSSI, conexión y desconexión; objetos del consumidor |
 | Stream | `spxn_stream.c` | Completar short sends con presupuesto |
 | UDP/SNTP | `spxudp.c`, `spxtime.c` | Datagramas caller-owned y UTC |
-| TLS | `spxtls.c` | Hostname, DNS, SNI y conexión 443 |
+| TLS/SSH | `spxtls.c`, `spxssh.c` | Hostname, DNS, SNI y conexión 443; otros puertos y SSH por selector, sin prueba en hardware |
 | VFS nativa | `spxf.c` | Archivos, directorios, seek, slots y persistencia |
 | Compatibilidad VFS | `adapters/xfs_compat.asm` | Seam compacta `esx_*` parametrizada |
 | Montajes | `spxmount.c`, `spxmount_rom.asm` | Bindings XFS/HTTP(S)/TNFS |
+| Carga a SRAM | `spxload.c` | Operación 8 a páginas SRAM reservadas, sin prueba en hardware |
 | Controlador | `spxinfo.c`, `spxengine.c` | Texto/mensajes opacos, versión y engine |
 | Pipeline | `tools/dev.py`, `tools/port_pipeline.py` | Gates, build y entrega |
 | Instalador | `tools/build_installer.py`, `driver/installer/` | Recurso SPXI genérico |
@@ -268,7 +269,7 @@ concreta carezca de evidencia vinculante.
 El backend es foreground, no reentrante, Classic 48K, con un TCP conectado por
 instancia y recursos VFS limitados por el ROM. No ofrece UART, AT, W5100 raw,
 esxDOS, SD, NextRegs, `.nex`, NMI propio, banking host, TLS fuera de 443 ni
-llamadas desde interrupciones. Una necesidad fuera de este contrato requiere
+SSH con prueba en hardware, ni llamadas desde interrupciones. Una necesidad fuera de este contrato requiere
 una capacidad y una prueba explícitas; no constituye trabajo implícito del
 pipeline.
 

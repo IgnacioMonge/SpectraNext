@@ -33,6 +33,7 @@ dest_fd:          defb 0
 source_open:      defb 0
 dest_open:        defb 0
 replace_touched:  defb 0
+replace_skip_commit: defb 0         ; the leftover was committed: no second CHMOD
 entry_count:      defb 0
 entries_left:     defb 0
 entry_index:      defb 0

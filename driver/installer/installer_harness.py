@@ -66,6 +66,7 @@ CALL_NAMES = {
     13: "UNSUPPORTED",
     14: "RENAME",
     15: "TRAPOFF",
+    16: "SPECTRANEXT",
 }
 
 
@@ -107,6 +108,9 @@ class Call:
     out_a: int
     out_bc: int
     path: str
+    # SPECTRANEXT operation 8 only: request bytes $80..$8A (offset s32, page,
+    # page offset u16, length u32).
+    request: bytes = b""
 
     @property
     def failed(self) -> bool:
@@ -126,6 +130,7 @@ class Result:
     mapped_pages: tuple[int, ...] = ()
     pages: bytes = b""
     foreign_pages: int = 0
+    controller_temp: bool = False
     memory: bytes = field(repr=False, default=b"")
 
     @property
@@ -309,6 +314,7 @@ def _decode_log(memory: bytes, log_ptr: int, paging: bool) -> list[Call]:
                 out_a=record[36],
                 out_bc=record[10] | (record[11] << 8),
                 path=path.decode("ascii", "replace"),
+                request=bytes(record[37:48]) if record[0] == 16 and record[1] == 8 else b"",
             )
         )
         cursor += LOG_STRIDE
@@ -327,10 +333,16 @@ def run_installer(
     paging: bool = False,
     interrupts_enabled: bool = False,
     foreign_pages: int = 0,
+    firmware_14_page_a: int = 0,
     entry: int = INSTALLER_ADDR,
     cycles: int = 400_000_000,
 ) -> Result:
-    """Run `installer` (a raw $6000 image) against the emulated ROM."""
+    """Run `installer` (a raw $6000 image) against the emulated ROM.
+
+    A non-zero `firmware_14_page_a` models firmware 1.4: OPEN with O_TRUNC
+    alone creates, and failing UNLINK/MKDIR/CHMOD/RENAME return that byte (the
+    caller's page A) instead of errno.
+    """
 
     emulator = _tool("z88dk-ticks")
     with tempfile.TemporaryDirectory(prefix="spxi-harness-") as raw_work:
@@ -358,6 +370,9 @@ def run_installer(
         image[symbols["harness_file_count"]] = len(files)
         image[CUR_SLOT] = start_slot
         image[symbols["harness_initial_iff"]] = int(interrupts_enabled)
+        if not 0 <= firmware_14_page_a <= 0xFF:
+            raise HarnessError("the firmware 1.4 page A must be one byte")
+        image[symbols["harness_fw14_page_a"]] = firmware_14_page_a
         if paging:
             image[symbols["harness_paging_mode"]] = 1
             for entry in files:
@@ -444,6 +459,10 @@ def run_installer(
             ),
             pages=bytes(memory[page_table : page_table + PAGE_COUNT]),
             foreign_pages=foreign_pages,
+            controller_temp=bool(
+                memory[symbols["harness_ctl_file"]]
+                | memory[symbols["harness_ctl_file"] + 1]
+            ),
             result_bc=memory[symbols["harness_result_bc"]]
             | (memory[symbols["harness_result_bc"] + 1] << 8),
             result_hl=memory[symbols["harness_result_hl"]]
