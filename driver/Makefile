@@ -54,10 +54,8 @@ INSTALLER_PERSISTENCE_INDEX := $(BUILD)/installer-persistence-proof/update/index
 
 ifeq ($(OS),Windows_NT)
 PYTHON   ?= python
-NULL     := NUL
 else
 PYTHON   ?= python3
-NULL     := /dev/null
 endif
 
 CC       := zcc
@@ -261,7 +259,7 @@ check-collector: $(PROOF_NET_HEADER)
 FORCE:
 
 $(PROOF_NET_HEADER): FORCE | $(BUILD)
-	@$(PYTHON) -c "import ipaddress; from pathlib import Path; a=ipaddress.IPv4Address('$(COLLECTOR)').packed; port=int('$(PROOF_LISTEN_PORT)'); assert 1 <= port <= 65535; p=Path('$@'); text='#define SPXN_COLLECTOR_A %u\n#define SPXN_COLLECTOR_B %u\n#define SPXN_COLLECTOR_C %u\n#define SPXN_COLLECTOR_D %u\n#define SPXN_LISTEN_PORT %u\n' % (a[0], a[1], a[2], a[3], port); old=p.read_text(encoding='ascii') if p.exists() else None; p.write_text(text, encoding='ascii') if old != text else None" >$(NULL) 2>&1 || { echo "COLLECTOR must be IPv4 and PROOF_LISTEN_PORT must be 1..65535"; exit 2; }
+	@$(PYTHON) -c "import ipaddress; from pathlib import Path; a=ipaddress.IPv4Address('$(COLLECTOR)').packed; port=int('$(PROOF_LISTEN_PORT)'); assert 1 <= port <= 65535; p=Path('$@'); text='#define SPXN_COLLECTOR_A %u\n#define SPXN_COLLECTOR_B %u\n#define SPXN_COLLECTOR_C %u\n#define SPXN_COLLECTOR_D %u\n#define SPXN_LISTEN_PORT %u\n' % (a[0], a[1], a[2], a[3], port); old=p.read_text(encoding='ascii') if p.exists() else None; p.write_text(text, encoding='ascii') if old != text else None" >/dev/null 2>&1 || { echo "COLLECTOR must be IPv4 and PROOF_LISTEN_PORT must be 1..65535"; exit 2; }
 
 $(TEST): spxn.c spxn_status.c spxresolve.c tests/test_spxn.c tests/fake_rom.c spxn.h spxn_internal.h spxn_rom.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxn.c spxresolve.c tests/test_spxn.c tests/fake_rom.c -o $@

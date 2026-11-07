@@ -46,7 +46,9 @@
   and `spxn_status()` out of `driver/spxn.c`. `spxn_status()` now lives in
   `driver/spxn_status.c`, which `spxn.c` includes by default and a consumer
   can compile on its own where it reads the status. Without the defines the
-  build, API and behaviour are unchanged; host tests cover both options.
+  build, API and behaviour are unchanged; host tests cover both options. A
+  consumer that stages driver files beside `spxn.c` must stage
+  `spxn_status.c` too.
 - The optional MATCH module supports joining codes: `spxmatch_select()`
   takes the code CONNECT sends for a protected peer (NULL for public ones),
   `spxmatch_read()` also copies the caller's own generated code into the new
@@ -257,6 +259,9 @@
 
 ### Fixed
 
+- `make` from Git Bash on Windows no longer leaves an empty `driver/NUL`
+  file: the proof-header recipe, which already needs a POSIX shell, discards
+  its output to `/dev/null`.
 - `spxn_recv()` and `spxudp_recvfrom()` with a zero size no longer reach ROM
   RECV/RECVFROM, which has no zero-length check and copied 64 KiB over the
   whole address space when data was pending.
@@ -274,6 +279,9 @@
   an `N:` prefix on a RENAME destination.
 - `spxmatch` refuses cartridge reads unless `spxn_rom_held` is set and links
   only against a `SPXN_ROM_HELD` bridge; without it, it read the Spectrum ROM.
+  A consumer that links `spxmatch.c` into an overlay with an explicit symbol
+  export list must export `_spxn_rom_held` (Sampleport:
+  `tools/gen_overlay_defs.py`).
 
 - ROM HL/IX and MOUNT bridges restore caller IX/IY before restoring IFF,
   closing the interrupt window that could expose a ROM-clobbered IY to IM1.
