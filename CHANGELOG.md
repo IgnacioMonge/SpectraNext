@@ -4,6 +4,19 @@
 
 ### Added
 
+- `tools/firmware_ref.py` downloads an OTA `SPECTRAN.EXT` (stable or beta),
+  checks its header digest, and unpacks it into `build/firmware/<version>/`:
+  the 32 Z80 flash pages and controller page `$48` disassembled with
+  jump-table names, the embedded dot commands and `/sys` programs, the
+  RP2350 and ESP32-C3 images with linear listings, the RP2350 console
+  commands, the Z80 and BASIC self-test programs, the ESP web files and a
+  manifest. `diff` compares two builds. `docs/firmware-image.md` documents
+  the container format, the update path and the 1.4-5217bab9 map as
+  evidence, not canon: dot commands, configuration page, VFS dispatch,
+  controller operations and mailbox commands, and the RP2350 and ESP32-C3
+  roles. It records that `VCLOSE` on a socket never reaches `CLOSE` and that
+  the controller mailbox wait has no timeout. Output stays local and
+  untracked; the vendor firmware declares no licence.
 - Opt-in `SPXN_OMIT_ACCEPT` and `SPXN_OMIT_STATUS` leave `spxn_accept()`
   and `spxn_status()` out of `driver/spxn.c`. `spxn_status()` now lives in
   `driver/spxn_status.c`, which `spxn.c` includes by default and a consumer

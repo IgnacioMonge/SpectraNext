@@ -104,6 +104,8 @@ not support/physical acceptance for 0.8. [Contract and validation](wifi.md).
 4. The shipped Spectranext cartridge firmware image itself, when a jump-table
    entry's register convention is not stated anywhere else. Binding only for
    that entry, and only with the build recorded beside the claim.
+   [firmware-image.md](firmware-image.md) unpacks and disassembles an OTA
+   `SPECTRAN.EXT` for such checks; its listings are evidence, not canon.
 
    Checked 2026-08-26 against `0.8-f15fefb8` (the image in the pinned FuseX
    profile; the emulator is not the oracle, its firmware image is). The `$3E00`
