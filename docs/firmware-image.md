@@ -205,7 +205,7 @@ Page `$49` is a fully writable RAM page.
 
 | Op / cmd | Name | Z80 registers | Notes |
 | --- | --- | --- | --- |
-| `$00` | get_controller_status | DE → 4 bytes | B = controller (0 not ready, 1 updating Wi-Fi, 2 ready); C = Wi-Fi (0 disconnected, 2 connected, 3 IP obtained; 1 is never reported); IPv4 to (DE) |
+| `$00` | get_controller_status | DE → 4 bytes | B = controller (0 not ready, 1 updating Wi-Fi, 2 ready); C = Wi-Fi (0 disconnected, 1 connecting, 2 connected, 3 IP obtained). Only a host connect request (op `$03`, console `wifi-connect`) sets 1; the ESP's automatic reconnection goes from 0 straight to 2; IPv4 to (DE) |
 | `$01` | wifi_scan | — | A = count (at most 64); waits up to 10 s |
 | `$02` | wifi_get_ap | C = index, DE → 71 bytes | SSID, BSSID at +64, RSSI at +70 |
 | `$03` | wifi_connect | HL SSID, DE password, BC BSSID or 0 | |
