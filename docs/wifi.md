@@ -71,6 +71,13 @@ The application owns timeout/UI policy. ROM calls themselves can block with
 interrupts masked; an outer poll budget cannot interrupt a stuck ROM call.
 Never call the module from ISR/NMI.
 
+Firmware `1.4-32d4e8c5` retries once before it reports a lost or failed
+association ([listing evidence](firmware-image.md#wi-fi-reporting), not yet
+observed on hardware). `wifi` can still read `_IP_OBTAINED` with the old IPv4
+while the link is down, and a failing join stays at `_CONNECTING` through a
+second attempt. Treat a failing socket call as the loss signal, and size join
+timeouts for two attempts. `spxwifi_disconnect()` is not retried.
+
 ## Deterministic checks and hardware artifacts
 
 From `driver/`:

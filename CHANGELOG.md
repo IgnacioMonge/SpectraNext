@@ -4,7 +4,7 @@
 
 ### Added
 
-- Driver API 0.13.0 takes firmware 1.4-5217bab9 as its baseline and adds:
+- Driver API 0.13.0 takes firmware 1.4 as its baseline and adds:
   `spxtls_connect_port()` (TLS on any port: other ports than 443 open the
   socket with the `$FFF0` backend selector, as the vendor self-test does);
   the optional `spxssh` module (`spxssh_connect("user@host", port)`, the SSH
@@ -187,6 +187,14 @@
 
 ### Changed
 
+- OTA beta `1.4-32d4e8c5` replaces `1.4-5217bab9` as the accepted baseline in
+  `tools/firmware_facts.json`. No driver fact or API changes. Its ESP32-C3
+  retries once before it reports a lost or failed association, so size join
+  timeouts for two attempts and treat a failing socket call as the loss signal
+  (`docs/wifi.md`). `docs/firmware-image.md` records the delta, including the
+  web tools' new share flow, which gives a relay operator full debugger access
+  after one confirmation. None of this has been observed on FuseX or the
+  cartridge yet.
 - `spxn_send()` sends at most `SPXN_SEND_MAX` (1024) bytes per ROM SEND: on
   1.4 the controller reports `$0800` free at once and copies the TX ring
   later, so back-to-back 2047-byte SENDs could overwrite unsent bytes.

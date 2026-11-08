@@ -25,7 +25,7 @@ page disagrees with those sources, this canon wins.
 | [sources.md](sources.md) | Binding provenance. Read when validating the canon. |
 | [status.md](status.md) | Hardware acceptance and proof ledger. |
 | [firmware-1.1.md](firmware-1.1.md) | Versioned SDK/firmware review, required adaptations and candidate backend additions. |
-| [firmware-image.md](firmware-image.md) | `SPECTRAN.EXT` format and update path, the 1.4-5217bab9 map (Z80 pages, dot commands, VFS dispatch, controller ops and mailbox commands, RP2350 and ESP32-C3 roles), and `tools/firmware_ref.py` to fetch, unpack, disassemble and diff OTA images. Evidence, not canon. |
+| [firmware-image.md](firmware-image.md) | `SPECTRAN.EXT` format and update path, the 1.4-5217bab9 map (Z80 pages, dot commands, VFS dispatch, controller ops and mailbox commands, RP2350 and ESP32-C3 roles), the 1.4-32d4e8c5 delta, and `tools/firmware_ref.py` to fetch, unpack, disassemble and diff OTA images. Evidence, not canon. |
 | [firmware-1.2.md](firmware-1.2.md) | Firmware 1.2 / SDK 0.1.4 review: controller strings (operation 21), matchmaking rules, and the 2026-10-29 recheck (FuseX 0.6–0.8, ROM source, UDP, eSXDOS layer). |
 
 Sockets and files are both 8-bit handles in `A`, in different

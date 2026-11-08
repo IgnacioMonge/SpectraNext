@@ -56,7 +56,7 @@ One jump-table slot. Operation in `A`. Carry set is error.
 | 10 | Settings write | `HL` = payload, `BC` = length | protected settings update; not a normal backend operation |
 | 11 | Diagnostics | `HL` = 10-byte output | bootloader version, policy, lock reason, safety support |
 | 12 | Upgrade | — | may initiate an upgrade; not a capability probe |
-| 15 | Firmware version (1.0+) | `HL` = buffer ≥ 32 | NUL build version, e.g. `1.1-88b77c01`. OTA `1.4-5217bab9` returns `1.4-82a28c20`, the controller-page tag, not the OTA tag |
+| 15 | Firmware version (1.0+) | `HL` = buffer ≥ 32 | NUL build version, e.g. `1.1-88b77c01`. OTA `1.4-5217bab9` returns `1.4-82a28c20`, the controller-page tag, not the OTA tag; OTA `1.4-32d4e8c5` returns its own tag |
 
 The former `cp 0` … `cp 7` description was specific to the old 0.8 image.
 SDK 0.1.3 exposes operations 8–12 and 15 too. IDs 13/14 appear in the current
@@ -111,7 +111,8 @@ byte in A. The vendor syscall summary says DE and is inconsistent with the
 binary. Operation 15 takes HL and copies the NUL-terminated build version.
 Exact provenance and offsets: [firmware 1.1 review](firmware-1.1.md). In OTA
 `1.4-5217bab9` that string is the controller page's own tag, `1.4-82a28c20`
-(page `$48` `$2059`–`$2066`), not the OTA tag.
+(page `$48` `$2059`–`$2066`), not the OTA tag. In OTA `1.4-32d4e8c5` the two
+tags match. Do not identify an OTA build from this string.
 
 ### Op 21: controller strings
 

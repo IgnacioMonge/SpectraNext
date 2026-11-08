@@ -15,12 +15,15 @@ call (`spxinfo_version()`) that products can use to require it. Outbound TCP, in
 are proven on physical hardware. Exact acceptance evidence and artifact hashes
 live in [the status ledger](docs/status.md).
 
-**Latest upstream reviewed (2026-10-16):** firmware 1.2 beta (`1.2-c11ebaa1`
-in FuseX), SDK `0.1.4`, FuseX prerelease `1.10.0-fusex-0.4`.
+**Latest upstream reviewed:** OTA beta `1.4-32d4e8c5` on 2026-11-08, when the
+stable channel served `1.3-f844ddb7` ([delta from the previous
+beta](docs/firmware-image.md#build-14-32d4e8c5)); on 2026-10-16, firmware 1.2
+beta (`1.2-c11ebaa1` in FuseX), SDK `0.1.4`, FuseX prerelease
+`1.10.0-fusex-0.4`.
 [The 1.2 review](docs/firmware-1.2.md) covers controller strings (operation 21)
 and matchmaking; [the 1.1 assessment](docs/firmware-1.1.md) covers Wi-Fi
 metadata, SFTP, bulk SRAM reads, the second controller channel and changed XFS
-overlay rules. Firmware 1.1 and 1.2 hardware acceptance remain pending.
+overlay rules. Hardware acceptance of firmware 1.1 and later remains pending.
 
 ## What the platform provides
 

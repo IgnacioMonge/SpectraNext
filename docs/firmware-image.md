@@ -11,9 +11,9 @@ recorded beside the claim. The surface documents (`cart.md`, `memory.md`,
 
 ```bash
 python tools/firmware_ref.py fetch beta
-python tools/firmware_ref.py build build/firmware/downloads/beta-1.4-5217bab9-SPECTRAN.EXT
-python tools/firmware_ref.py diff build/firmware/1.3-f844ddb7 build/firmware/1.4-5217bab9
-python tools/firmware_ref.py check build/firmware/1.4-5217bab9
+python tools/firmware_ref.py build build/firmware/downloads/beta-1.4-32d4e8c5-SPECTRAN.EXT
+python tools/firmware_ref.py diff build/firmware/1.4-5217bab9 build/firmware/1.4-32d4e8c5
+python tools/firmware_ref.py check build/firmware/1.4-32d4e8c5
 ```
 
 - `fetch stable|beta` reads the OTA manifest the firmware itself polls
@@ -32,7 +32,7 @@ python tools/firmware_ref.py check build/firmware/1.4-5217bab9
   operations with their handler hashes and copy sizes, the matchmaking layout
   and the RP2350 dispatch cap), as hashes and shapes without vendor bytes. It
   compares them with the baseline `tools/firmware_facts.json`
-  (`1.4-5217bab9`) and exits 1 when a fact changes or the baseline is missing.
+  (`1.4-32d4e8c5`) and exits 1 when a fact changes or the baseline is missing.
   `--accept` rewrites the baseline from the build.
 
 On a new OTA release: `fetch`, `build`, `diff` against the previous build and
@@ -111,7 +111,8 @@ not hashed, although the bootloader installs them too.
 
 The application updates the bootloader itself from its embedded copy, and
 reflashes the ESP32-C3 when the ESP's `MFIW` metadata timestamp differs from
-`0x6AE91F6F` (field `0x32`). It uses esp-serial-flasher over UART0 at
+field `0x32` (`0x6AE91F6F` in `1.4-5217bab9`, `0x6AF06191` in `1.4-32d4e8c5`).
+It uses esp-serial-flasher over UART0 at
 115200 baud. While it does so, controller status byte B is 1 and the Z80
 shows "Wi-Fi module is being updated".
 
@@ -135,6 +136,56 @@ The RP2350 code ends with a veneer block at `0x10133148`–`0x101331EF`. An
 init table, a GNU build-ID note and a 256-byte BOOTRAM routine
 (`0x10133260`, copied to `0x400E0000`) follow. Read-only data starts at
 `0x10133400`.
+
+## Build 1.4-32d4e8c5
+
+Beta of 2026-11-08: SHA-256
+`b606b605e42180b73fe6a13eeefc51148776dd45e10bdbd8dc0ad48e34ec7d97`, 3672876
+bytes, with the same release note as `1.4-5217bab9`. `firmware_ref.py check`
+reports no driver fact changed. In a byte comparison with `1.4-5217bab9`, only
+the ESP32-C3 application and its web files change behaviour. The rest of this
+page applies to both builds. Its addresses are from `1.4-5217bab9`, and
+everything after the ESP32-C3 application sits `0x180` bytes later in the
+container.
+
+| Component | Difference from `1.4-5217bab9` |
+| --- | --- |
+| Z80 flash | Only the build hash in page `$03` at `$2B5E` (tag at `$2B5A`) |
+| Controller page `$48` | Only the build hash at `$2377` (tag at `$2373`); the tag now equals the OTA tag. The page is at container `0x37E340` |
+| RP2350 application | Same instructions. Words pointing past the ESP image move by `0x180`; the three Wi-Fi timestamp words and the 20-byte build ID change |
+| RP2350 bootloader | Only the build date (`Nov  8 2026`) |
+| ESP32-C3 application | Version `cf9f4fa9-dirty`, 1410224 bytes, Nov 8 2026: the Wi-Fi reporting below |
+| ESP32-C3 web files | `relay.js` is new; `admin.html`, `admin.js`, `cdc.js`, `index.html` and `spectranext.js` change: the remote tools below |
+
+The ESP32-C3 bootloader and partition table, the embedded `/bin` and `/sys`
+files and the self-test programs are unchanged.
+
+### Wi-Fi reporting
+
+The ESP32-C3 disconnect handler (`0x4200DC70`–`0x4200DD54`) no longer reports
+every disconnect to the RP2350. It stays silent and calls `esp_wifi_connect`
+once when the host did not ask for the disconnect, no retry is outstanding and
+a stored SSID exists. The next disconnect, or a retry that cannot start, is
+reported. Got-IP, a host connect and the automatic reconnection clear the retry
+count. A host `wifi_disconnect` (op `$04`) skips the retry and stops automatic
+reconnection until the next `wifi_connect` (op `$03`).
+
+Controller status byte C therefore keeps its old value during the retry. After
+an established link drops, it stays at 3 with the old IPv4, then goes to 2 and
+3 if the retry succeeds, or to 0 if it fails. A failing host join stays at 1
+through the second attempt. This comes from the listing and has not been
+observed on FuseX or the cartridge.
+
+### Remote device tools
+
+The web tools' share button used to relay terminal text. It now bridges the
+whole binary debugger stream (`relay.js`, WebSocket subprotocol `spx-rsp-v1`)
+to `wss://relay.spectranext.net` after one browser confirmation. The paired
+operator can read and change files and memory, run commands, view the screen,
+send keys and reset the Spectrum. `?relay=`, `SPECTRANEXT_RELAY_URL` or
+`localStorage` can override the relay address. `admin.html` now redirects to
+`index.html?remote=1`. The tools disable screen and keyboard unless
+`monitor metadata` reports firmware 1.4 or newer.
 
 ## Z80 side
 
@@ -216,7 +267,7 @@ Page `$49` is a fully writable RAM page.
 
 | Op / cmd | Name | Z80 registers | Notes |
 | --- | --- | --- | --- |
-| `$00` | get_controller_status | DE → 4 bytes | B = controller (0 not ready, 1 updating Wi-Fi, 2 ready); C = Wi-Fi (0 disconnected, 1 connecting, 2 connected, 3 IP obtained). Only a host connect request (op `$03`, console `wifi-connect`) sets 1; the ESP's automatic reconnection goes from 0 straight to 2; IPv4 to (DE) |
+| `$00` | get_controller_status | DE → 4 bytes | B = controller (0 not ready, 1 updating Wi-Fi, 2 ready); C = Wi-Fi (0 disconnected, 1 connecting, 2 connected, 3 IP obtained). Only a host connect request (op `$03`, console `wifi-connect`) sets 1; the ESP's automatic reconnection goes from 0 straight to 2; `1.4-32d4e8c5` holds C during one silent retry ([Wi-Fi reporting](#wi-fi-reporting)); IPv4 to (DE) |
 | `$01` | wifi_scan | — | A = count (at most 64); waits up to 10 s |
 | `$02` | wifi_get_ap | C = index, DE → 71 bytes | SSID, BSSID at +64, RSSI at +70 |
 | `$03` | wifi_connect | HL SSID, DE password, BC BSSID or 0 | |
@@ -230,7 +281,7 @@ Page `$49` is a fully writable RAM page.
 | `$0C` | Stage `.spx upgrade` | — | A = 5 when the bootloader is too old |
 | `$0D` | — | HL = `$8080` | Z80-only wrapper: if the BASIC text at `$8088` is `upgrade`, runs `$0C` |
 | `$0E` | USB status | HL → 8 bytes | +0 USB HID state (1 waiting, 2 detected, 3 unsupported, 4 device mode); VID:PID at +4 and +6 |
-| `$0F` | Version | HL → buffer | Z80-only: copies `1.4-82a28c20` from page `$48` itself, not the container tag |
+| `$0F` | Version | HL → buffer | Z80-only: copies the tag from page `$48` itself. OTA `1.4-5217bab9` holds `1.4-82a28c20`, not its container tag; OTA `1.4-32d4e8c5` holds its own |
 | 16–20 | Matchmaking | Mailbox in page A | [firmware-1.2.md](firmware-1.2.md) |
 | `$15` | String by ID | B capacity, C ID, HL destination | [firmware-1.2.md](firmware-1.2.md) |
 
@@ -264,7 +315,9 @@ The ESP application (`./main`) is the network back end:
   `tools/rsp.py HOST monitor|read` is our diagnostics-only client for it and
   for FuseX: console commands through `qRcmd` and memory reads through `m`.
   It is unauthenticated on the LAN and refuses `wifi-connect`
-  ([toolchain](toolchain.md#firmware-and-rsp-diagnostics)).
+  ([toolchain](toolchain.md#firmware-and-rsp-diagnostics)). From
+  `1.4-32d4e8c5` the web tools can also share this stream through an internet
+  relay ([remote device tools](#remote-device-tools)).
 - **USB-C:** the role is managed through a TUSB320 over I2C.
 
 Both chips log the Wi-Fi password in clear when connecting: the RP2350 to

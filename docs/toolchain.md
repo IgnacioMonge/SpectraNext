@@ -607,7 +607,7 @@ being electrically halted.
 `tools/firmware_ref.py` unpacks and disassembles an OTA image
 ([firmware image](firmware-image.md)). After `build`, `check` compares the
 facts the driver depends on with the accepted baseline
-`tools/firmware_facts.json` (`1.4-5217bab9`):
+`tools/firmware_facts.json` (`1.4-32d4e8c5`):
 
 ```
 python tools/firmware_ref.py check build/firmware/<version>
