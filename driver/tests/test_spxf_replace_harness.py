@@ -96,6 +96,7 @@ def execute(
     length=4,
     files=None,
     faults=None,
+    page_a=0,
 ):
     candidate = bytearray(image)
     put_word(
@@ -123,6 +124,7 @@ def execute(
         mounted=(0,),
         start_slot=0,
         faults=faults,
+        firmware_14_page_a=page_a,
     )
     memory = result.memory
     check(
@@ -278,6 +280,24 @@ def check_count_failures(image, symbols):
         check(result.file(TEMP) is None, "protocol failure retained temporary")
 
 
+def rom_error(result, symbols):
+    return result.memory[symbols["_spxn_rom_last_error"]]
+
+
+def check_error_attribution(image, symbols):
+    """spxn_rom_error() after the call names the step that failed, or 0: neither
+    the best-effort UNLINK nor the cleanup after a failure may leave its byte."""
+    page_a = 0x5A  # firmware 1.4: a failed UNLINK returns this, not an errno
+    result, rc = execute(image, symbols, page_a=page_a)
+    check(rc == 0 and body(result)[0].failed, "absent temporary did not fail UNLINK")
+    check(rom_error(result, symbols) == 0, "best-effort UNLINK left its byte")
+    result, rc = execute(image, symbols, faults={"write": 1, "unlink": 2}, page_a=page_a)
+    check(rc == EROM and result.named("UNLINK")[-1].failed, "cleanup UNLINK did not fail")
+    check(rom_error(result, symbols) == 0x12, "cleanup replaced the WRITE errno")
+    result, rc = execute(image, symbols, faults={"short": 0x80, "unlink": 2}, page_a=page_a)
+    check(rc == EPROTO and rom_error(result, symbols) == 0, "a protocol failure kept a ROM byte")
+
+
 def check_stage_failures(image, symbols):
     cases = (
         ("open", ["UNLINK", "OPEN"]),
@@ -312,6 +332,7 @@ def main():
     check_invalid_arguments(image, symbols)
     check_count_failures(image, symbols)
     check_stage_failures(image, symbols)
+    check_error_attribution(image, symbols)
     print("atomic replace Z80 harness: PASS")
     return 0
 

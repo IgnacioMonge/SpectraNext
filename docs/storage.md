@@ -52,7 +52,9 @@ although that build was not disassembled. Decide those seven calls by carry
 alone. `OPEN`, `READ`, `WRITE`, `STAT` and
 `MOUNT` translate a real errno. `spxf_replace_atomic()` treats any carry from
 its initial `UNLINK` as “temp absent” and lets the following `OPEN` report the
-real error.
+real error. It clears `spxn_rom_error()` after that `UNLINK`, so a successful
+replace leaves 0, and a failure leaves the failing step's byte: the cleanup
+`VCLOSE` and `UNLINK` after it do not replace it.
 
 | Call | Addr | In | Out (carry clear) |
 | --- | --- | --- | --- |
@@ -260,8 +262,8 @@ the ROM, and `spxf_close_all()` for a clean exit.
 unit over the shared ROM trampoline. An atomic-only consumer links
 that file and `spxn_rom.asm`; it does not pull `spxf.c`, its handle state, or
 any unrelated public `spxf_*` function. The guarded `sdcc_iy` composition adds
-360 bytes CODE and 0 bytes BSS over the same empty ROM-bridge baseline; the ASM
-body is 349 bytes and the complete Z80 surface is 87 bytes smaller than the C
+372 bytes CODE and 0 bytes BSS over the same empty ROM-bridge baseline; the ASM
+body is 361 bytes and the complete Z80 surface is 75 bytes smaller than the C
 implementation it replaced. Its executable `z88dk-ticks` harness asserts the
 order, paths and A/BC/DE/HL geometry through the real ROM bridge, because a shim
 that passes the buffer in DE to `WRITE` compiles and looks right.

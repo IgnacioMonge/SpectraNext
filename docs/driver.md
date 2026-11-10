@@ -112,16 +112,18 @@ standalone native atomic-replace unit: an atomic-only consumer links it with
 `spxn_rom.asm` without pulling `spxf.c`. An executable `z88dk-ticks` harness
 drives the real ROM bridge through argument, short-write and failure cases; a
 dedicated `sdcc_iy` map gate rejects every unrelated `spxf_*` symbol and new
-compiler-runtime pull. Its measured incremental cost is 360 bytes CODE and 0
-bytes BSS over the empty bridge baseline; the ASM body is 349 bytes and uses at
-most 14 additional driver-owned stack bytes beyond function entry, including
+compiler-runtime pull. Its measured incremental cost is 372 bytes CODE and 0
+bytes BSS over the empty bridge baseline; the ASM body is 361 bytes and uses at
+most 16 additional driver-owned stack bytes beyond function entry, including
 the bridge's transient IXCALL pushes. `spxf_replace_atomic()` writes and commits
 a caller-owned temp, then renames it over the existing target so `OLD` is not
 truncated first. It first runs `OPENDIR` on the temp path, plus `CLOSEDIR`
 if that opened, so that the `UNLINK` after it acts on the right mount
 ([storage](storage.md#limits-and-rules)). That initial `UNLINK` is best effort: any carry
 counts as absent, because a failed `UNLINK` returns the caller's page-A number
-in `A`, not an errno; the following `OPEN` reports the real error. Firmware
+in `A`, not an errno; the following `OPEN` reports the real error, and
+`spxn_rom_error()` is cleared after it. After a failure the cleanup keeps the
+failing step's byte (2 stack bytes for the copy). Firmware
 `0.9-6fc153a3` returned `$03` there for a missing `/`-absolute path.
 The compact `esx_freplace` remains non-atomic, but slash-free paths now use
 `GETCWD` so the parent scan and relative `OPEN` address the same directory.

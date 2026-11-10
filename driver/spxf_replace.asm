@@ -11,6 +11,7 @@ PUBLIC _spxf_replace_atomic
 EXTERN _spxn_rom_hlcall
 EXTERN _spxn_rom_ixcall
 EXTERN _spxn_rom_error_clear
+EXTERN _spxn_rom_last_error
 EXTERN _spxn_regs
 
 defc ROM_OPENDIR    = $3EAE
@@ -97,7 +98,6 @@ replace_args_valid:
     rr l                        ; carry = OPENDIR failed; LD keeps it
     ld hl,ROM_CLOSEDIR
     call nc,_spxn_rom_hlcall    ; A = the directory it opened
-    call _spxn_rom_error_clear
     call replace_set_temp
 IF SPXF_ATOMIC_PROOF
     ld a,STAGE_UNLINK
@@ -108,6 +108,7 @@ ENDIF
     ; removable"; OPEN below reports the real error.
     ld hl,ROM_UNLINK
     call _spxn_rom_ixcall
+    call _spxn_rom_error_clear  ; neither carry above is the caller's diagnostic
 
 replace_open:
     call replace_set_temp
@@ -213,6 +214,8 @@ replace_write_eproto:
 
 replace_discard_open:
     ld (ix-2),a
+    ld a,(_spxn_rom_last_error) ; the failing step's byte outlives the cleanup
+    push af
     call replace_set_fd
     ld hl,ROM_VCLOSE
     call _spxn_rom_hlcall
@@ -221,11 +224,15 @@ replace_discard_open:
 replace_discard_erom:
     ld a,$FF
     ld (ix-2),a
+    ld a,(_spxn_rom_last_error)
+    push af
 
 replace_discard:
     call replace_set_temp
     ld hl,ROM_UNLINK
     call _spxn_rom_ixcall
+    pop af
+    ld (_spxn_rom_last_error),a
     ld l,(ix-2)
     ld h,$FF
     jr replace_return

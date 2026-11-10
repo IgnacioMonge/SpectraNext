@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 
-MAX_CODE_DELTA = 360
+MAX_CODE_DELTA = 372
 
 
 def symbol(text, name):

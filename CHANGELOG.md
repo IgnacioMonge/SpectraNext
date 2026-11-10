@@ -267,6 +267,13 @@
 
 ### Fixed
 
+- `spxn_rom_error()` after `spxf_replace_atomic()` names what failed. A
+  successful replace used to leave the page-A byte of its best-effort `UNLINK`
+  (on firmware 1.4, whenever the temp was absent), and the cleanup `VCLOSE` or
+  `UNLINK` after a failed step could overwrite that step's errno. Now success
+  leaves 0 and a failure keeps the failing step's byte. The helper grows 12
+  bytes (CODE delta 372, gate raised from 360) and its cleanup path uses 2 more
+  stack bytes. The `z88dk-ticks` harness checks both cases.
 - `make` from Git Bash on Windows no longer leaves an empty `driver/NUL`
   file: the proof-header recipe, which already needs a POSIX shell, discards
   its output to `/dev/null`.
