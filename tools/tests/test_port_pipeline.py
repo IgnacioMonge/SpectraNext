@@ -832,7 +832,7 @@ class PortPipelineTests(unittest.TestCase):
         port_pipeline.write_gate_report(spec, gate_path, commands)
         port_pipeline.write_hardware_template(spec, gate_path, hardware_path)
         hardware = json.loads(hardware_path.read_text(encoding="utf-8"))
-        hardware["firmware"] = "0.9-9cca51b2"
+        hardware["firmware"] = "1.5-540277fd"
         hardware["results"] = {case: "PASS" for case in hardware["results"]}
         hardware_path.write_text(json.dumps(hardware), encoding="utf-8")
         remote = self.root / "remote.git"
@@ -901,6 +901,7 @@ class PortPipelineTests(unittest.TestCase):
             ("0.8-c66d0eaf", "older than"),
             ("0.9-0881254b", "unverified firmware build"),
             ("0.9-deadbeef", "unverified firmware build"),
+            ("1.5-deadbeef", "unverified firmware build"),
             ("0.9", "unverified firmware build"),
         ):
             with self.subTest(firmware=firmware):

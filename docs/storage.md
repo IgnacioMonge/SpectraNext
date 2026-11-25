@@ -53,8 +53,9 @@ alone. `OPEN`, `READ`, `WRITE`, `STAT` and
 `MOUNT` translate a real errno. `spxf_replace_atomic()` treats any carry from
 its initial `UNLINK` as “temp absent” and lets the following `OPEN` report the
 real error. It clears `spxn_rom_error()` after that `UNLINK`, so a successful
-replace leaves 0, and a failure leaves the failing step's byte: the cleanup
-`VCLOSE` and `UNLINK` after it do not replace it.
+replace leaves 0 and a ROM failure leaves the failing step's byte across
+cleanup. A locally rejected argument returns `SPXN_EINVAL` before dispatch
+and leaves the previous ROM diagnostic in place.
 
 | Call | Addr | In | Out (carry clear) |
 | --- | --- | --- | --- |
@@ -150,6 +151,10 @@ For a slash-free relative path, the adapter obtains `GETCWD` and scans that
 directory; the subsequent relative `OPEN` therefore resolves against the same
 base. It also uses that cwd when a committed-only parent must be materialized.
 Absolute paths retain their existing root/parent handling.
+The adapter selects slot 0 once after checking the path length. If this first
+`GETCWD` fails with a file or directory already active, it hides the old handle
+and blocks reads, writes, seeks and directory iteration on it. The private
+descriptor can still be closed or detached according to its original kind.
 
 The seam clears its shared ROM diagnostic immediately before each path/file
 operation after selecting slot 0, so a reported error belongs to that
@@ -222,15 +227,35 @@ see `status.md`.
   optional `n:` prefix and falls back to the current slot `$3F6F`.
   `%fs n` selects a slot, it does not mount. The dispatcher trims trailing
   spaces backwards without a lower bound (`$0E7C` in `1.4-5217bab9`), and
-  `RENAME` does not prefix-parse its destination. `spxf_*` path calls
-  therefore reject an empty path or one ending in a space, and `spxf_rename()`
-  rejects an `N:` destination, with `SPXN_EINVAL`.
-- XFS `UNLINK`, `MKDIR`, `RMDIR` and `RENAME` never store their mount slot
+  `RENAME` does not prefix-parse its destination. Native `spxf_*` paths
+  must contain 1–255 bytes and cannot end in ASCII space. Both `spxf_rename()`
+  and `spxf_replace_atomic()` reject an `N:` destination with `SPXN_EINVAL`.
+  Atomic replacement validates both paths before its first ROM call.
+- In the reviewed 1.4 and stable 1.5 images, XFS `UNLINK`, `MKDIR`, `RMDIR`
+  and `RENAME` do not store their mount slot
   (page `$0B` `$27DA`/`$2803`/`$282C`/`$2902` in `1.4-5217bab9`), so they act
   on the mount of the previous XFS-module call, which may be an HTTP(S) or
   SFTP slot. The driver, `spxf_replace_atomic()` and the compatibility adapter
   first run `OPENDIR` on the same path (`RENAME`: its source), plus `CLOSEDIR`
   if that opened, which stores the slot without writing a caller buffer.
+  Beta `1.6-5fa04408` stores the slot in all four handlers. The shared
+  driver still performs this preparation for older firmware.
+  To enable detection, compile the C storage wrapper and assemble its native
+  atomic and compact adapters with `SPXF_MOUNT_PROFILE_1_6`, link
+  `spxf_mount_profile.asm`, and call `spxf_mount_profile_init()` during setup.
+  `SPXN_OK` enables direct mutation calls on the reviewed XFS instruction
+  layout. An uninitialized or unrecognized layout retains the preparatory
+  calls. A build without the define does not link the detector.
+  The detector adds 270 bytes of code and one byte of BSS. Allow 7 more
+  code bytes for the native C selection, 6 for the atomic helper and 5 for
+  the compact adapter, counting only the units linked. The native size
+  comparison uses the same caller in `driver/tests/z80_mount_profile_check.c`.
+  Initialize outside a ROM-held burst. With interrupts initially enabled,
+  detection reads 88 bytes across eight interrupt-disabled windows. The
+  measured upper bound for one window in the Z80 fixture was 14,706 T-states
+  (4.2 ms at 3.5 MHz). The full call took 70,846 T-states and required up
+  to 28 driver-owned stack bytes. A held caller controls its outer interrupt
+  and paging state.
 - A lookup against an unmounted slot fails before it reaches the
   filesystem driver: the path dispatcher reads `($3F97 + slot)` and
   returns carry with `A = $23` (`Filesystem not mounted`) when it is
@@ -262,9 +287,8 @@ the ROM, and `spxf_close_all()` for a clean exit.
 unit over the shared ROM trampoline. An atomic-only consumer links
 that file and `spxn_rom.asm`; it does not pull `spxf.c`, its handle state, or
 any unrelated public `spxf_*` function. The guarded `sdcc_iy` composition adds
-372 bytes CODE and 0 bytes BSS over the same empty ROM-bridge baseline; the ASM
-body is 361 bytes and the complete Z80 surface is 75 bytes smaller than the C
-implementation it replaced. Its executable `z88dk-ticks` harness asserts the
+369 bytes CODE and 0 bytes BSS over the same empty ROM-bridge baseline.
+The ASM body is 358 bytes. Its executable `z88dk-ticks` harness asserts the
 order, paths and A/BC/DE/HL geometry through the real ROM bridge, because a shim
 that passes the buffer in DE to `WRITE` compiles and looks right.
 
@@ -301,12 +325,12 @@ symbols to its documented map. Protecting only its file browser is insufficient:
 
 The adapter is one code section, so a consumer that links it into several
 small overlays pays for every call in each copy. Define any of these when
-assembling it to leave unused calls out; with none defined the bytes are
-unchanged:
+assembling it to leave unused calls out. The table gives the measured CODE
+saving for each define. The DIR and CREATE savings assume NO_REPLACE.
 
 | Define | Removes |
 |---|---|
-| `SPXN_XFS_NO_REPLACE` | `esx_freplace()` and its parent scan (375 bytes) |
+| `SPXN_XFS_NO_REPLACE` | `esx_freplace()` and its parent scan (405 bytes) |
 | `SPXN_XFS_NO_DIR` | `esx_opendir()`, `esx_readdir()` (150 bytes) |
 | `SPXN_XFS_NO_UPDATE` | `esx_fopen_update()`, `esx_fseek_end()` (66 bytes) |
 | `SPXN_XFS_NO_COMMIT` | `esx_commit()` (21 bytes) |
@@ -315,7 +339,7 @@ unchanged:
 `esx_freplace()` scans directories and may create, so `NO_DIR` and
 `NO_CREATE` require `NO_REPLACE`; assembly fails otherwise. With all five the
 adapter keeps read, write-truncate, close, seek, unlink, rename, mkdir and init
-in 491 bytes (1114 in full; both without `SPXN_XFS_KEEP_HANDLES` and with a
+in 518 bytes (1171 in full; both without `SPXN_XFS_KEEP_HANDLES` and with a
 zero preserve size). `make adapter-check` links that smallest surface and
 checks which symbols remain.
 
@@ -369,7 +393,7 @@ retain the existing outer DI, paging and buffer contracts.
 The executable adapter gate checks retained remote handles across local
 configuration writes, descriptor seeks, detachment, release retry, invalid
 handles and OPEN/LSEEK/predecessor-close failures in both ROM bridge modes.
-The optional extension adds 171 bytes CODE and zero BSS in the isolated
+The optional extension adds 173 bytes CODE and zero BSS in the isolated
 adapter composition; the option-off artifact and fixed state ABI are unchanged.
 
 ### Native and compact handle ownership

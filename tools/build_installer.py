@@ -30,13 +30,14 @@ DIRECT_CODE_MIN_ADDR = INSTALLER_ADDR
 STEM_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,7}$")
 DEFAULT_INSTALL_IDENTITY = "PACKAGE 0.0.0"
 MINIMUM_FIRMWARE = "0.9-6fc153a3"
-# Chronological evidence in docs/status.md, not lexical ordering of hashes.
+# Build identities in docs/status.md and docs/sources.md. Physical verdicts are separate.
 KNOWN_FIRMWARE_BUILDS = (
     MINIMUM_FIRMWARE,
     "0.9-9cca51b2",
     "0.9-a08ce27e",
     "1.0-35711222",
     "1.1-88b77c01",
+    "1.5-540277fd",
 )
 FIRMWARE_RE = re.compile(r"^(\d+)\.(\d+)(?:\.(\d+))?([-+][0-9A-Za-z.-]+)?$")
 
@@ -67,7 +68,7 @@ def firmware_version(value: object, name: str) -> tuple[int, int, int, int]:
     if version == (0, 9, 0) or (version > (0, 9, 0) and match[4]):
         raise BuildError(
             f"{name} has an unverified firmware build: {value}; "
-            "record compatibility and build ordering in docs/status.md before admission"
+            "record the build identity and ordering in docs/sources.md or docs/status.md before admission"
         )
     return (*version, 0)
 

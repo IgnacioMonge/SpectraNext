@@ -45,6 +45,9 @@ EXTERN _spxn_rom_ixcall
 EXTERN _spxn_rom_error
 EXTERN _spxn_rom_error_clear
 EXTERN _spxn_rom_error_set
+IFDEF SPXF_MOUNT_PROFILE_1_6
+EXTERN _spxf_mount_profile_ready
+ENDIF
 
 defc ROM_OPENDIR  = $3EAE
 defc ROM_OPEN     = $3EB1
@@ -227,6 +230,9 @@ _spxn_xfs_release_keep:
     bit 0, l
     jp nz, xfs_close_fail
     ld a, (active_kind)
+IFNDEF SPXN_XFS_NO_REPLACE
+    and $7F
+ENDIF
     cp KIND_BORROWED
     jr nz, xfs_keep_released
     ld a, (active_fd)
@@ -316,13 +322,13 @@ xfs_replace_path_too_long:
     ld a, (active_kind)
     or a
     call nz, _esx_fclose
-    xor a
-    ld (_esx_handle), a
     ld hl, XFS_ERR_NAMETOOLONG
     call _spxn_rom_error_set
-    jp xfs_replace_result_zero
+    jp xfs_replace_close_fail
 
 xfs_replace_path_scanned:
+    ; No nested operation changes the slot during this synchronous call.
+    call xfs_select_slot0
     ld hl, (replace_slash)
     ld a, h
     or l
@@ -356,7 +362,7 @@ xfs_replace_parent_ready:
 
 xfs_replace_current_parent:
     call xfs_replace_getcwd
-    jp nz, xfs_replace_result_zero
+    jp nz, xfs_replace_close_fail
     jr xfs_replace_open_parent
 
 xfs_replace_root_parent:
@@ -367,10 +373,10 @@ xfs_replace_root_parent:
 
 xfs_replace_open_parent:
     ld hl, XFS_DIR_SCRATCH
-    call _esx_opendir
+    call xfs_opendir_selected
     ld a, (_esx_handle)
     or a
-    jp z, xfs_replace_result_zero
+    jp z, xfs_replace_close_fail
 
 xfs_replace_read_next:
     call xfs_replace_readdir_raw
@@ -386,10 +392,12 @@ xfs_replace_read_next:
     or a
     jp nz, xfs_replace_close_fail
     ld hl, (replace_path)
-    call _esx_fopen_write_trunc
+    ld de, XFS_WRITE_TRUNC_DE
+    ld bc, 0
+    call xfs_replace_open_selected
     ld a, (_esx_handle)
     or a
-    jr z, xfs_replace_result_zero
+    jp z, xfs_replace_result_zero
     ld hl, 1
     ld (_esx_result), hl
     ret
@@ -445,19 +453,28 @@ xfs_replace_rematerialize_parent:
     xor a
     ld (de), a
     ld hl, XFS_DIR_SCRATCH
-    call _esx_mkdir
+    call xfs_mkdir_selected
     jr xfs_replace_parent_ready_for_create
 
 xfs_replace_current_parent_for_create:
     call xfs_replace_getcwd
-    jp nz, xfs_replace_result_zero
+    jp nz, xfs_replace_close_fail
     ld hl, XFS_DIR_SCRATCH
-    call _esx_mkdir
+    call xfs_mkdir_selected
 
 xfs_replace_parent_ready_for_create:
     ld hl, (replace_path)
-    call _esx_fcreate
+    ld de, XFS_CREATE_DE
+    ld bc, XFS_CREATE_BC
+    call xfs_replace_open_selected
     jr xfs_replace_result_zero
+
+; The scan directory has closed, so no predecessor remains to release.
+xfs_replace_open_selected:
+    ld a, 2
+    ld (active_mode), a
+    ld (active_path), hl
+    jp xfs_open_selected
 
 ; A failed CLOSEDIR leaves the scan directory live. Publishing esx_handle
 ; (dir fd+1) with esx_result 0 would be the documented new-file signature and
@@ -466,6 +483,12 @@ xfs_replace_parent_ready_for_create:
 xfs_replace_close_fail:
     xor a
     ld (_esx_handle), a
+    ; Bit 7 revokes all I/O while preserving the namespace for CLOSE retry.
+    ld hl, active_kind
+    ld a, (hl)
+    or a
+    jr z, xfs_replace_result_zero
+    set 7, (hl)
 xfs_replace_result_zero:
     ld hl, 0
     ld (_esx_result), hl
@@ -475,7 +498,6 @@ xfs_replace_result_zero:
 ; OPEN will use. GETCWD writes into the existing 256-byte directory scratch.
 ; Z on success, NZ on ROM failure.
 xfs_replace_getcwd:
-    call xfs_select_slot0
     ld hl, XFS_DIR_SCRATCH
     ld (_spxn_regs + 3), hl
     call _spxn_rom_error_clear
@@ -554,9 +576,7 @@ IFDEF SPXN_XFS_KEEP_HANDLES
     jr z, xfs_open_selected
 ENDIF
     call xfs_select_slot0
-IFDEF SPXN_XFS_KEEP_HANDLES
 xfs_open_selected:
-ENDIF
     ld hl, (active_path)
     ld (_spxn_regs + 5), hl
     ld (_spxn_regs + 3), de
@@ -646,7 +666,11 @@ _esx_fwrite:
 ; uint8_t esx_fclose(void)
 _esx_fclose:
     ld a, (active_kind)
+IFNDEF SPXN_XFS_NO_REPLACE
+    and $7F                       ; hidden replacement failures own only CLOSE
+ELSE
     or a
+ENDIF
     jr z, xfs_close_fail
 IFDEF SPXN_XFS_KEEP_HANDLES
     cp KIND_BORROWED
@@ -683,12 +707,17 @@ xfs_close_fail:
     ld hl, $00FF
     ret
 
-; XFS UNLINK, MKDIR and RENAME never store their mount slot (page 0B
-; $27DA/$2803/$2902): they act on the mount of the previous XFS call, which
+; Through 1.5, XFS UNLINK, MKDIR and RENAME (1.4 page 0B
+; $27DA/$2803/$2902) act on the mount of the previous XFS call, which
 ; may be another slot. OPENDIR on the same path stores the slot before its
 ; command and writes no caller buffer; close the directory if it opened.
 ; Preserves HL (the path).
 xfs_prime_mount:
+IFDEF SPXF_MOUNT_PROFILE_1_6
+    ld a,(_spxf_mount_profile_ready)
+    or a
+    ret nz
+ENDIF
     push hl
     ld (_spxn_regs + 5), hl
     ld hl, ROM_OPENDIR
@@ -755,6 +784,7 @@ xfs_rename_no_previous:
 ; Output: esx_result = 1 on success, 0 on error.
 _esx_mkdir:
     call xfs_select_slot0
+xfs_mkdir_selected:
     call xfs_prime_mount
     ld (_spxn_regs + 5), hl
     call _spxn_rom_error_clear
@@ -820,6 +850,8 @@ xfs_seek_pre_fail:
 
 IFNDEF SPXN_XFS_NO_DIR
 _esx_opendir:
+    call xfs_select_slot0
+xfs_opendir_selected:
     push hl
     ; Release the one compatibility handle before opening a directory.
     ld a, (active_kind)
@@ -831,7 +863,6 @@ _esx_opendir:
     jr nz, xfs_opendir_close_fail
 xfs_opendir_no_previous:
     pop hl
-    call xfs_select_slot0
     ld (_spxn_regs + 5), hl
     call _spxn_rom_error_clear
     ld hl, ROM_OPENDIR

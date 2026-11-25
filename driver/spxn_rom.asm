@@ -40,6 +40,8 @@ defc IXCALL  = $3FFD
 defc CTRLREG = $033B
 
 ; uint8_t spxn_rom_hlcall(uint16_t addr) __z88dk_fastcall   ; HL = entry
+; ASM callers also receive the ROM's AF unchanged; both bridges share this
+; contract. L returns ROM F and H is zero. BC and DE remain clobbered.
 ;
 ; HL carries the entry point because that is what HLCALL jumps to, so no
 ; ROM call reached this way can take an argument in HL. The ones that do

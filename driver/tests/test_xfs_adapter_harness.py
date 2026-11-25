@@ -59,19 +59,22 @@ def build_driver(
         "SPXN_XFS_STATE_BASE=$5B30",
         "SPXN_XFS_DIR_SCRATCH=$7000",
         "SPXN_XFS_SCRATCH_PRESERVE_SIZE=0",
-    )
+    ),
+    profile=False,
 ) -> tuple[bytes, dict[str, int]]:
     assembler = shutil.which("z88dk-z80asm")
     if assembler is None:
         raise HarnessError("z88dk-z80asm not found")
     with tempfile.TemporaryDirectory(prefix="spxf-harness-") as raw:
         work = Path(raw)
-        for source in SOURCES:
+        sources = SOURCES + ((ROOT / "tests/harness_mount_profile_ready.asm",) if profile else ())
+        for source in sources:
             shutil.copy2(source, work / source.name)
         completed = subprocess.run(
             [assembler, "-b", "-m", "-s", f"-O{work}", "-oxfsdriver"]
             + [f"-D{value}" for value in defines]
-            + [str(work / source.name) for source in SOURCES],
+            + (["-DSPXF_MOUNT_PROFILE_1_6"] if profile else [])
+            + [str(work / source.name) for source in sources],
             cwd=work,
             capture_output=True,
             text=True,
@@ -94,7 +97,7 @@ PRIMED = ("MKDIR", "UNLINK", "RENAME")
 
 
 def strip_primers(calls):
-    """XFS MKDIR, UNLINK and RENAME do not select their mount, so the adapter
+    """Through 1.5, XFS MKDIR, UNLINK and RENAME reuse the mount, so the adapter
     first runs OPENDIR (and CLOSEDIR when it opens) on the same path. Require
     that primer before each of them, then drop it so the remaining assertions
     see the storage protocol itself."""
@@ -143,7 +146,13 @@ def assert_pinned(result) -> None:
             current = call.a
             continue
         if call.name in (
-            "OPEN", "OPENDIR", "READDIR", "MKDIR", "CHMOD", "UNLINK"
+            "OPEN",
+            "OPENDIR",
+            "READDIR",
+            "MKDIR",
+            "CHMOD",
+            "UNLINK",
+            "GETCWD",
         ):
             check(
                 call.slot == 0 and current == 0,
@@ -172,6 +181,10 @@ def case_first_save(image, symbols) -> None:
     check(stage == STAGE_OK, f"first save reported stage {stage}")
     assert_pinned(result)
     assert_write_descriptors(result)
+    check(
+        len(result.named("SETMOUNTPOINT")) == 5,
+        "first save did not pin each public path operation exactly once",
+    )
 
     mkdir_calls = result.named("MKDIR")
     check(
@@ -224,6 +237,10 @@ def case_overwrite(image, symbols) -> None:
     check(failed == 0, f"overwrite failed at stage {stage}")
     assert_pinned(result)
     assert_write_descriptors(result)
+    check(
+        len(result.named("SETMOUNTPOINT")) == 2,
+        "overwrite repeated slot selection inside replacement",
+    )
     check(not result.named("MKDIR"), "an existing /CFG was created again")
     opendir = result.first("OPENDIR")
     check(
@@ -257,6 +274,10 @@ def case_existing_dir_missing_file(image, symbols) -> None:
     result, stage, failed = save(image, symbols, files)
     check(failed == 0 and stage == STAGE_OK,
           f"new child in existing directory failed at stage {stage}")
+    check(
+        len(result.named("SETMOUNTPOINT")) == 3,
+        "new child repeated slot selection inside replacement",
+    )
     opens = [c for c in result.named("OPEN") if c.path == CFG_PATH]
     check(
         len(opens) == 1
@@ -390,6 +411,10 @@ def case_overlong_path_is_bounded(image, symbols) -> None:
           f"overlong-path guard failed at stage {stage}")
     check(not result.named("OPENDIR") and not result.named("OPEN"),
           "an overlong path reached the ROM instead of failing locally")
+    check(
+        not result.named("SETMOUNTPOINT"),
+        "an overlong path selected a mount before failing locally",
+    )
 
 
 def case_scratch_live_range_is_preserved(image, symbols) -> None:
@@ -405,24 +430,115 @@ def case_scratch_live_range_is_preserved(image, symbols) -> None:
           f"readdir scratch guard failed at stage {stage}")
 
 
-def case_relative_replace_uses_current_directory() -> None:
-    """A slash-free replace must inspect and materialize its actual parent."""
-    source = (ROOT / "adapters" / "xfs_compat.asm").read_text(encoding="utf-8")
-    scan = source.split("xfs_replace_current_parent:", 1)[1].split(
-        "xfs_replace_root_parent:", 1
-    )[0]
-    create = source.split("xfs_replace_current_parent_for_create:", 1)[1].split(
-        "xfs_replace_parent_ready_for_create:", 1
-    )[0]
-    getcwd = source.split("xfs_replace_getcwd:", 1)[1].split(
-        "xfs_replace_name_matches:", 1
-    )[0]
-    check("call xfs_replace_getcwd" in scan,
-          "slash-free scan did not resolve the current directory")
-    check("call xfs_replace_getcwd" in create and "call _esx_mkdir" in create,
-          "slash-free create did not materialize the current directory")
-    check("ROM_GETCWD" in getcwd and "XFS_DIR_SCRATCH" in getcwd,
-          "current-directory resolution does not use ROM GETCWD and scratch")
+def case_relative_replace_uses_current_directory(image, symbols) -> None:
+    """Execute both GETCWD failures and predecessor cleanup on the real Z80."""
+    files = [MockFile(CFG_DIR, 0, b"", directory=True), MockFile(CFG_PATH, 0, b"OLD")]
+    modes = list(range(19, 24))
+    if "_spxn_xfs_open_keep" in symbols:
+        modes += [26, 27]
+    for mode in modes:
+        faults = {"getcwd": 1}
+        if mode == 23:
+            faults["close"] = 1
+        predecessors = files + (
+            [MockFile("APP.OVL", 2, b"OVLY")] if mode in (26, 27) else []
+        )
+        result, stage, failed = save(
+            image, symbols, predecessors, mode=mode, faults=faults
+        )
+        check(
+            failed == 0 and stage == STAGE_OK,
+            f"GETCWD predecessor mode {mode} failed at stage {stage}",
+        )
+        getcwd = result.named("GETCWD")
+        check(
+            len(getcwd) == 1 and getcwd[0].result == 0x12,
+            "first GETCWD error was not exercised",
+        )
+        check(
+            not result.named("WRITE")
+            and not result.named("READ")
+            and not result.named("UNLINK"),
+            "failed replacement reached predecessor I/O or destructive cleanup",
+        )
+        check(
+            result.file(CFG_PATH).data == b"OLD",
+            "failed relative replacement modified its predecessor",
+        )
+        after = [c for c in result.calls if c.index > getcwd[0].index]
+        expected = (
+            []
+            if mode == 19
+            else ["CLOSEDIR"]
+            if mode == 22
+            else ["VCLOSE", "VCLOSE"]
+            if mode == 23
+            else ["VCLOSE"]
+        )
+        check(
+            [c.name for c in after] == expected,
+            f"GETCWD failure lost close-retry ownership: {after}",
+        )
+        check(
+            len(result.named("SETMOUNTPOINT")) == (1 if mode in (19, 26, 27) else 2),
+            "relative failure repeated slot selection",
+        )
+        if mode in (26, 27):
+            opened = result.named("OPEN")
+            closed = result.named("VCLOSE")
+            check(
+                len(opened) == 1
+                and opened[0].slot == 2
+                and opened[0].path == "APP.OVL"
+                and getcwd[0].slot == 0
+                and len(closed) == 1
+                and closed[0].a == opened[0].out_a,
+                "failed replacement lost caller ownership of a retained resource",
+            )
+            check(
+                result.file("APP.OVL", slot=2).data == b"OVLY",
+                "failed replacement modified a retained resource",
+            )
+        else:
+            assert_pinned(result)
+
+    # The mock models a root cwd. The second GETCWD runs after the scan has
+    # overwritten scratch and closed; its failure must still block child OPEN.
+    root = [MockFile("/", 0, b"", directory=True)]
+    result, stage, failed = save(image, symbols, root, mode=24, faults={"getcwd": 2})
+    check(
+        failed == 0 and stage == STAGE_OK,
+        f"second GETCWD failure probe failed at stage {stage}",
+    )
+    check(
+        [c.result for c in result.named("GETCWD")] == [0, 0x12]
+        and not result.named("OPEN")
+        and not result.named("WRITE"),
+        "second GETCWD failure reached child OPEN/WRITE",
+    )
+    check(
+        len(result.named("SETMOUNTPOINT")) == 1, "second GETCWD repeated slot selection"
+    )
+
+    result, stage, failed = save(image, symbols, root, mode=25)
+    check(
+        failed == 0 and stage == STAGE_OK,
+        f"relative root create failed at stage {stage}",
+    )
+    check(
+        [c.path for c in result.named("OPENDIR")] == ["/"],
+        "relative replace did not scan the returned cwd",
+    )
+    check(
+        [c.path for c in result.named("MKDIR")] == ["/"]
+        and [c.path for c in result.named("OPEN")] == ["APP.CFG"],
+        "relative replace did not materialize cwd before its relative OPEN",
+    )
+    check(
+        len(result.named("GETCWD")) == 2 and len(result.named("SETMOUNTPOINT")) == 1,
+        "relative replacement repeated slot selection or skipped cwd refresh",
+    )
+    assert_pinned(result)
 
 
 def case_failed_predecessor_close_blocks_open(image, symbols) -> None:
@@ -494,6 +610,7 @@ def case_retained_handles(held=False) -> None:
         "SPXN_XFS_SCRATCH_PRESERVE_SIZE=0",
         "SPXN_XFS_KEEP_HANDLES=1",
     ) + (("SPXN_ROM_HELD=1",) if held else ()))
+    case_relative_replace_uses_current_directory(image, symbols)
     files = [MockFile("APP.OVL", 2, b"OVLY"),
              MockFile("APP.DAT", 2, b"DATA"),
              MockFile(CFG_DIR, 0, b"", directory=True)]
@@ -636,7 +753,7 @@ def main() -> int:
     case_failed_predecessor_close_blocks_open(image, symbols)
     case_failed_predecessor_close_preserves_mode(image, symbols)
     case_seek_uses_live_file_descriptor(image, symbols)
-    case_relative_replace_uses_current_directory()
+    case_relative_replace_uses_current_directory(image, symbols)
     case_retained_handles()
     case_retained_handles(held=True)
     unguarded_image, unguarded_symbols = build_driver(

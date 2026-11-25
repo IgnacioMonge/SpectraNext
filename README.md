@@ -8,18 +8,17 @@ an ESP-AT modem, esxDOS, SD storage, NextRegs, or a raw W5100 interface. It
 wraps the cartridge ROM jump table in a small z88dk C/ASM driver and supplies
 the tooling needed to integrate, verify, and deliver consumer programs.
 
-**Current contract:** driver API `0.13.0`. The latest physical-cartridge
+**Current contract:** driver API `0.15.0`. The latest physical-cartridge
 firmware with hardware acceptance is `1.0` (direct HTTPS launch, 2026-10-06);
 the minimum supported firmware is `0.9-6fc153a3`. Firmware 1.0 adds a version
 call (`spxinfo_version()`) that products can use to require it. Outbound TCP, inbound TCP, and XFS VFS
 are proven on physical hardware. Exact acceptance evidence and artifact hashes
 live in [the status ledger](docs/status.md).
 
-**Latest upstream reviewed:** OTA beta `1.4-32d4e8c5` on 2026-11-08, when the
-stable channel served `1.3-f844ddb7` ([delta from the previous
-beta](docs/firmware-image.md#build-14-32d4e8c5)); on 2026-10-16, firmware 1.2
-beta (`1.2-c11ebaa1` in FuseX), SDK `0.1.4`, FuseX prerelease
-`1.10.0-fusex-0.4`.
+**Upstream review, 2026-11-25.** The binary reference is stable OTA
+`1.5-540277fd`. Beta `1.6-5fa04408` changes XFS mount selection and adds
+ZIP engine operations. See the [versioned evidence](docs/sources.md#ota-review-2026-11-25)
+and the [implementation and FuseX results](docs/backend-implementation-plan.md).
 [The 1.2 review](docs/firmware-1.2.md) covers controller strings (operation 21)
 and matchmaking; [the 1.1 assessment](docs/firmware-1.1.md) covers Wi-Fi
 metadata, SFTP, bulk SRAM reads, the second controller channel and changed XFS
@@ -210,7 +209,7 @@ unchanged. The binding workflow and exact manifest contract are in
 ## TCP API and state
 
 The public contract is [`driver/spxn.h`](driver/spxn.h). It exposes API version
-`0.13.0` as `SPXN_API_VERSION` (`0x000D00`) and the following operations:
+`0.15.0` as `SPXN_API_VERSION` (`0x000F00`) and the following operations:
 
 | Function | Contract |
 | --- | --- |
@@ -277,7 +276,7 @@ Fallible public C operations return `int16_t`. Negative values are errors:
 | `SPXF_EBADF` | -11 | VFS handle is unknown or of the wrong kind |
 | `SPXF_EOF` | -12 | Normal end of directory |
 | `SPXTIME_EINVAL..EPACKET` | -20..-22 | Invalid clock request, timeout, or invalid SNTP packet |
-| `SPXENGINE_EENGINE..EREMOTE` | -30..-36 | Translated controller-engine errors |
+| `SPXENGINE_*` | -30..-38 | Controller-engine errors, including ZIP archive/member errors and HTTP 429 |
 
 `spxn_rom_error()` is diagnostic shared state across TCP, UDP, VFS, and clock
 calls. Snapshot it immediately after `SPXN_EROM`; a later trampoline call may
@@ -435,6 +434,10 @@ Join success means request acceptance; the consumer checks Wi-Fi/IP completion.
   explicit `N:path` mount prefix or none for the current slot (required by
   `rm`); output is a path in RAM XFS without a mount prefix and remains
   temporary until explicitly committed.
+
+The optional asynchronous engine module runs on channel 1. Submit with
+`spxengine_async()` and poll with `spxengine_result()` from the foreground.
+Link it with the default channel-0 matchmaking configuration. [Engine contract](docs/cart.md#asynchronous-engine-calls).
 
 These modules add no code when they are not linked.
 

@@ -52,6 +52,8 @@ struct spxmatch_snapshot {
    of spxn_rom.asm to link; with spxn_rom_held clear its reads return
    SPXN_EROM (spxmatch_socket_index: SPXN_EBADSTATE) without touching memory.
 
+   SPXMATCH_CHANNEL1 and spxengine_async reserve the same channel and are
+   rejected together at link time (duplicate spxn_channel1_owner symbol).
    Mailbox exclusion (default channel 0; SPXMATCH_CHANNEL1 avoids it):
    requests return without waiting, and the controller's channel-0
    mailbox has no busy check. While spxmatch_status() reports

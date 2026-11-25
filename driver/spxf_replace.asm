@@ -13,6 +13,9 @@ EXTERN _spxn_rom_ixcall
 EXTERN _spxn_rom_error_clear
 EXTERN _spxn_rom_last_error
 EXTERN _spxn_regs
+IFDEF SPXF_MOUNT_PROFILE_1_6
+EXTERN _spxf_mount_profile_ready
+ENDIF
 
 defc ROM_OPENDIR    = $3EAE
 defc ROM_OPEN       = $3EB1
@@ -51,23 +54,25 @@ _spxf_replace_atomic:
     ld ix,0
     add ix,sp
     dec sp                      ; ix-1: fd
-    dec sp                      ; ix-2: return code low byte during cleanup
 IF SPXF_ATOMIC_PROOF
     xor a
     ld (_spxf_replace_last_stage),a
 ENDIF
 
-    ld a,(ix+4)
-    or (ix+5)
-    jr z,replace_einval
-    ld a,(ix+6)
-    or (ix+7)
-    jr z,replace_einval
-
     ld l,(ix+4)
     ld h,(ix+5)
     ld e,(ix+6)
     ld d,(ix+7)
+    call replace_path_valid
+    jr z,replace_einval
+    inc hl
+    ld a,(hl)
+    dec hl
+    cp ':'                      ; RENAME does not prefix-parse its destination
+    jr z,replace_einval
+    ex de,hl
+    call replace_path_valid
+    jr z,replace_einval
 replace_same_path:
     ld a,(de)
     cp (hl)
@@ -79,25 +84,33 @@ replace_same_path:
     jr replace_same_path
 
 replace_paths_differ:
-    bit 7,(ix+11)
-    jr nz,replace_einval
-    ld a,(ix+10)
-    or (ix+11)
+    ld a,(ix+11)
+    or a
+    jp m,replace_einval
+    or (ix+10)
     jr z,replace_args_valid
     ld a,(ix+8)
     or (ix+9)
     jr z,replace_einval
 
 replace_args_valid:
-    ; XFS UNLINK does not store its mount slot (page 0B $27DA) and would act
+IFDEF SPXF_MOUNT_PROFILE_1_6
+    ld a,(_spxf_mount_profile_ready)
+    or a
+    jr nz,replace_mount_ready
+ENDIF
+    ; Through 1.5, UNLINK does not store its mount slot and would act
     ; on the previous XFS call's mount. OPENDIR on the temp path stores it
     ; first and writes no buffer; close the directory if one opened.
     call replace_set_temp
     ld hl,ROM_OPENDIR
     call _spxn_rom_ixcall
-    rr l                        ; carry = OPENDIR failed; LD keeps it
+    ; The shared bridge restores the raw ROM flags as well as returning L.
     ld hl,ROM_CLOSEDIR
     call nc,_spxn_rom_hlcall    ; A = the directory it opened
+IFDEF SPXF_MOUNT_PROFILE_1_6
+replace_mount_ready:
+ENDIF
     call replace_set_temp
 IF SPXF_ATOMIC_PROOF
     ld a,STAGE_UNLINK
@@ -122,10 +135,8 @@ IF SPXF_ATOMIC_PROOF
 ENDIF
     ld hl,ROM_OPEN
     call _spxn_rom_ixcall
-    rr l
     jp c,replace_erom
-    ld a,(_spxn_regs)
-    ld (ix-1),a
+    ld (ix-1),a                 ; shared ASM bridge restores ROM AF
 
 replace_write_loop:
     ld c,(ix+10)
@@ -146,7 +157,6 @@ IF SPXF_ATOMIC_PROOF
 ENDIF
     ld hl,ROM_WRITE
     call _spxn_rom_ixcall
-    rr l
     jr c,replace_write_erom
 
     ld bc,(_spxn_regs+1)
@@ -168,14 +178,14 @@ ENDIF
     jr replace_write_loop
 
 replace_close:
-    call replace_set_fd
+    ld a,(ix-1)
+    ld (_spxn_regs),a
 IF SPXF_ATOMIC_PROOF
     ld a,STAGE_VCLOSE
     call replace_mark
 ENDIF
     ld hl,ROM_VCLOSE
     call _spxn_rom_hlcall
-    rr l
     jr c,replace_discard_erom
 
     call replace_set_temp
@@ -187,7 +197,6 @@ IF SPXF_ATOMIC_PROOF
 ENDIF
     ld hl,ROM_CHMOD
     call _spxn_rom_ixcall
-    rr l
     jr c,replace_discard_erom
 
     call replace_set_temp
@@ -200,9 +209,7 @@ IF SPXF_ATOMIC_PROOF
 ENDIF
     ld hl,ROM_RENAME
     call _spxn_rom_ixcall
-    rr l
-    jp c,replace_erom            ; committed temp is the recovery copy
-    ld hl,0
+    sbc hl,hl                   ; 0 or -1; failed rename keeps committed temp
     jr replace_return
 
 replace_write_erom:
@@ -213,17 +220,18 @@ replace_write_eproto:
     ld a,$F9
 
 replace_discard_open:
-    ld (ix-2),a
+    push af                     ; return code beneath the saved diagnostic
     ld a,(_spxn_rom_last_error) ; the failing step's byte outlives the cleanup
     push af
-    call replace_set_fd
+    ld a,(ix-1)
+    ld (_spxn_regs),a
     ld hl,ROM_VCLOSE
     call _spxn_rom_hlcall
     jr replace_discard
 
 replace_discard_erom:
     ld a,$FF
-    ld (ix-2),a
+    push af
     ld a,(_spxn_rom_last_error)
     push af
 
@@ -233,7 +241,8 @@ replace_discard:
     call _spxn_rom_ixcall
     pop af
     ld (_spxn_rom_last_error),a
-    ld l,(ix-2)
+    pop hl
+    ld l,h
     ld h,$FF
     jr replace_return
 
@@ -257,9 +266,26 @@ replace_set_temp:
     ld (_spxn_regs+5),hl
     ret
 
-replace_set_fd:
-    ld a,(ix-1)
-    ld (_spxn_regs),a
+; NZ = nonempty, <=255 bytes, no trailing ASCII space; preserve HL and DE.
+replace_path_valid:
+    ld a,h
+    or l
+    ret z
+    push hl
+    ld b,0
+    ld c,' '
+replace_path_scan:
+    ld a,(hl)
+    inc hl
+    or a
+    jr z,replace_path_end
+    ld c,a
+    djnz replace_path_scan
+    ld c,' '                    ; no NUL in the first 256 bytes
+replace_path_end:
+    ld a,c
+    cp ' '
+    pop hl
     ret
 
 IF SPXF_ATOMIC_PROOF

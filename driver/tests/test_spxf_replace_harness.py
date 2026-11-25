@@ -35,7 +35,7 @@ def check(condition, message):
         raise GateError("atomic replace harness: " + message)
 
 
-def build_candidate():
+def build_candidate(profile=False):
     zcc = shutil.which("zcc")
     if zcc is None:
         raise HarnessError("zcc not found")
@@ -58,6 +58,9 @@ def build_candidate():
             "-o",
             str(base),
         ]
+        if profile:
+            command += ["-Ca-DSPXF_MOUNT_PROFILE_1_6",
+                        str(ROOT / "tests/harness_mount_profile_ready.asm")]
         completed = subprocess.run(
             command, cwd=ROOT, capture_output=True, text=True, check=False
         )
@@ -260,12 +263,35 @@ def check_invalid_arguments(image, symbols):
         {"temp": symbols["atomic_target_same"]},
         {"buf": 0, "length": 1},
         {"length": 0x8000},
+        {"target": symbols["atomic_prefixed"]},
+    )
+    cases += tuple(
+        {argument: symbols[name]}
+        for argument in ("target", "temp")
+        for name in (
+            "atomic_empty", "atomic_space", "atomic_trailing_space", "atomic_overlong"
+        )
     )
     for case in cases:
         result, rc = execute(image, symbols, **case)
         check(
             rc == EINVAL and not result.calls, f"invalid arguments reached ROM: {case}"
         )
+        check(result.file(TARGET).data == b"OLD", "invalid path changed OLD")
+
+
+def check_maximum_paths(image, symbols):
+    # The mock file table stores 23-byte names. Stop at OPEN instead of claiming
+    # long-name filesystem semantics; both 255-byte inputs must pass validation.
+    result, rc = execute(image, symbols,
+                         target=symbols["atomic_long_target"],
+                         temp=symbols["atomic_long_temp"], faults={"open": 1})
+    check(rc == EROM, f"255-byte paths rejected: {result.trace()}")
+    check([call.name for call in result.calls] == ["OPENDIR", "UNLINK", "OPEN"],
+          f"255-byte paths did not reach OPEN: {result.trace()}")
+    check(result.named("OPEN")[0].hl == symbols["atomic_long_temp"],
+          "255-byte temporary pointer changed")
+    check(result.file(TARGET).data == b"OLD", "failed OPEN changed OLD")
 
 
 def check_count_failures(image, symbols):
@@ -330,6 +356,7 @@ def main():
     image, symbols = build_candidate()
     check_success(image, symbols)
     check_invalid_arguments(image, symbols)
+    check_maximum_paths(image, symbols)
     check_count_failures(image, symbols)
     check_stage_failures(image, symbols)
     check_error_attribution(image, symbols)

@@ -67,6 +67,7 @@ CALL_NAMES = {
     14: "RENAME",
     15: "TRAPOFF",
     16: "SPECTRANEXT",
+    17: "GETCWD",
 }
 
 

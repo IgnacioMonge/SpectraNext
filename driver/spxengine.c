@@ -1,7 +1,9 @@
 /* Spectranext controller engine calls through SPECTRANEXT operation 6. */
 
 #include "spxengine.h"
+#include "spxengine_internal.h"
 #include "spxn_rom.h"
+#include <string.h>
 
 static uint8_t string_fits(const char *text, uint16_t capacity)
 {
@@ -13,34 +15,51 @@ static uint8_t string_fits(const char *text, uint16_t capacity)
     return 0u;
 }
 
-/* cp, rm and lz4 report -3 for bad arguments; only the parsers mean JSON. */
-static uint8_t file_engine(const char *operation)
+/* The controller interprets -3 per engine. Decode just argv[0], on the
+   error path, including quoted fragments and the ASCII space separator. */
+static int16_t engine_error_minus_three(const char *operation)
 {
-    return (uint8_t)((operation[0] == 'c' && operation[1] == 'p') ||
-                     (operation[0] == 'r' && operation[1] == 'm') ||
-                     (operation[0] == 'l' && operation[1] == 'z' &&
-                      operation[2] == '4'));
+    char name[4];  /* cp, rm, lz4, zip */
+    char quote = 0;
+    uint8_t n = 0;
+
+    while (*operation == ' ') ++operation;
+    while (*operation) {
+        char c = *operation++;
+        if (quote && c == quote) {
+            quote = 0;
+        } else if (!quote && (c == '\'' || c == '"')) {
+            quote = c;
+        } else {
+            if (!quote && c == ' ') break;
+            if (n == sizeof name - 1u) return SPXENGINE_EJSON;
+            name[n++] = c;
+        }
+    }
+    name[n] = '\0';
+    if (strcmp(name, "zip") == 0) return SPXENGINE_EARCHIVE;
+    if (strcmp(name, "cp") == 0 || strcmp(name, "rm") == 0 ||
+        strcmp(name, "lz4") == 0) return SPXENGINE_EARGV;
+    return SPXENGINE_EJSON;
 }
 
-static int16_t translate_error(uint8_t raw, const char *operation)
+int16_t spxengine_error(uint8_t raw, const char *operation)
 {
     switch (raw) {
     case 0xFFu: return SPXENGINE_EENGINE;    /* -1 */
     case 0xFEu: return SPXENGINE_EIO;        /* -2 */
-    case 0xFDu:                              /* -3 */
-        return file_engine(operation) ? SPXENGINE_EARGV : SPXENGINE_EJSON;
+    case 0xFDu: return engine_error_minus_three(operation);
     case 0xFCu: return SPXENGINE_EJSONPATH;  /* -4 */
     case 0xFBu: return SPXENGINE_ENONSCALAR; /* -5 */
     case 0xFAu: return SPXENGINE_EARGV;      /* -6 */
+    case 0xF8u: return SPXENGINE_ERATELIMIT; /* -8, HTTP 429 */
     default:    return SPXENGINE_EREMOTE;
     }
 }
 
-int16_t spxengine_call(const char *input, const char *output,
-                       const char *operation) SPXN_CALLEE
+int16_t spxengine_validate(const char *input, const char *output,
+                           const char *operation)
 {
-    uint8_t flags;
-
     if (!string_fits(input, SPXENGINE_INPUT_CAPACITY) ||
         !string_fits(output, SPXENGINE_OUTPUT_CAPACITY) ||
         !string_fits(operation, SPXENGINE_OPERATION_CAPACITY))
@@ -58,6 +77,17 @@ int16_t spxengine_call(const char *input, const char *output,
     if (output[0] >= '0' && output[0] <= '9' && output[1] == ':')
         return SPXN_EINVAL;
 
+    return SPXN_OK;
+}
+
+int16_t spxengine_call(const char *input, const char *output,
+                       const char *operation) SPXN_CALLEE
+{
+    uint8_t flags;
+    int16_t result = spxengine_validate(input, output, operation);
+
+    if (result != SPXN_OK) return result;
+
     if (spxn_rom_detect() != 1) return SPXN_ENOTSUP;
 
     spxn_regs.a = 6u;
@@ -65,6 +95,6 @@ int16_t spxengine_call(const char *input, const char *output,
     spxn_regs.de = (uint16_t)(uintptr_t)output;
     spxn_regs.bc = (uint16_t)(uintptr_t)operation;
     flags = spxn_rom_ixcall(ROM_SPECTRANEXT);
-    if ((flags & ROM_CARRY) != 0u) return translate_error(spxn_regs.a, operation);
+    if ((flags & ROM_CARRY) != 0u) return spxengine_error(spxn_regs.a, operation);
     return SPXN_OK;
 }

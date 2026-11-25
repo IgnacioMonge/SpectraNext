@@ -109,6 +109,7 @@ static void call_once(const char *in, const char *op, uint8_t carry,
     s.out_a = raw;
     fake_rom_expect(s);
     assert(spxengine_call(in, output, op) == want);
+    if (carry) assert(spxn_rom_error() == raw);
     assert(fake_rom_drained());
 }
 
@@ -128,6 +129,12 @@ static void test_file_engines_and_vendor_argv(void)
     call_once(input, jsonpath, 0u, 0u, SPXN_OK);
     call_once(input, jsonpath, 1u, 0xFDu, SPXENGINE_EJSON);
     call_once(input, xpath, 0u, 0u, SPXN_OK);
+    call_once(input, "zip list", 0u, 0u, SPXN_OK);
+    call_once(input, "zip extract 'game.tap'", 1u, 0xFDu, SPXENGINE_EARCHIVE);
+    call_once(input, "  'zip' list", 1u, 0xF8u, SPXENGINE_ERATELIMIT);
+    call_once(input, "z\"ip\" list", 1u, 0xFDu, SPXENGINE_EARCHIVE);
+    call_once(input, "  'cp' 0 16", 1u, 0xFDu, SPXENGINE_EARGV);
+    call_once(input, "zip list", 1u, 0xFFu, SPXENGINE_EENGINE);
 }
 
 int main(void)

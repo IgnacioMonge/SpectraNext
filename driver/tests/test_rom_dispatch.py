@@ -94,6 +94,15 @@ def run(held: bool, enabled: bool) -> None:
             "PAGEOUT count mismatch")
     require(memory[table["direct_count"]] == (2 if held else 0),
             "direct-call count mismatch")
+    for mode in (("paged", "held") if held else ("paged",)):
+        for bridge, expected_a in (("hl", 0xE1), ("ix", 0)):
+            prefix = f"{mode}_{bridge}"
+            returned_f = memory[table[prefix + "_flags"]]
+            returned_af = table[prefix + "_af"]
+            require(memory[returned_af] == returned_f,
+                    prefix + " did not preserve ROM F for ASM callers")
+            require(memory[returned_af + 1] == expected_a,
+                    prefix + " did not preserve ROM A for ASM callers")
 
     hl_start = table["_spxn_rom_hlcall"]
     ix_start = table["_spxn_rom_ixcall"]

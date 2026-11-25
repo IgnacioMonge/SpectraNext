@@ -27,6 +27,16 @@
 /* Fixed numeric prefix plus one maximum 255-byte ROM string and its NUL. */
 #define SPXF_STAT_RAW_SIZE (SPXF_STAT_FIXED_SIZE + 256u)
 
+#ifdef SPXF_MOUNT_PROFILE_1_6
+/* Optional verified-XFS profile: link spxf_mount_profile.asm and pass the same
+   define to C and ASM. Before init, or for every unrecognized identity, retain
+   the conservative mount primer. init checks the actual four XFS vectors,
+   slot-saving prologues and page-mapping helper from 1.6-5fa04408, with no
+   controller-version dependency. Returns OK or ENOTSUP; restores page B,
+   cart mapping, IX/IY and IFF. Reinitialize after any firmware change. */
+int16_t spxf_mount_profile_init(void);
+#endif
+
 /* include/fcntl.inc */
 #define SPXF_RDONLY  0x0001
 #define SPXF_WRONLY  0x0002
@@ -49,7 +59,9 @@ struct spxf_stat {
     uint32_t mtime;
 };
 
-/* Returns a file descriptor (0..255) or a negative error. Hardware binds
+/* All path calls require 1..255 bytes with no trailing ASCII space, otherwise
+   SPXN_EINVAL is returned before any ROM call.
+   Returns a file descriptor (0..255) or a negative error. Hardware binds
    the complete POSIX flags word to DE and the mode word to BC. */
 int16_t spxf_open(const char *path, uint16_t flags, uint16_t mode) SPXN_CALLEE;
 
@@ -69,9 +81,8 @@ int16_t spxf_seek(uint8_t fd, int32_t offset, uint8_t whence,
 
 int16_t spxf_close(uint8_t fd) SPXN_FASTCALL;
 
-/* Path calls refuse an empty path or one ending in a space (SPXN_EINVAL).
-   XFS UNLINK, MKDIR, RMDIR and RENAME do not select their mount, so each of
-   these first runs OPENDIR/CLOSEDIR on the same path (RENAME: the source) to
+/* Through firmware 1.5, XFS UNLINK, MKDIR, RMDIR and RENAME reuse the last
+   mount. Each call runs OPENDIR/CLOSEDIR on the same path (RENAME: source) to
    point the XFS module at the right slot. On failure the carry is the
    result; A is the caller's page-A number, not an errno. */
 int16_t spxf_unlink(const char *path) SPXN_FASTCALL;
@@ -92,10 +103,9 @@ int16_t spxf_commit(const char *path) SPXN_FASTCALL;
 
 /* Write buf to temp, close, commit, then RENAME temp over target.
    Target is never truncated. OLD stays until NEW is durable. temp must be
-   a distinct caller-owned path on the current slot. Unlink leftover temp
-   first: ENOENT and EIO both continue, because firmware 0.9-6fc153a3
-   returns EIO for a missing `/`-absolute path as well as for a committed
-   leftover. Then OPEN $0302. On rename failure the committed temp is left
+   a distinct caller-owned path on the current slot. Both paths are validated
+   before the initial best-effort UNLINK of temp. OPEN $0302 reports any
+   error preparing the temporary. On rename failure the committed temp is left
    for retry. Does not linearize a power cut inside the ROM RENAME call. */
 int16_t spxf_replace_atomic(const char *target, const char *temp,
                             const void *buf, uint16_t len) SPXN_CALLEE;

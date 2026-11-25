@@ -7,6 +7,9 @@
 
 #include "spxf.h"
 #include "spxn_rom.h"
+#ifdef SPXF_MOUNT_PROFILE_1_6
+extern uint8_t spxf_mount_profile_ready;
+#endif
 
 #define MAX_OPEN 4          /* the cart's budget, files and dirs together */
 
@@ -23,6 +26,19 @@ static uint8_t open_count;
 static uint8_t rom_failed(uint8_t flags)
 {
     return (uint8_t)(flags & ROM_CARRY);
+}
+
+/* Bound the ROM path and prevent its backwards trailing-space trim. */
+static uint8_t path_bad(const char *path)
+{
+    uint8_t n = 0;
+
+    if (!path || !path[0]) return 1u;
+    while (path[n]) {
+        if (n == 255u) return 1u;
+        ++n;
+    }
+    return (uint8_t)(path[n - 1u] == ' ');
 }
 
 static void remember(uint8_t handle, uint8_t kind)
@@ -66,7 +82,7 @@ static int16_t open_words(const char *path, uint16_t flags, uint16_t mode)
 {
     uint8_t fd;
 
-    if (!path) return SPXN_EINVAL;
+    if (path_bad(path)) return SPXN_EINVAL;
     /* Refuse before the ROM does, so the caller gets a reason rather
        than a generic carry. */
     if (open_count >= MAX_OPEN) return SPXF_EMAXOPEN;
@@ -170,23 +186,15 @@ void spxf_close_all(void)
     }
 }
 
-/* The VFS dispatcher trims trailing spaces backwards without a lower bound,
-   so an empty or space-ended path is refused before the ROM sees it. */
-static uint8_t path_bad(const char *path)
-{
-    uint16_t n = 0;
-
-    if (!path || !path[0]) return 1u;
-    while (path[n + 1u]) ++n;
-    return (uint8_t)(path[n] == ' ');
-}
-
-/* XFS UNLINK, MKDIR, RMDIR and RENAME never store their mount slot, so they
-   act on the mount of the previous XFS call (page 0B $27DA). OPENDIR on the
+/* Through firmware 1.5, XFS UNLINK, MKDIR, RMDIR and RENAME reuse the mount
+   of the previous XFS call (page 0B $27DA in 1.4). OPENDIR on the
    same path stores the slot before its command and writes no caller buffer;
    close the directory if it opened. */
 static void prime_mount(const char *path)
 {
+#ifdef SPXF_MOUNT_PROFILE_1_6
+    if (spxf_mount_profile_ready) return;
+#endif
     spxn_regs.hl = (uint16_t)(uintptr_t)path;
     if (!rom_failed(spxn_rom_ixcall(ROM_OPENDIR)))
         (void)spxn_rom_hlcall(ROM_CLOSEDIR);
@@ -230,7 +238,7 @@ int16_t spxf_rename(const char *source, const char *destination) SPXN_CALLEE
 
 int16_t spxf_commit(const char *path) SPXN_FASTCALL
 {
-    if (!path) return SPXN_EINVAL;
+    if (path_bad(path)) return SPXN_EINVAL;
     spxn_regs.hl = (uint16_t)(uintptr_t)path;
     spxn_regs.de = SPXF_COMMIT;
     if (rom_failed(spxn_rom_ixcall(ROM_CHMOD))) return SPXN_EROM;
@@ -245,7 +253,7 @@ int16_t spxf_stat(const char *path, struct spxf_stat *out,
        mtime 14, ctime 18. Not static-hidden, so a host test can play the
        ROM's part and write into it. */
     uint8_t i;
-    if (!path || !out || !raw) return SPXN_EINVAL;
+    if (path_bad(path) || !out || !raw) return SPXN_EINVAL;
 
     for (i = 0; i < SPXF_STAT_FIXED_SIZE; i++) raw[i] = 0;
 
@@ -266,7 +274,7 @@ int16_t spxf_opendir(const char *path) SPXN_FASTCALL
 {
     uint8_t dir;
 
-    if (!path) return SPXN_EINVAL;
+    if (path_bad(path)) return SPXN_EINVAL;
     if (open_count >= MAX_OPEN) return SPXF_EMAXOPEN;
     spxn_regs.hl = (uint16_t)(uintptr_t)path;
     if (rom_failed(spxn_rom_ixcall(ROM_OPENDIR))) return SPXN_EROM;

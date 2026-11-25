@@ -22,6 +22,13 @@ PUBLIC atomic_target
 PUBLIC atomic_target_same
 PUBLIC atomic_temp
 PUBLIC atomic_buf
+PUBLIC atomic_empty
+PUBLIC atomic_space
+PUBLIC atomic_trailing_space
+PUBLIC atomic_prefixed
+PUBLIC atomic_long_target
+PUBLIC atomic_long_temp
+PUBLIC atomic_overlong
 
 PUBLIC _atomic_target_arg
 PUBLIC _atomic_temp_arg
@@ -73,3 +80,16 @@ atomic_target:      defm "/TARGET.CFG",0
 atomic_target_same: defm "/TARGET.CFG",0
 atomic_temp:        defm "/TARGET.TMP",0
 atomic_buf:         defm "NEW!"
+atomic_empty:       defb 0
+atomic_space:       defm " ",0
+atomic_trailing_space: defm "/TARGET.CFG ",0
+atomic_prefixed:    defm "0:/TARGET.CFG",0
+atomic_long_target: defm "/"
+                    defs 254,'A'
+                    defb 0
+atomic_long_temp:   defm "/"
+                    defs 254,'B'
+                    defb 0
+atomic_overlong:    defm "/"
+                    defs 255,'C'
+                    defb 0

@@ -112,12 +112,12 @@ standalone native atomic-replace unit: an atomic-only consumer links it with
 `spxn_rom.asm` without pulling `spxf.c`. An executable `z88dk-ticks` harness
 drives the real ROM bridge through argument, short-write and failure cases; a
 dedicated `sdcc_iy` map gate rejects every unrelated `spxf_*` symbol and new
-compiler-runtime pull. Its measured incremental cost is 372 bytes CODE and 0
-bytes BSS over the empty bridge baseline; the ASM body is 361 bytes and uses at
-most 16 additional driver-owned stack bytes beyond function entry, including
+compiler-runtime pull. Its measured incremental cost is 369 bytes CODE and 0
+bytes BSS over the empty bridge baseline. The ASM body is 358 bytes and uses at
+most 17 additional driver-owned stack bytes beyond function entry, including
 the bridge's transient IXCALL pushes. `spxf_replace_atomic()` writes and commits
 a caller-owned temp, then renames it over the existing target so `OLD` is not
-truncated first. It first runs `OPENDIR` on the temp path, plus `CLOSEDIR`
+truncated first. After validating both paths, it runs `OPENDIR` on the temp path, plus `CLOSEDIR`
 if that opened, so that the `UNLINK` after it acts on the right mount
 ([storage](storage.md#limits-and-rules)). That initial `UNLINK` is best effort: any carry
 counts as absent, because a failed `UNLINK` returns the caller's page-A number
@@ -606,7 +606,7 @@ Do not link `libsocket` in v0. The body is an ASM jump-table shim.
 intended semantics; minor changes only add backward-compatible surface; patches
 preserve declarations and may correct behavior that violated the documented
 semantics. The
-current contract is **0.13.0**, for firmware `0.9-6fc153a3` or later; its
+current contract is **0.15.0**, for firmware `0.9-6fc153a3` or later; its
 `1.4-5217bab9`-derived surfaces (`spxtls_connect_port()`, `spxssh_connect()`,
 `spxmount_info()`, `spxload_pages()`) have not been checked on earlier builds. Source files remain selectively linkable: DNS
 is `spxresolve.c`, not part of the TCP state machine.
@@ -615,7 +615,7 @@ is `spxresolve.c`, not part of the TCP state machine.
 driver/
   spxn.h          comms API and error codes
   spxn_rom.h      ROM entry points and the register block
-  spxn_rom.asm    the only file that touches the jump table
+  spxn_rom.asm    shared ROM call, paging and register bridge
   spxn.c          state machine, gating, rollback, port rules
   spxn_status.c   spxn_status(), included by spxn.c unless SPXN_OMIT_STATUS
   spxresolve.c    DNS without TCP state or code
@@ -624,6 +624,7 @@ driver/
   spxtime.c       reusable SNTP-to-UTC service
   spxf.h spxf.c   general storage backend (docs/storage.md)
   spxf_replace.asm  standalone native atomic replace
+  spxf_mount_profile.asm  optional XFS mount-selection detection
   spxmount.c      optional mount/unmount/mount-info API
   spxmount_rom.asm  IX-argument MOUNT bridge, linked only with spxmount
   spxinfo.c       optional raw controller message/version/string API
@@ -631,6 +632,7 @@ driver/
   spxtls.c        optional hostname-safe TLS 1.2 client API, any port
   spxssh.c        optional SSH client API, any port
   spxengine.c     optional controller engine-call API
+  spxengine_async.c, spxengine_async_rom.asm  optional nonblocking channel-1 engine API
   spxload.c       optional operation-8 loader into reserved SRAM pages
   spxmatch.c      optional stateless matchmaking-host mailbox API
   adapters/       compact compatibility seams owned by this driver

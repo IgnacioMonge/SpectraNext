@@ -13,6 +13,7 @@
 #   make rename-proof gates plus the firmware-sensitive RENAME proof TAP
 #   make commit-proof gates plus the two-run XFS directory commit proof TAP
 #   make persistence-proof standalone gates plus the three-boot XFS Q15 TAP
+#   make backend-proof engine-async-proof engine-async-latency-proof mount-slot-proof   FuseX regression TAPs
 #   make installer-persistence-proof  build the two-resource hardware proof
 #   make run        emulator diagnostic only: build it and launch FuseX.
 #                   The binding ROM proof still runs on hardware
@@ -123,7 +124,7 @@ TEST_RAW := $(BUILD)/test_raw_proof.exe
 
 all: check
 
-check: test adapter-check z80-check installer-check rom-dispatch-check
+check: test adapter-check z80-check installer-check rom-dispatch-check engine-async-check mount-slot-check
 
 proof: check $(TAP)
 
@@ -145,6 +146,48 @@ persistence-proof: persistence-check $(PERSISTENCE_TAP)
 
 persistence-check: $(TEST_PERSISTENCE)
 	@./$(TEST_PERSISTENCE)
+
+.PHONY: backend-proof
+backend-proof: $(BUILD)/backend-proof.tap
+
+$(BUILD)/backend-proof.tap: spxf.c spxf_replace.asm spxload.c spxengine.c backend_proof/main.c spxn_rom.asm adapters/xfs_compat.asm console.asm spxf.h spxload.h spxengine.h spxengine_internal.h spxn.h spxn_rom.h | $(BUILD)
+	$(CC) $(CFLAGS) $(XFS_ADAPTER_CFLAGS) $(filter %.c %.asm,$^) -o $(BUILD)/backend-proof -create-app
+
+.PHONY: engine-async-proof engine-async-latency-proof engine-async-check mount-slot-proof mount-slot-check
+engine-async-proof: $(BUILD)/engine-async-proof.tap
+engine-async-latency-proof: $(BUILD)/engine-async-latency-proof.tap
+mount-slot-proof: $(BUILD)/mount-slot-proof.tap
+
+ENGINE_ASYNC_SRCS := spxengine.c spxengine_async.c
+ENGINE_ASYNC_HEADERS := spxengine.h spxengine_internal.h spxengine_async.h spxn.h spxn_rom.h
+MOUNT_PROFILE_DEFINE := -DSPXF_MOUNT_PROFILE_1_6
+
+ENGINE_PROOF_CORE := $(ENGINE_ASYNC_SRCS) spxengine_async_rom.asm spxf.c engine_async_proof/main.c spxn_rom.asm console.asm
+$(BUILD)/engine-async-proof.tap: $(ENGINE_PROOF_CORE) $(ENGINE_ASYNC_HEADERS) spxf.h | $(BUILD)
+	$(CC) $(CFLAGS) -pragma-define:CRT_ENABLE_EIDI=0x03 $(filter %.c %.asm,$^) -o $(BUILD)/engine-async-proof -create-app
+
+$(BUILD)/engine-async-latency-proof.tap: $(ENGINE_PROOF_CORE) spxmount.c spxmount_rom.asm $(ENGINE_ASYNC_HEADERS) spxf.h spxmount.h spxmount_rom.h | $(BUILD)
+	$(CC) $(CFLAGS) -DSPXENGINE_ASYNC_LATENCY -pragma-define:CRT_ENABLE_EIDI=0x03 $(filter %.c %.asm,$^) -o $(BUILD)/engine-async-latency-proof -create-app
+
+$(BUILD)/mount-slot-proof.tap: spxf.c spxf_replace.asm spxf_mount_profile.asm spxmount.c mount_slot_proof/main.c spxn_rom.asm spxmount_rom.asm console.asm spxf.h spxmount.h spxn.h spxn_rom.h | $(BUILD)
+	$(CC) $(CFLAGS) $(MOUNT_PROFILE_DEFINE) -Ca$(MOUNT_PROFILE_DEFINE) \
+		-Dspxn_rom_ixcall=spxf_count_ixcall -Dspxn_rom_hlcall=spxf_count_hlcall $(filter %.c %.asm,$^) -o $(BUILD)/mount-slot-proof -create-app
+
+engine-async-check: $(BUILD)/test_spxengine_async.exe
+	@./$<
+	@$(PYTHON) tests/test_engine_async_rom.py
+
+$(BUILD)/test_spxengine_async.exe: $(ENGINE_ASYNC_SRCS) tests/test_spxengine_async.c tests/fake_rom.c $(ENGINE_ASYNC_HEADERS) tests/fake_rom.h | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) $(filter %.c,$^) -o $@
+
+mount-slot-check: $(BUILD)/test_mount_slots_default.exe $(BUILD)/test_mount_slots_profile.exe
+	@./$(BUILD)/test_mount_slots_default.exe
+	@./$(BUILD)/test_mount_slots_profile.exe
+	@$(PYTHON) tests/test_mount_profile.py
+	@$(PYTHON) tests/test_mount_profile_mutations.py
+
+$(BUILD)/test_mount_slots_default.exe $(BUILD)/test_mount_slots_profile.exe: spxf.c tests/test_spxf_mount_slots.c spxf.h spxn.h spxn_rom.h | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) $(if $(findstring _profile,$@),$(MOUNT_PROFILE_DEFINE)) $(filter %.c,$^) -o $@
 
 .PHONY: raw-proof raw-check
 raw-proof: raw-check $(RAW_TAP)
@@ -304,7 +347,7 @@ $(TLS_TAP): spxn.c spxn_status.c spxresolve.c spxn_stream.c spxtls.c tls_proof/m
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/tls-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxtls_connect' in t and '_spxn_internal_connect_offload' in t and '_spxn_resolve' in t, 'TLS proof composition is incomplete'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(TLS_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
-$(ENGINE_TAP): spxengine.c spxf.c engine_proof/main.c spxn_rom.asm spxengine.h spxf.h spxn.h spxn_rom.h | $(BUILD)
+$(ENGINE_TAP): spxengine.c spxf.c engine_proof/main.c spxn_rom.asm spxengine.h spxengine_internal.h spxf.h spxn.h spxn_rom.h | $(BUILD)
 	$(CC) $(CFLAGS) spxengine.c spxf.c engine_proof/main.c spxn_rom.asm -o $(BUILD)/engine-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/engine-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxengine_call' in t and '_spxn_connect' not in t, 'engine proof composition is not standalone'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ENGINE_TAP)'); print(p, p.stat().st_size, 'bytes')"
@@ -412,7 +455,7 @@ $(TEST_PERSISTENCE): persistence_proof/main.c tests/test_persistence_proof.c spx
 $(TEST_TLS): spxn.c spxn_status.c spxresolve.c spxtls.c spxssh.c tests/test_spxtls.c tests/fake_rom.c spxn.h spxn_internal.h spxtls.h spxssh.h spxn_rom.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxn.c spxresolve.c spxtls.c spxssh.c tests/test_spxtls.c tests/fake_rom.c -o $@
 
-$(TEST_ENGINE): spxengine.c tests/test_spxengine.c tests/fake_rom.c spxengine.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+$(TEST_ENGINE): spxengine.c tests/test_spxengine.c tests/fake_rom.c spxengine.h spxengine_internal.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxengine.c tests/test_spxengine.c tests/fake_rom.c -o $@
 
 $(TEST_LOAD): spxload.c tests/test_spxload.c tests/fake_rom.c spxload.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)

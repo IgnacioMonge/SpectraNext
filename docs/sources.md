@@ -4,7 +4,38 @@ Binding provenance for the device canon. Read this file when validating or
 changing device facts; normal implementation work uses the relevant surface
 document instead.
 
-## Current version review (2026-10-29)
+## OTA review 2026-11-25
+
+| Channel | Firmware | SHA-256 of complete OTA image |
+| --- | --- | --- |
+| [Stable](https://ota.spectranext.net/1.5-540277fd-SPECTRAN.EXT) | `1.5-540277fd` | `3dcee9f0ffdb17837c01f927eebbd8356b89c1cf71168226df692248fdab1e87` |
+| [Beta](https://ota.spectranext.net/beta-1.6-5fa04408-SPECTRAN.EXT) | `1.6-5fa04408` | `f2f5e5195f23ebda749a6ea45a651df2eaf6268fda5eacf8bfa807a806af3113` |
+
+Both images match the 32 previously recorded bridge and controller facts for
+`1.4-32d4e8c5`. Four additional facts follow the XFS module's `UNLINK`,
+`MKDIR`, `RMDIR` and `RENAME` vectors. In 1.5 all four depend on the slot
+left by the preceding XFS call. In the 1.6 beta all four save A across the
+page switch and store the slot at `$1006` before copying the path. Stable
+1.5 is the binary comparison baseline. Physical persistence acceptance uses
+the separate [Q15 procedure](persistence.md).
+
+On Classic 48K, the official Windows FuseX release `1.10.1-fusex-0.3`
+returned `VERSION 1.5-540277fd` via operation 15. The complete 128 KiB
+Spectranet ROM in the ZIP matches the stable OTA Z80 flash (SHA-256
+`2f36aa343d0c30ed74a730ab70a1979d14553c90034cbbadf659d360a7fae3c9`).
+Installer manifests and the hardware-report parser recognize this exact
+build for version ordering. A consumer handoff still requires its physical
+test results. [Verified emulator release](https://github.com/speccytools/fusex/releases/tag/1.10.1-fusex-0.3).
+
+The released [SDK 0.1.4](https://github.com/spectranext/spectranext-sdk/releases/tag/0.1.4)
+exposes the synchronous engine call. The author's
+[current API documentation](https://docs.spectranext.net/api/libraries/spectranext#spectranext_enginecall_async--spectranext_enginecall_result)
+also describes asynchronous submission and polling. The SDK
+[header inspected](https://github.com/spectranext/spectranext-sdk/blob/ec347e926d3e8a727a033299e9eb1e1920a5e974/include/spectranext.h)
+has no declarations for that pair. The latest published emulator checked was
+[FuseX 1.10.1-fusex-0.3](https://github.com/speccytools/fusex/releases/tag/1.10.1-fusex-0.3).
+
+## Version review (2026-10-29)
 
 The [firmware 1.2 recheck](firmware-1.2.md#recheck-2026-10-29) records FuseX
 0.6–0.8 (latest stable `1.10.0-fusex-0.8`, firmware `1.2-f844ddb7`), the

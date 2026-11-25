@@ -32,8 +32,8 @@ int16_t spxload_pages(const char *path, uint32_t offset, uint8_t page,
     if (!path || path[0] != '/' || !loaded || length == 0u ||
         offset > 0x7FFFFFFFu || page < SPXLOAD_PAGE_FIRST ||
         page >= SPXLOAD_PAGE_END || page_offset >= SPXLOAD_PAGE_SIZE ||
-        (uint32_t)page_offset + length >
-            (uint32_t)(SPXLOAD_PAGE_END - page) * SPXLOAD_PAGE_SIZE)
+        length > (uint32_t)(SPXLOAD_PAGE_END - page) * SPXLOAD_PAGE_SIZE
+                     - page_offset)
         return SPXN_EINVAL;
 
     for (i = 0; path[i]; ++i)

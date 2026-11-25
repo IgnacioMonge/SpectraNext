@@ -79,6 +79,29 @@ def write_build(root: Path, page: bytes) -> Path:
 
 
 class FirmwareRefTests(unittest.TestCase):
+    def test_xfs_mount_selection_follows_each_vector(self) -> None:
+        # Mixed handlers exercise both known shapes and an unknown handler.
+        page = bytearray(4096)
+        page[:2] = bytes.fromhex("aa 3d")
+        for vector, target, prologue in (
+            (0x1C, 0x180, "e5 d5 c5 cd 30 20 11 08 10"),
+            (0x1F, 0x200, "e5 d5 c5 f5 cd 30 20 f1 32 06 10 11 08 10"),
+            (0x22, 0x240, "c9"),
+            (0x4C, 0x300, "e5 d5 c5 f5 cd 30 20 f1 32 06 10 01 08 10"),
+        ):
+            struct.pack_into("<BH", page, vector, 0xC3, 0x2000 + target)
+            code = bytes.fromhex(prologue)
+            page[target : target + len(code)] = code
+        self.assertEqual(
+            firmware_ref.xfs_path_mount_facts(bytes(4096) + page),
+            {
+                "xfs.unlink.stores_mount": False,
+                "xfs.mkdir.stores_mount": True,
+                "xfs.rmdir.stores_mount": None,
+                "xfs.rename.stores_mount": True,
+            },
+        )
+
     def test_header_checks_rp2350_digest(self) -> None:
         data = container(b"\x00" * 64)
         header = firmware_ref.parse_header(bytes(data))

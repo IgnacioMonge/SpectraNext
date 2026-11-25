@@ -269,6 +269,35 @@ class PlatformTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("--speed") + 1], "100")
         self.assertIn("USERPROFILE", popen.call_args.kwargs["env"])
 
+    def test_fusex_reboots_require_each_verdict_in_the_same_private_profile(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            tap = root / "test.tap"
+            tap.write_bytes(b"TAP")
+            for outputs, expected_count in ((("FIRST", "SECOND", "THIRD"), 3),
+                                             (("FIRST", "FIRST"), 2)):
+                with self.subTest(outputs=outputs):
+                    processes = [mock.Mock(returncode=0) for _ in outputs]
+                    for process, output in zip(processes, outputs):
+                        process.communicate.return_value = (output, "")
+                    with (
+                        mock.patch.object(dev, "require_fusex", return_value=root / "fuse.exe"),
+                        mock.patch.object(dev, "host_system", return_value="win"),
+                        mock.patch.object(dev, "prepare_fusex_profile", return_value=root) as prepare,
+                        mock.patch.object(dev.subprocess, "Popen", side_effect=processes) as popen,
+                        contextlib.redirect_stdout(io.StringIO()),
+                    ):
+                        args = (str(tap), 5, ["FIRST"], ["FAIL"], "48", None, ["SECOND", "THIRD"])
+                        if expected_count == 3:
+                            dev.run_fusex_test(*args)
+                        else:
+                            with self.assertRaisesRegex(RuntimeError, "expected text: SECOND"):
+                                dev.run_fusex_test(*args)
+                    prepare.assert_called_once()
+                    self.assertEqual(popen.call_count, expected_count)
+                    self.assertTrue(all(call.kwargs["env"]["USERPROFILE"] == str(root)
+                                        for call in popen.call_args_list))
+
     def test_fusex_test_accepts_resident_timeout_only_after_verdict(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

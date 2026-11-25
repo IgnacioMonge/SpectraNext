@@ -538,6 +538,63 @@ static void test_file_and_directory_ids_may_match(void)
     assert(fake_rom_drained());
 }
 
+static void test_all_path_guards_and_rom_limit(void)
+{
+    struct spxf_stat st;
+    uint8_t raw[SPXF_STAT_RAW_SIZE];
+    char overlong[257];
+    const char *invalid[] = { 0, "", " ", "/A ", overlong };
+    unsigned i;
+
+    memset(overlong, 'A', sizeof overlong - 1u);
+    overlong[sizeof overlong - 1u] = 0;
+    reset();
+    memset(raw, 0xA5, sizeof raw);
+    for (i = 0; i < sizeof invalid / sizeof invalid[0]; ++i) {
+        const char *p = invalid[i];
+        assert(spxf_open(p, SPXF_RDONLY, 0) == SPXN_EINVAL);
+        assert(spxf_open_raw(p, SPXF_RDONLY) == SPXN_EINVAL);
+        assert(spxf_commit(p) == SPXN_EINVAL);
+        assert(spxf_opendir(p) == SPXN_EINVAL);
+        assert(spxf_stat(p, &st, raw) == SPXN_EINVAL);
+        assert(spxf_unlink(p) == SPXN_EINVAL);
+        assert(spxf_mkdir(p) == SPXN_EINVAL);
+        assert(spxf_rmdir(p) == SPXN_EINVAL);
+        assert(spxf_rename(p, path) == SPXN_EINVAL);
+        assert(spxf_rename(path, p) == SPXN_EINVAL);
+    }
+    assert(raw[0] == 0xA5);       /* invalid STAT also leaves scratch alone */
+    assert(spxf_open_count() == 0);
+    assert(fake_rom_position() == 0);
+
+    /* Exactly 255 path bytes still reach each public native path operation. */
+    overlong[255] = 0;
+    for (i = 0; i < 10; ++i) {
+        static const uint16_t calls[] = {
+            ROM_OPEN, ROM_OPEN, ROM_CHMOD, ROM_OPENDIR, ROM_STAT,
+            ROM_UNLINK, ROM_MKDIR, ROM_RMDIR, ROM_RENAME, ROM_RENAME
+        };
+        struct rom_step s = { 0 };
+        if (i >= 5) expect_prime(i == 9 ? path : overlong, 0);
+        s.addr = calls[i];
+        s.carry = 1;
+        fake_rom_expect(s);
+        switch (i) {
+        case 0: assert(spxf_open(overlong, SPXF_RDONLY, 0) == SPXN_EROM); break;
+        case 1: assert(spxf_open_raw(overlong, SPXF_RDONLY) == SPXN_EROM); break;
+        case 2: assert(spxf_commit(overlong) == SPXN_EROM); break;
+        case 3: assert(spxf_opendir(overlong) == SPXN_EROM); break;
+        case 4: assert(spxf_stat(overlong, &st, raw) == SPXN_EROM); break;
+        case 5: assert(spxf_unlink(overlong) == SPXN_EROM); break;
+        case 6: assert(spxf_mkdir(overlong) == SPXN_EROM); break;
+        case 7: assert(spxf_rmdir(overlong) == SPXN_EROM); break;
+        case 8: assert(spxf_rename(overlong, path) == SPXN_EROM); break;
+        case 9: assert(spxf_rename(path, overlong) == SPXN_EROM); break;
+        }
+    }
+    assert(fake_rom_drained());
+}
+
 static void test_argument_and_namespace_guards(void)
 {
     char buf[8];
@@ -607,6 +664,7 @@ int main(void)
     test_readdir_eof_is_stable_without_rom_error();
     test_readdir_other_carry_is_rom_error();
     test_file_and_directory_ids_may_match();
+    test_all_path_guards_and_rom_limit();
     test_argument_and_namespace_guards();
 
     printf("all storage rules hold\n");

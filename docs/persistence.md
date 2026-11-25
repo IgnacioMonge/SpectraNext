@@ -20,6 +20,23 @@ errors, over-counts and data lost between simulated boots. The second also build
 `spxf_replace.asm`, ROM bridge and console output. It links neither TCP nor
 experimental `STAT`. These checks validate the proof, not cartridge durability.
 
+### Reproduce the emulator result
+
+From the repository root, start a new FuseX process for each phase, keeping
+the private XFS directory for the duration of this one command:
+
+```sh
+tools/dev fusex-test driver/build/persistence-proof.tap --expect "SETUP XFS Q15 1/3" --next-boot "OBSERVED XFS Q15 2/3" --next-boot "PASS XFS Q15 3/3"
+```
+
+On the Windows release `1.10.1-fusex-0.3` (stable ROM `1.5-540277fd`), boot
+1 completed. Boot 2 read the committed setup files, overwrote and unlinked
+the shadow, then reported `FAIL XFS Q15 / SHADOW VIEW ERR 2`. Its host-file
+XFS did not expose the previous contents on reopening that path. The Windows
+file engine returns success from `fs_chmod()` without saving another copy.
+The runner stops at the failed phase. Physical phase 3 still requires the
+two power cycles. [FuseX file engine](https://github.com/speccytools/fusex/blob/1.10.1-fusex-0.3/peripherals/fs/xfs_fs.c#L736-L744).
+
 ## Physical procedure
 
 Use local XFS in slot 0 with **USB storage ejected** and the normal `xfs://ram/`

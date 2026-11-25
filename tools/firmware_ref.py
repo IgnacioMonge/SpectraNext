@@ -1140,6 +1140,42 @@ MATCHMAKING = {
 }
 
 
+def xfs_path_mount_facts(rom: bytes) -> dict:
+    """Classify the slot write in the four XFS path handlers we prime."""
+    xfs = next(
+        (
+            p
+            for off in range(0, len(rom), 0x1000)
+            if (p := rom[off : off + 0x1000]).startswith(b"\xaa\x3d")
+        ),
+        b"",
+    )
+    facts = {}
+    for name, vector in (
+        ("unlink", 0x1C),
+        ("mkdir", 0x1F),
+        ("rmdir", 0x22),
+        ("rename", 0x4C),
+    ):
+        stores_slot = None
+        if xfs[vector : vector + 1] == b"\xc3" and len(xfs) >= vector + 3:
+            offset = int.from_bytes(xfs[vector + 1 : vector + 3], "little") - 0x2000
+            # push hl/de/bc, [save A], map XFS, [restore A and store slot],
+            # then point DE (BC for RENAME) at the path workspace.
+            dest = b"\x01" if name == "rename" else b"\x11"
+            body = xfs[offset : offset + 16] if offset >= 0 else b""
+            if re.match(
+                rb"\xe5\xd5\xc5\xf5\xcd..\xf1\x32\x06\x10" + dest + rb"\x08\x10",
+                body,
+                re.S,
+            ):
+                stores_slot = True
+            elif re.match(rb"\xe5\xd5\xc5\xcd.." + dest + rb"\x08\x10", body, re.S):
+                stores_slot = False
+        facts[f"xfs.{name}.stores_mount"] = stores_slot
+    return facts
+
+
 def dispatch_cap(listing: str) -> int | None:
     """`cmp rN,#cap / bhi / tbb|tbh [pc, rN` just after the "snx: dequeue cmd=" log."""
     at = listing.find('"snx: dequeue cmd=')
@@ -1176,6 +1212,7 @@ def firmware_facts(build_dir: Path) -> dict:
     facts["controller.submit"] = shape if len(pattern.findall(page)) == 1 else None
 
     rom = (build_dir / "z80" / "flash.bin").read_bytes()
+    facts.update(xfs_path_mount_facts(rom))
     for row in jump_table(rom):
         if row["name"] in SHAPES:
             pattern, shape = SHAPES[row["name"]]

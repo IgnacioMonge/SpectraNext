@@ -94,6 +94,10 @@ dispatch_paged_hl:
     ld   hl, $3E00
     call _spxn_rom_hlcall
     ld   (result_hl), hl
+    ld   (paged_hl_flags), hl
+    push af
+    pop  bc
+    ld   (paged_hl_af), bc
     ld   (sp_after), sp
     call check_caller_iff
     ret  nz
@@ -170,6 +174,10 @@ dispatch_paged_ix:
     ld   hl, $3E27
     call _spxn_rom_ixcall
     ld   (result_hl), hl
+    ld   (paged_ix_flags), hl
+    push af
+    pop  bc
+    ld   (paged_ix_af), bc
     ld   (sp_after), sp
     call check_caller_iff
     ret  nz
@@ -273,6 +281,10 @@ dispatch_held_hl:
     ld   hl, $3E00
     call _spxn_rom_hlcall
     ld   (result_hl), hl
+    ld   (held_hl_flags), hl
+    push af
+    pop  bc
+    ld   (held_hl_af), bc
     ld   (sp_after), sp
     call check_iff_disabled
     ret  nz
@@ -308,6 +320,10 @@ dispatch_held_ix:
     ld   hl, $3E27
     call _spxn_rom_ixcall
     ld   (result_hl), hl
+    ld   (held_ix_flags), hl
+    push af
+    pop  bc
+    ld   (held_ix_af), bc
     ld   (sp_after), sp
     call check_iff_disabled
     ret  nz
@@ -636,6 +652,14 @@ seen_mount_slot: defb 0
 sp_before:      defw 0
 sp_after:       defw 0
 result_hl:      defw 0
+paged_hl_flags: defw 0
+paged_ix_flags: defw 0
+held_hl_flags:  defw 0
+held_ix_flags:  defw 0
+paged_hl_af:    defw 0
+paged_ix_af:    defw 0
+held_hl_af:     defw 0
+held_ix_af:     defw 0
 
 dispatch_done:
     jr   dispatch_done

@@ -20,6 +20,8 @@
 #define SPXENGINE_ENONSCALAR -34
 #define SPXENGINE_EARGV      -35
 #define SPXENGINE_EREMOTE    -36
+#define SPXENGINE_EARCHIVE   -37  /* invalid ZIP or missing/ambiguous member */
+#define SPXENGINE_ERATELIMIT -38  /* remote HTTP 429 */
 
 /* Run one controller engine operation.
  *
@@ -30,8 +32,10 @@
  * argument. Engines: "jsonpath" (alias "json"), "xpath" (each expression is
  * one output column), "cp" / "cp OFFSET LENGTH" (deletes the output first,
  * so copy to a fresh temporary and rename), "rm" (a missing file is
- * success) and "lz4". For cp, rm and lz4 a raw -3 means bad arguments and
- * translates to SPXENGINE_EARGV, not SPXENGINE_EJSON. All three strings are
+ * success) and "lz4". Firmware 1.6 beta also accepts "zip list" and
+ * "zip extract 'member'". Raw -3 maps to SPXENGINE_EARCHIVE for zip,
+ * SPXENGINE_EARGV for cp/rm/lz4, and SPXENGINE_EJSON for the parsers.
+ * Raw -8 maps to SPXENGINE_ERATELIMIT. All three strings are
  * copied by the ROM into fixed controller mailboxes, so this wrapper rejects
  * unterminated or overlong values before touching the ROM.
  *

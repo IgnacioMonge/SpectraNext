@@ -119,6 +119,7 @@ class BuildInstallerTests(unittest.TestCase):
                 "0.9-a08ce27e",
                 "1.0-35711222",
                 "1.1-88b77c01",
+                "1.5-540277fd",
                 "0.10",
                 "1.0.0",
             ):

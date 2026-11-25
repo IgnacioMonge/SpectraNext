@@ -70,6 +70,8 @@ defc NEW_FILE_CAP = $0400
 defc initial_iff     = $5CF0
 defc final_iff       = $5CF1
 defc interrupt_fault = $5CF2
+defc fault_getcwd    = $5CEF
+PUBLIC harness_fault_getcwd
 
 defc FD_BASE      = $14
 defc FD_COUNT     = 4
@@ -93,6 +95,7 @@ defc ID_UNSUPPORTED   = 13
 defc ID_RENAME        = 14
 defc ID_TRAPOFF       = 15
 defc ID_SPECTRANEXT   = 16
+defc ID_GETCWD        = 17
 
 defc ERR_NOENT   = $02
 defc ERR_EIO     = $03            ; errno.inc EIO
@@ -2118,7 +2121,7 @@ defc harness_ctl_file = ctl_file
     jp stub_readdir               ; $3ED8 READDIR
     jp stub_closedir              ; $3EDB CLOSEDIR
     jp stub_unsupported           ; $3EDE CHDIR
-    jp stub_unsupported           ; $3EE1 GETCWD
+    jp stub_getcwd                ; $3EE1 GETCWD
     jp stub_rename                ; $3EE4 RENAME
     jp stub_setmountpoint         ; $3EE7 SETMOUNTPOINT
     defs $3EF0 - ASMPC
@@ -2146,6 +2149,25 @@ stub_unsupported:
     ld a,(log_id_store)
     call log_enter
     jp do_unsupported
+; Bounded root-cwd model for compatibility replacement tests. GETCWD has no
+; capacity argument; this mock writes only the root path and its terminator.
+stub_getcwd:
+    ld (log_id_store),a
+    ld a,ID_GETCWD
+    ld (log_id),a
+    ld a,(log_id_store)
+    call log_enter
+    call slot_mounted
+    jp c,finish_err
+    ld hl,fault_getcwd
+    call fault_hit
+    jp c,finish_pagea
+    ld hl,(sv_de)
+    ld (hl),'/'
+    inc hl
+    ld (hl),0
+    xor a
+    jp finish_ok
 IF ASMPC > CUR_SLOT
     ERROR "jump-table stubs overlap the mount sysvars"
 ENDIF
@@ -2158,3 +2180,4 @@ ENDIF
 
 defc harness_fault_seek = fault_seek
 defc harness_fault_fd_base = fd_base
+defc harness_fault_getcwd = fault_getcwd

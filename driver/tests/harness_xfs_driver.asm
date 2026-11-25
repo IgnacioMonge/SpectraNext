@@ -27,6 +27,8 @@ ENDIF
 ENDIF
 EXTERN _esx_freplace
 EXTERN _esx_fopen
+EXTERN _esx_fopen_update
+EXTERN _esx_fseek_end
 EXTERN _esx_fcreate
 EXTERN _esx_fread
 EXTERN _esx_fwrite
@@ -60,6 +62,8 @@ defc PRESERVE_SIZE     = 64
 
 xfs_test_start:
     ld a,(xfs_test_mode)
+    cp 19
+    jp nc,xfs_relative_start
 IFDEF SPXN_XFS_KEEP_HANDLES
     cp 9
     jp nc,xfs_keep_start
@@ -328,6 +332,135 @@ xfs_seek_start:
     or a
     jp z,done
     jp fail
+
+xfs_relative_start:
+    ; Exercise GETCWD failure with no binding and each predecessor kind.
+IFDEF SPXN_XFS_KEEP_HANDLES
+    cp 26
+    jr z,xfs_relative_borrowed_predecessor
+    cp 27
+    jr z,xfs_relative_borrowed_predecessor
+ENDIF
+    cp 20
+    jr z,xfs_relative_write_predecessor
+    cp 23
+    jr z,xfs_relative_write_predecessor
+    cp 21
+    jr z,xfs_relative_read_predecessor
+    cp 22
+    jr nz,xfs_relative_replace
+    ld hl,cfg_dir
+    call _esx_opendir
+    jr xfs_relative_predecessor_ready
+xfs_relative_write_predecessor:
+    ld hl,cfg_path
+    call _esx_fopen_update
+    jr xfs_relative_predecessor_ready
+xfs_relative_read_predecessor:
+    ld hl,cfg_path
+    call _esx_fopen
+    jr xfs_relative_predecessor_ready
+IFDEF SPXN_XFS_KEEP_HANDLES
+xfs_relative_borrowed_predecessor:
+    ld hl,remote_ovl
+    call _spxn_xfs_open_keep
+    ld a,l
+    ld (keep_ovl),a
+ENDIF
+xfs_relative_predecessor_ready:
+    ld a,(_esx_handle)
+    or a
+    jp z,fail
+xfs_relative_replace:
+    ld hl,relative_path
+    call _esx_freplace
+    ld a,(xfs_test_mode)
+    cp 25
+    jp z,xfs_relative_success
+    ld a,(_esx_handle)
+    or a
+    jp nz,fail
+    call result_zero
+    jp nz,fail
+    call _spxn_rom_error
+    ld a,l
+    cp $12
+    jp nz,fail
+    ; A hidden predecessor may only be closed: neither I/O direction is live.
+    ld hl,xfs_record
+    ld (_esx_buf),hl
+    ld hl,1
+    ld (_esx_count),hl
+    call _esx_fread
+    call result_zero
+    jp nz,fail
+    call _esx_fwrite
+    call result_zero
+    jp nz,fail
+    call _esx_readdir
+    call result_zero
+    jp nz,fail
+    ld hl,0
+    call _spxn_xfs_fseek
+    ld a,l
+    or a
+    jp nz,fail
+    call _esx_fseek_end
+    ld a,l
+    cp $FF
+    jp nz,fail
+    ld a,(xfs_test_mode)
+IFDEF SPXN_XFS_KEEP_HANDLES
+    cp 26
+    jr z,xfs_relative_release_keep
+    cp 27
+    jr nz,xfs_relative_owned_cleanup
+    call _esx_fclose
+    ld a,l
+    or a
+    jp nz,fail
+xfs_relative_release_keep:
+    ld a,(keep_ovl)
+    ld l,a
+    call _spxn_xfs_release_keep
+    ld a,l
+    or a
+    jp nz,fail
+    call _spxn_xfs_close_active
+    ld a,l
+    or a
+    jp nz,fail
+    jp done
+xfs_relative_owned_cleanup:
+ENDIF
+    cp 19
+    jp z,done
+    cp 24
+    jp z,done
+    call _esx_fclose
+    ld a,(xfs_test_mode)
+    cp 23
+    jr nz,xfs_relative_close_checked
+    ld a,l
+    cp $FF
+    jp nz,fail
+    call _esx_fclose
+xfs_relative_close_checked:
+    ld a,l
+    or a
+    jp nz,fail
+    jp done
+xfs_relative_success:
+    ld a,(_esx_handle)
+    or a
+    jp z,fail
+    call result_zero
+    jp nz,fail
+    call _esx_fclose
+    ld a,l
+    or a
+    jp nz,fail
+    jp done
 
 IFDEF SPXN_XFS_KEEP_HANDLES
 xfs_keep_start:
@@ -690,6 +823,7 @@ cfg_dir:    defm "/CFG",0
 cfg_path:   defm "/CFG/APP.CFG",0
 missing_parent_path: defm "/MISSING/CHILD.CFG",0
 long_path: defm "/CFG/ABCDEFGHIJKLMNO",0
+relative_path: defm "APP.CFG",0
 overlong_path: defm "/"
                defs 255,'A'
                defb 0

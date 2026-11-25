@@ -86,10 +86,9 @@ for a one-off override.
 
 Official SDK: https://github.com/spectranext/spectranext-sdk
 
-Verified 2026-10-29: latest published stable SDK is `0.1.4` (`13f6218c`);
-latest stable FuseX is `1.10.0-fusex-0.8` (`8af56cc3`), with firmware
-`1.2-f844ddb7`. `bootstrap-fusex` still pins `1.10.0-fusex-0.3`, with firmware
-`1.1-88b77c01`, until the emulator gates are re-run on a 1.2 image. It
+Verified 2026-11-25. The latest released SDK is `0.1.4`.
+`bootstrap-fusex` pins stable FuseX `1.10.1-fusex-0.3` with the Z80 ROM
+from stable firmware `1.5-540277fd`. It
 downloads the hash-pinned portable Windows x64 ZIP and uses Python's ZIP
 extraction; 7z is no longer required. The versioned profile keeps older
 installations separate. Compatibility assessments:
@@ -357,7 +356,7 @@ run's later red was only a failed trace overwrite; carry/A were unknown there.
 
 FuseX is SpectraNext-owned test infrastructure, not consumer setup. On Windows
 x64, `bootstrap-fusex` downloads the official portable
-`1.10.0-fusex-0.3` release (firmware image `1.1-88b77c01`), verifies its pinned
+`1.10.1-fusex-0.3` release (firmware image `1.5-540277fd`), verifies its pinned
 SHA-256 and extracts its ZIP under the ignored `tools/fusex/` tree. It uses the
 cartridge-enabled launch arguments and does not use the global
 FuseX installation. On macOS or Linux, supply a platform-native build through
@@ -385,7 +384,7 @@ unrelated profile settings and XFS contents are preserved. The bootstrap and eve
 parse the ROM configuration and fail unless slot 0 is
 `xfs://ram/` and autoboot is absent or zero. This is the binding start state:
 the Launcher menu runs; Resource Index does not. The private XFS directory is
-`tools/fusex/1.10.0-fusex-0.3/profile/xfs/`; no user-global FuseX ROM or XFS
+`tools/fusex/1.10.1-fusex-0.3/profile/xfs/`; no user-global FuseX ROM or XFS
 state participates. The macOS/Linux interactive launcher does not yet provide
 the equivalent private-profile guarantee and requires an explicit `FUSEX_EXE`.
 
@@ -420,8 +419,9 @@ startup; this avoids FuseX consuming tape autoload during its known Index/boot
 sequence. It captures stdout/stderr, terminates a
 TAP that deliberately sits after its verdict, and exits non-zero for missing
 expected text, rejected text or an early FuseX failure. Default verdicts are
-expected `PASS` and rejected `FAIL`. There is no external UI automation or
-persisted emulator state in this path.
+expected `PASS` and rejected `FAIL`. For a multi-boot proof, each repeated `--next-boot VERDICT` starts a new
+FuseX process with the same private XFS after the previous boot passes. The
+profile is discarded at the end of the command.
 
 Until the private profile/TAP bootstrap has a verified native implementation,
 `fusex-test` fails closed on macOS and Linux instead of launching a test it

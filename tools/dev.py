@@ -40,11 +40,11 @@ DRIVER = ROOT / "driver"
 MAKE_PYTHON = f'PYTHON="{Path(sys.executable).resolve().as_posix()}"'
 TNFSD_VERSION = "v24.0522.1"
 TNFSD_RELEASE = "https://github.com/FujiNetWIFI/tnfsd/releases/download"
-FUSEX_VERSION = "1.10.0-fusex-0.3"
+FUSEX_VERSION = "1.10.1-fusex-0.3"
 FUSEX_RELEASE = "https://github.com/speccytools/fusex/releases/download"
 FUSEX_WINDOWS_ASSET = f"fusex-{FUSEX_VERSION}-windows-x64.zip"
 FUSEX_WINDOWS_SHA256 = (
-    "4b94aeb7cd922346f1eddc925d49b6ff6e70af366d3d370be4066115fcf90e91"
+    "549bb313fe3f43d72d7c0e94c883e1893e922fef766382fb8ae83fa3c9ee2efa"
 )
 FUSEX_INSTALL = TOOLS / "fusex" / FUSEX_VERSION / "win32"
 FUSEX_PROFILE = TOOLS / "fusex" / FUSEX_VERSION / "profile"
@@ -798,6 +798,7 @@ def run_fusex_test(
     rejected: list[str],
     machine: str,
     exe_value: Optional[str],
+    next_boot: Optional[list[str]] = None,
 ) -> None:
     if timeout < 1:
         raise RuntimeError("FuseX test timeout must be at least one second")
@@ -827,22 +828,32 @@ def run_fusex_test(
         environment["USERPROFILE"] = str(profile)
         print(f"FuseX test: {tap}")
         print("mode      : unattended TAP/stdout; no UI interaction")
-        process = subprocess.Popen(
-            argv,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            env=environment,
-        )
-        timed_out = False
-        try:
-            output, error_output = process.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            process.kill()
-            output, error_output = process.communicate()
+        for index, wanted in enumerate([expected] + [[s] for s in next_boot or []], 1):
+            if next_boot:
+                print(f"FuseX boot {index}/{len(next_boot) + 1}", flush=True)
+            _fusex_boot(argv, environment, timeout, wanted, rejected)
+
+
+def _fusex_boot(
+    argv: list[str], environment: dict[str, str], timeout: int,
+    expected: list[str], rejected: list[str],
+) -> None:
+    process = subprocess.Popen(
+        argv,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=environment,
+    )
+    timed_out = False
+    try:
+        output, error_output = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        process.kill()
+        output, error_output = process.communicate()
 
     output = output or ""
     error_output = error_output or ""
@@ -1261,6 +1272,8 @@ def parser() -> argparse.ArgumentParser:
     fusex_test.add_argument("--timeout", type=int, default=30)
     fusex_test.add_argument("--expect", action="append")
     fusex_test.add_argument("--reject", action="append")
+    fusex_test.add_argument("--next-boot", action="append", metavar="VERDICT",
+                            help="restart with the same private XFS and require VERDICT (repeatable)")
     fusex_test.add_argument(
         "--machine", choices=("48", "128", "plus2", "plus2a", "plus3"), default="48"
     )
@@ -1356,6 +1369,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 args.reject or ["FAIL"],
                 args.machine,
                 args.exe,
+                args.next_boot,
             )
         elif args.command == "proof":
             run_proof_collector(args.timeout)

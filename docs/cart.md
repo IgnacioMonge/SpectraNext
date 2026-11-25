@@ -93,9 +93,49 @@ input path or one without a prefix, which uses the current slot (`rm` accepts
 only that form), and validates all three mailbox bounds before entering the
 ROM. The raw controller errors remain available through `spxn_rom_error()`;
 the public return value translates them into the disjoint `SPXENGINE_*` range
-`-30..-36`. A `-3` from `cp`, `rm` or `lz4` becomes `SPXENGINE_EARGV`.
+`-30..-38`. A `-3` from `cp`, `rm` or `lz4` becomes `SPXENGINE_EARGV`.
+The `zip` engine in beta `1.6-5fa04408` uses `-3` for an invalid archive
+or a missing or ambiguous member. The wrapper maps that to `SPXENGINE_EARCHIVE`
+and maps `-8` (HTTP 429) to `SPXENGINE_ERATELIMIT`. A build without the ZIP
+engine returns the ordinary unknown-engine error. [ZIP operations](https://docs.spectranext.net/api/enginecall#zip-engine).
 Use `"jsonpath $.field"` for JSONPath; the generic operation string avoids a
 resident 256-byte concatenation buffer and permits other controller engines.
+
+### Asynchronous engine calls
+
+Link `spxengine.c`, `spxengine_async.c`, `spxengine_async_rom.asm` and the
+regular ROM bridge. `spxengine_async(input, output, operation)` copies the
+bounded strings into channel 1 and returns `SPXN_OK` when the request has been
+submitted. Call `spxengine_result()` once per foreground iteration. It returns
+`SPXENGINE_PENDING` (0), `SPXENGINE_DONE` (1), or a negative driver error.
+An accepted request retains ownership until the result has been collected.
+Subsequent polls return that result until another request is accepted.
+
+The module reserves channel 1. It can be linked with default channel-0
+matchmaking. Linking with `SPXMATCH_CHANNEL1` is rejected. Use the same
+ROM-held assembler settings as the bridge in both units. Ordinary
+`spxengine_call()` users link only the synchronous module.
+[Author's API](https://docs.spectranext.net/api/libraries/spectranext#spectranext_enginecall_async--spectranext_enginecall_result).
+
+The Z80 module checks the operation-6 vector, argument copier and command
+submission code in controller page `$48` on first use. The reviewed 1.4, 1.5
+and 1.6 images have CRC16 `$E466` across those 67 bytes. A mismatch returns
+`SPXN_ENOTSUP` before any mailbox write. The stable 1.5 RP2350 task sets up
+channel 1 at `0x10047398` and channel 0 at `0x10047F12`. The shared engine
+path stores its signed error at payload offset `$200` (`0x100476DE`).
+
+In the `sdcc_iy` test composition, adding async to a synchronous caller costs
+409 linked bytes including 7 bytes of state. With emulated paging helpers,
+a cached pending poll took 1,134 Z80 T-states (0.32 ms at 3.5 MHz). The
+first short submission including detection took 33,282 T-states (9.51 ms).
+These timings cover the assembly entry point and its test paging helpers.
+Caller-side validation and controller processing are outside the measurement.
+
+The Classic 48K FuseX proof requested a JSON file from a loopback HTTP server
+that delayed its response by one second. The foreground loop ran 51 times
+while the request was pending. Its longest interval between polls was one
+50 Hz frame (20 ms). Poll 52 collected the result and the proof read back
+`42`. [Reproduction commands](backend-implementation-plan.md#repetir-las-pruebas-de-una-sesión).
 
 ### Ops 7 and 15: messages and firmware identity
 
@@ -141,8 +181,8 @@ before command, keep a busy channel untouched, and consume the response before
 reuse. The second channel is not a second socket or permission to call from ISR.
 
 Use `$3EF0` for existing backend calls. The old `$2000/$2001` mailbox layout
-does not describe 1.1; raw asynchronous channel support needs separate ownership,
-timeout and paging proofs before adoption. [Versioned layout source](https://github.com/speccytools/fusex/blob/30a3af3a6dd158bad04a5339e6f43d0e71d5e133/peripherals/nic/spectranext_controller_layout.h).
+does not describe 1.1. The optional engine module reserves channel 1, bounds
+each poll and restores the caller's paging. Applications set their own deadline. [Versioned layout source](https://github.com/speccytools/fusex/blob/30a3af3a6dd158bad04a5339e6f43d0e71d5e133/peripherals/nic/spectranext_controller_layout.h).
 
 `spxmatch` already posts asynchronous commands on channel 0, whose submit
 helper has no busy check (page `$48` `$21AD`, `1.4-5217bab9`). While its

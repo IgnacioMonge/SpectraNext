@@ -24,8 +24,8 @@ static void test_request_layout(void)
     s.out_de = 0x0001u;          /* DEHL = 0x00011000 */
     s.out_hl = 0x1000u;
     fake_rom_expect(s);
-    assert(spxload_pages(path, 0x12345678u, 0xC2u, 0x0123u, 0x00011000u -
-                         0x0123u + 0x0123u, &loaded) == SPXN_OK);
+    assert(spxload_pages(path, 0x12345678u, 0xC2u, 0x0123u,
+                         0x00011000u, &loaded) == SPXN_OK);
     assert(loaded == 0x00011000u);
     req = spxload_request();
     assert(memcmp(req, path, sizeof path) == 0);
@@ -65,9 +65,18 @@ static void test_guards(void)
     /* The span may cross pages but not run past $DF. */
     assert(spxload_pages("/A", 0u, 0xDFu, 0x0001u, 0x1000u, &loaded) ==
            SPXN_EINVAL);
+    assert(spxload_pages("/A", 0u, 0xDFu, 1u, UINT32_MAX, &loaded) ==
+           SPXN_EINVAL);
     assert(spxload_pages("/A", 0u, 0xC0u, 0u, 1u, 0) == SPXN_EINVAL);
     assert(spxload_pages(long_path, 0u, 0xC0u, 0u, 1u, &loaded) == SPXN_EINVAL);
     assert(fake_rom_position() == 0);
+
+    struct rom_step last = { 0 };
+    last.addr = ROM_SPECTRANEXT;
+    last.out_hl = 0x0FFFu;
+    fake_rom_expect(last);
+    assert(spxload_pages("/A", 0u, 0xDFu, 1u, 0x0FFFu, &loaded) == SPXN_OK);
+    assert(loaded == 0x0FFFu && fake_rom_drained());
 
     fake_rom_reset(0);
     assert(spxload_pages("/A", 0u, 0xC0u, 0u, 1u, &loaded) == SPXN_ENOTSUP);

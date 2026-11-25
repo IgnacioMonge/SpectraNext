@@ -1,5 +1,5 @@
 {
- "firmware": "1.4-32d4e8c5",
+ "firmware": "1.5-540277fd",
  "facts": {
   "controller.ops": [
    0,
@@ -61,6 +61,10 @@
   "controller.op0f.sha256": "0a2832da06226a4ad4c2315c870ffc4793052a10154d8385933228ae7936105c",
   "controller.op15.sha256": "eb6a5e765d2c93c1219fbb67f523e95031422f99a433ec37ba2ab7f7016b2c9b",
   "controller.submit": "push af / ld a,$FF / ld ($2FFF),a / pop af / ld ($2FFE),a / ld a,($2FFF) / cp $FF / jr z,-7 / or a / ret",
+  "xfs.unlink.stores_mount": false,
+  "xfs.mkdir.stores_mount": false,
+  "xfs.rmdir.stores_mount": false,
+  "xfs.rename.stores_mount": false,
   "jump.SETPAGEA": "push bc / ld bc,$003B / ld ($3F06),a / out (c),a / pop bc / ret",
   "jump.SPECTRANEXT": "ex af,af' / ld a,$48 / call nn / ex af,af' / call $2000 / ex af,af' / call nn / ex af,af' / ret",
   "jump.HLCALL": "ld (nn),hl / ld hl,$007C / push hl / ld hl,(nn) / jp (hl)",

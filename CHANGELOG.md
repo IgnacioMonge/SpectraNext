@@ -4,7 +4,22 @@
 
 ### Added
 
-- Driver API 0.13.0 takes firmware 1.4 as its baseline and adds:
+- Driver API 0.15.0 adds optional nonblocking channel-1 engine submission and
+  polling. Default channel-0 matchmaking remains available between polls.
+- The optional `SPXF_MOUNT_PROFILE_1_6` build checks the cartridge's XFS
+  instructions once at startup. Native and compact mutations skip their
+  auxiliary directory calls on a matching ROM and retain them on older builds.
+- `backend-proof`, `engine-async-proof` and `mount-slot-proof` exercise
+  the backend through cart stdout in FuseX. `engine-async-latency-proof`
+  measures foreground progress during a delayed HTTP request to the included
+  loopback fixture. Repeated `fusex-test --next-boot`
+  arguments restart the emulator with the same isolated XFS for multi-boot tests.
+  The [backend implementation plan](docs/backend-implementation-plan.md)
+  records the ROMs used, FuseX results and the pending cartridge test.
+
+- Driver API 0.14.0 exposes separate archive/member and HTTP rate-limit engine
+  results (`SPXENGINE_EARCHIVE`, `SPXENGINE_ERATELIMIT`). Callers can still
+  inspect the raw firmware error. Features introduced with API 0.13.0 include
   `spxtls_connect_port()` (TLS on any port: other ports than 443 open the
   socket with the `$FFF0` backend selector, as the vendor self-test does);
   the optional `spxssh` module (`spxssh_connect("user@host", port)`, the SSH
@@ -14,8 +29,8 @@
   op 8 loading a local XFS file straight into owned SRAM pages `$C0-$DF`);
   `SPXMOUNT_EBUSY`, `SPXN_SEND_MAX`, `SPXN_HOST_MAX` and the
   `SPXN_CONTROLLER_*` states; and opt-in `SPXMATCH_CHANNEL1`, which moves
-  matchmaking to controller mailbox channel 1. Host tests cover each; none is
-  proven on FuseX or the cartridge yet.
+  matchmaking to controller mailbox channel 1. Host tests cover these APIs.
+  FuseX also exercised the SRAM range check. Cartridge validation is pending.
 - The generic installer has an opt-in `--controller-fetch` variant: the
   controller copies the package to `/SPXI.PKG` with its `cp` engine and op 8
   stages it into the reserved pages before the CRC, then `rm` removes it. The
@@ -23,7 +38,8 @@
   proof before it can become the default.
 - `tools/firmware_ref.py check BUILD [--accept]` compares the facts the driver
   depends on (controller ops and handler hashes, jump-table shapes, mailbox
-  submit, copy sizes, matchmaking sizes, RP2350 dispatch cap) with the
+  submit, copy sizes, matchmaking sizes, RP2350 dispatch cap and the mount
+  selection of four XFS path operations) with the
   accepted baseline `tools/firmware_facts.json` and exits 1 on any change.
 - `tools/rsp.py` is a diagnostics-only GDB RSP client for FuseX and the
   cartridge debugger bridge: console commands through `qRcmd` and memory
@@ -134,8 +150,8 @@
 - Optional size gates for the compact `esx_*` adapter: `SPXN_XFS_NO_REPLACE`,
   `SPXN_XFS_NO_DIR`, `SPXN_XFS_NO_UPDATE`, `SPXN_XFS_NO_COMMIT` and
   `SPXN_XFS_NO_CREATE` leave unused calls out of each copy a consumer links
-  (up to 623 of 1114 bytes). With none defined the adapter bytes are
-  unchanged; `adapter-check` also links and checks the smallest surface.
+  (up to 653 of 1171 bytes). `adapter-check` also links and checks the
+  smallest surface.
   (`driver/adapters/xfs_compat.asm`, `docs/storage.md`)
 - `tools/dev direct [installer.json] [--output DIR] [--preview PNG]` stages the
   direct HTTP(S) launch resource from the installer manifest: the compact
@@ -187,8 +203,11 @@
 
 ### Changed
 
-- OTA beta `1.4-32d4e8c5` replaces `1.4-5217bab9` as the accepted baseline in
-  `tools/firmware_facts.json`. No driver fact or API changes. Its ESP32-C3
+- Stable OTA `1.5-540277fd` is the binary reference for the 36 driver checks.
+  The beta `1.6-5fa04408` changes how UNLINK, MKDIR, RMDIR and RENAME
+  select their mount. Installer manifests and hardware-report validation
+  recognize the verified stable build ID. Physical Q15 persistence is pending.
+- The ESP32-C3 in `1.4-32d4e8c5`
   retries once before it reports a lost or failed association, so size join
   timeouts for two attempts and treat a failing socket call as the loss signal
   (`docs/wifi.md`). `docs/firmware-image.md` records the delta, including the
@@ -214,14 +233,14 @@
 - The installer computes the package CRC in place in the mapped SRAM window,
   probes `SPXI.TMP` with a read-only OPEN, and decides leftovers and the
   post-RENAME commit by carry (+9 bytes).
-- The sockets, storage, cart, driver, porting and toolchain docs take firmware
-  1.4-5217bab9 as the reference and record the behaviour the driver relies
+- The sockets, storage, cart, driver, porting and toolchain docs record
+  the firmware 1.4 disassembly behind the behaviour the driver relies
   on: zero-length RECV, asynchronous TX, mount-slot selection, page-A error
   bytes, server-sized TNFS STAT, ACCEPT only after `SPXN_POLLCON`, and the
   matchmaking mailbox exclusion.
 
-- `tools/dev bootstrap-fusex` pins stable FuseX `1.10.0-fusex-0.3` with firmware
-  `1.1-88b77c01`, verifies the portable Windows x64 ZIP and extracts it without
+- `tools/dev bootstrap-fusex` pins stable FuseX `1.10.1-fusex-0.3` with firmware
+  `1.5-540277fd`, verifies the portable Windows x64 ZIP and extracts it without
   7z. Its ROM has no SN Index module, so the profile keeps such a ROM
   unpatched instead of failing; older FuseX builds remain usable via `--exe`.
   The private profile uses XML for portable builds with libxml2, preserving
@@ -267,20 +286,23 @@
 
 ### Fixed
 
+- `spxload_pages()` checks the available SRAM span before loading. Oversized
+  32-bit lengths can no longer wrap the end address and pass the check.
 - `spxn_rom_error()` after `spxf_replace_atomic()` names what failed. A
   successful replace used to leave the page-A byte of its best-effort `UNLINK`
   (on firmware 1.4, whenever the temp was absent), and the cleanup `VCLOSE` or
   `UNLINK` after a failed step could overwrite that step's errno. Now success
-  leaves 0 and a failure keeps the failing step's byte. The helper grows 12
-  bytes (CODE delta 372, gate raised from 360) and its cleanup path uses 2 more
-  stack bytes. The `z88dk-ticks` harness checks both cases.
+  leaves 0 and a failure keeps the failing step's byte. The helper adds 369
+  bytes CODE and 0 bytes BSS over the empty bridge. Its worst cleanup path
+  uses 17 driver-owned stack bytes. The `z88dk-ticks` harness checks both cases.
 - `make` from Git Bash on Windows no longer leaves an empty `driver/NUL`
   file: the proof-header recipe, which already needs a POSIX shell, discards
   its output to `/dev/null`.
 - `spxn_recv()` and `spxudp_recvfrom()` with a zero size no longer reach ROM
   RECV/RECVFROM, which has no zero-length check and copied 64 KiB over the
   whole address space when data was pending.
-- XFS UNLINK, MKDIR, RMDIR and RENAME never select their mount slot, so after
+- Through the 1.5 binary reference, XFS UNLINK, MKDIR, RMDIR and RENAME
+  reuse the previous mount slot, so after
   a call on another XFS-module mount (HTTPS, SFTP) they acted on that mount.
   `spxf_*`, `spxf_replace_atomic()` and the XFS adapter now run OPENDIR on the
   same path first, which selects the slot without writing a buffer.
@@ -289,9 +311,10 @@
   `spxf_replace_atomic()` and the installer decide by carry, so a consumer
   that leaves a reserved page mapped no longer fails every save.
 - `spxn_resolve()` rejects names longer than 63 characters, which controller
-  op 5 (64-byte copy) would pass without a terminator; path calls reject an
-  empty path, a trailing space (the ROM trims backwards without a bound) and
-  an `N:` prefix on a RENAME destination.
+  op 5 (64-byte copy) would pass without a terminator. Native VFS paths must
+  be 1–255 bytes and end in a byte other than ASCII space. Rename rejects an
+  `N:` destination. Atomic replacement checks both names before touching
+  the temporary file.
 - `spxmatch` refuses cartridge reads unless `spxn_rom_held` is set and links
   only against a `SPXN_ROM_HELD` bridge; without it, it read the Spectrum ROM.
   A consumer that links `spxmatch.c` into an overlay with an explicit symbol
@@ -341,11 +364,10 @@
 - `package_resource` rejected neither `.`/`..` names (a copy outside the
   output directory) nor a `BOOT.ZX` case variant of the reserved launcher,
   which case-sensitive hosts serve as a missing `boot.zx`.
-- The compact `esx_freplace` adapter published a live directory handle with
-  `esx_result` 0 when the CLOSEDIR after a positive scan failed, which is the
-  documented new-file signature: the consumer's unlink-if-new path could then
-  delete the existing file. The handle is now hidden while the descriptor
-  stays privately owned for a close retry; the adapter gate covers the case.
+- Failed `esx_freplace` calls hide a previous handle if the initial relative
+  `GETCWD` fails or the directory scan cannot close. Consumers cannot mistake
+  that handle for a newly created file. The adapter retains its private
+  close state so the caller can retry.
 - The SPXI installer's `HLCALL`/`IXCALL` wrappers and SRAM page copy preserve
   IX and IY across ROM calls, as the driver bridge already does: with
   interrupts restored, IM1 writes through IY, so a ROM call that changed it
@@ -381,8 +403,8 @@
   the live BASIC launcher make `%aload` plus `USR` unsafe.
 - SNTP accepts only supported protocol versions, requires a unicast server
   reply, and correlates its originate timestamp with a per-request token.
-- `esx_freplace` resolves slash-free paths against `GETCWD` for both its parent
-  scan and subsequent relative open.
+- `esx_freplace` selects slot 0 once per replacement and resolves slash-free
+  paths against `GETCWD` for both its parent scan and subsequent relative open.
 - The port pipeline test suite compares against the resolved temporary
   repository, so `make check` no longer fails on macOS, where the temporary
   directory sits behind the `/var` symlink.

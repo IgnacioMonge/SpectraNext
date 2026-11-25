@@ -10,10 +10,10 @@ recorded beside the claim. The surface documents (`cart.md`, `memory.md`,
 ## Use
 
 ```bash
-python tools/firmware_ref.py fetch beta
-python tools/firmware_ref.py build build/firmware/downloads/beta-1.4-32d4e8c5-SPECTRAN.EXT
-python tools/firmware_ref.py diff build/firmware/1.4-5217bab9 build/firmware/1.4-32d4e8c5
-python tools/firmware_ref.py check build/firmware/1.4-32d4e8c5
+python tools/firmware_ref.py fetch stable
+python tools/firmware_ref.py build build/firmware/downloads/1.5-540277fd-SPECTRAN.EXT
+python tools/firmware_ref.py diff build/firmware/1.4-32d4e8c5 build/firmware/1.5-540277fd
+python tools/firmware_ref.py check build/firmware/1.5-540277fd
 ```
 
 - `fetch stable|beta` reads the OTA manifest the firmware itself polls
@@ -30,9 +30,10 @@ python tools/firmware_ref.py check build/firmware/1.4-32d4e8c5
   `SPECTRANEXT`, `SETPAGEA`, `HLCALL` and `IXCALL` code, the channel-0 submit
   helper, controller
   operations with their handler hashes and copy sizes, the matchmaking layout
-  and the RP2350 dispatch cap), as hashes and shapes without vendor bytes. It
+  and the RP2350 dispatch cap, and whether each XFS path handler stores the
+  mount slot), as hashes and shapes without vendor bytes. It
   compares them with the baseline `tools/firmware_facts.json`
-  (`1.4-32d4e8c5`) and exits 1 when a fact changes or the baseline is missing.
+  (`1.5-540277fd`) and exits 1 when a fact changes or the baseline is missing.
   `--accept` rewrites the baseline from the build.
 
 On a new OTA release: `fetch`, `build`, `diff` against the previous build and

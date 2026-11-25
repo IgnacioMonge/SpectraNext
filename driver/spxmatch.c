@@ -13,6 +13,11 @@
    clear flag refuses every cartridge read at run time. */
 extern uint8_t spxn_rom_held;
 
+#ifdef SPXMATCH_CHANNEL1
+/* Strong symbol collision rejects simultaneous independent engine ownership. */
+uint8_t spxn_channel1_owner = 2u;
+#endif
+
 /* Fixed cartridge addresses, readable only while the cartridge is held
    mapped. Host tests replace them with plain arrays. */
 /* SPXMATCH_CHANNEL1 moves the requests to controller mailbox channel 1 (its
