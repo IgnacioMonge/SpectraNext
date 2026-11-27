@@ -31,14 +31,15 @@ las cuatro combinaciones de paginación e interrupciones del puente ROM.
 El TAP de Q15 del primer lote (`driver/build/persistence-proof.tap`)
 ocupa 11 159 bytes y tiene SHA-256
 `364b3d78c9ea34d255018e274e595a73fad071ab40c67d86df834d5703cc2d2b`.
-Se ejecuta tres veces sobre `1.5-540277fd` según el [procedimiento Q15](persistence.md).
+El cartucho mostró `PASS XFS Q15 3/3` con este TAP y los valores
+`0 / 0 / 0 / 3`. La atribución a `1.5-540277fd` requiere identificar el
+firmware del cartucho. [Registro de la prueba física](status.md#q15-persistence-on-cartridge-2026-11-27).
 
 ## Implementación y pruebas en FuseX
 
 El código implementa la API `0.15.0`. FuseX `1.10.1-fusex-0.3` ejecutó en
 Classic 48K la misma ROM Z80 de 128 KiB de la OTA estable. El instalador y el
-validador de informes reconocen `1.5-540277fd`. La aceptación física de
-persistencia sigue abierta.
+validador de informes reconocen `1.5-540277fd`.
 
 | Prueba | Configuración y resultado |
 | --- | --- |
@@ -46,7 +47,7 @@ persistencia sigue abierta.
 | Montaje XFS | El mismo TAP alternó XFS local y HTTP de solo lectura en el slot 3. En 1.5 las cuatro mutaciones necesitaron 4 `OPENDIR` y 1 `CLOSEDIR` auxiliares. En una copia de FuseX con la ROM Z80 de la OTA beta pasaron con 0 y 0. Se verificaron el destino, el contenido y el reemplazo atómico. En este segundo ensayo solo se sustituyó la ROM Z80. |
 | Motor asíncrono | En 1.5, el canal 1 produjo el resultado JSONPath `42` mientras el programa también usó el canal 0. Se comprobó el rechazo de un segundo envío, el resultado repetido y el error de motor desconocido. |
 | Latencia del bucle | En 1.5, el servidor demoró un segundo un único `GET /delayed.json`. Hubo 51 consultas pendientes y el bucle avanzó 51 veces. El mayor intervalo entre consultas fue de un fotograma (20 ms a 50 Hz). La consulta 52 recogió el resultado y el TAP verificó el contenido `42`. |
-| Q15 | Un único perfil privado sobrevivió al reinicio de FuseX. El primer arranque completó `SETUP`. El segundo devolvió `SHADOW VIEW ERR 2` al volver a abrir el fichero. El modelo del emulador no recupera la copia anterior al eliminar la nueva. La fase 3 queda pendiente. [Reproducción y prueba física](persistence.md). |
+| Q15 | Un único perfil privado sobrevivió al reinicio de FuseX. El primer arranque completó `SETUP`. El segundo devolvió `SHADOW VIEW ERR 2` al volver a abrir el fichero. El modelo del emulador no recupera la copia anterior al eliminar la nueva. La ejecución en FuseX terminó en la fase 2. [Reproducción y prueba física](persistence.md). |
 
 El detector XFS opcional ocupa 270 bytes de código y uno de estado.
 La inicialización reparte la lectura de la ROM en ocho ventanas. La mayor

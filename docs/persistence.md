@@ -34,8 +34,7 @@ On the Windows release `1.10.1-fusex-0.3` (stable ROM `1.5-540277fd`), boot
 the shadow, then reported `FAIL XFS Q15 / SHADOW VIEW ERR 2`. Its host-file
 XFS did not expose the previous contents on reopening that path. The Windows
 file engine returns success from `fs_chmod()` without saving another copy.
-The runner stops at the failed phase. Physical phase 3 still requires the
-two power cycles. [FuseX file engine](https://github.com/speccytools/fusex/blob/1.10.1-fusex-0.3/peripherals/fs/xfs_fs.c#L736-L744).
+The runner stops at the failed phase. [FuseX file engine](https://github.com/speccytools/fusex/blob/1.10.1-fusex-0.3/peripherals/fs/xfs_fs.c#L736-L744).
 
 ## Physical procedure
 
@@ -82,6 +81,10 @@ errno: zero = success, 2 = ENOENT, 3 = EIO, 255 = update not opened/no commit
 attempted. EIO is an observation only in these specified cases, never a generic
 “already persistent” result. Phase 3 must still verify the expected bytes.
 Other errors, malformed results and mismatched data fail the sequence.
+
+The cartridge run on 2026-11-27 recorded `0 / 0 / 0 / 3`. The final
+read-only phase verified `ABxyEF` after the update commit returned EIO and
+printed `PASS XFS Q15 3/3`. [Hardware record and TAP hash](status.md#q15-persistence-on-cartridge-2026-11-27).
 
 The legacy test model produces `3 / 3 / 0 / 3`; the overlay model produces
 `0 / 0 / 2 / 255`. These are model outcomes, not firmware IDs or runtime layer

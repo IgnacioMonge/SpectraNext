@@ -22,8 +22,7 @@
   loopback fixture. Repeated `fusex-test --next-boot`
   arguments restart the emulator with the same isolated XFS for multi-boot tests.
   The [backend implementation plan](docs/backend-implementation-plan.md)
-  records the ROMs used, FuseX results and the pending three-boot Q15
-  persistence test.
+  records the ROMs used, FuseX results and the physical Q15 observation.
 
 - Driver API 0.14.0 exposes separate archive/member and HTTP rate-limit engine
   results (`SPXENGINE_EARCHIVE`, `SPXENGINE_ERATELIMIT`). Callers can still
@@ -129,7 +128,9 @@
   markers reject partial reruns; simulated legacy/overlay verdict tests and a
   standalone target build prepare renewed 1.1 acceptance. Production commit
   policy stays unchanged because the pinned Z80 metadata API omits storage
-  layer identity. Physical and USB acceptance remain pending. (`docs/persistence.md`)
+  layer identity. The [physical Q15 run](docs/status.md#q15-persistence-on-cartridge-2026-11-27)
+  passed with `0 / 0 / 0 / 3`, including exact update data after a commit
+  returned EIO. USB storage requires a separate acceptance.
 - Optional `spxwifi` management module (driver API 0.11.0): scan, caller-owned
   SSID/BSSID/RSSI results, join requests and disconnect. Legacy SSID-only ROMs
   leave zero metadata and ignore the BSSID hint; the module needs no version
@@ -215,7 +216,7 @@
 - Stable OTA `1.5-540277fd` is the binary reference for the 36 driver checks.
   The beta `1.6-5fa04408` changes how UNLINK, MKDIR, RMDIR and RENAME
   select their mount. Installer manifests and hardware-report validation
-  recognize the verified stable build ID. Physical Q15 persistence is pending.
+  recognize the verified stable build ID.
 - The ESP32-C3 in `1.4-32d4e8c5`
   retries once before it reports a lost or failed association, so size join
   timeouts for two attempts and treat a failing socket call as the loss signal

@@ -482,11 +482,12 @@ directory operations, seek, rename, atomic replacement, and persistence; and
 the generic installer. Consult [status.md](docs/status.md) before designing a
 new proof.
 
-Firmware 1.1 changes XFS overwrite behavior. The new
-[`persistence-proof.tap` Q15 procedure](docs/persistence.md) prepares a fresh
-three-boot acceptance with isolated files and immutable phase markers.
-`make persistence-proof` in `driver/` builds it and runs its host verdict tests;
-physical acceptance and a bound storage-layer query remain pending.
+Firmware 1.1 changes XFS overwrite behavior. The three-boot Q15 proof uses
+isolated files and immutable phase markers. Run `make persistence-proof` in
+`driver/` to build the TAP and test its verdicts. The physical cartridge
+reported `PASS XFS Q15 3/3` with observations `0 / 0 / 0 / 3`. Automatic
+layer selection still requires a verified way to identify the storage layer.
+[Procedure](docs/persistence.md) · [Hardware record](docs/status.md#q15-persistence-on-cartridge-2026-11-27).
 
 For ordinary hardware delivery, use Wi-Fi pull:
 
