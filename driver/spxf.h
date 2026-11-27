@@ -101,12 +101,16 @@ int16_t spxf_rename(const char *source, const char *destination) SPXN_CALLEE;
    Carry remains an error: EIO alone does not prove existing durability. */
 int16_t spxf_commit(const char *path) SPXN_FASTCALL;
 
-/* Write buf to temp, close, commit, then RENAME temp over target.
+/* Write buf to temp, close, commit, verify, then RENAME temp over target.
+   Success requires reopening target with the exact supplied length and bytes.
+   A mismatching visible entry is unlinked once only after a successful rename
+   and a confirmed absent temp. The newly visible target is verified again.
    Target is never truncated. OLD stays until NEW is durable. temp must be
    a distinct caller-owned path on the current slot. Both paths are validated
    before the initial best-effort UNLINK of temp. OPEN $0302 reports any
-   error preparing the temporary. On rename failure the committed temp is left
-   for retry. Does not linearize a power cut inside the ROM RENAME call. */
+   error preparing the temporary. A failed rename leaves the committed temp
+   for retry. A failure after rename can leave NEW published. Power loss
+   inside a firmware mutation is outside this guarantee. */
 int16_t spxf_replace_atomic(const char *target, const char *temp,
                             const void *buf, uint16_t len) SPXN_CALLEE;
 

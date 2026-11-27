@@ -21,7 +21,9 @@ defc ROM_OPENDIR    = $3EAE
 defc ROM_OPEN       = $3EB1
 defc ROM_UNLINK     = $3EB4
 defc ROM_CHMOD      = $3EC6
+defc ROM_READ       = $3EC9
 defc ROM_WRITE      = $3ECC
+defc ROM_LSEEK      = $3ECF
 defc ROM_VCLOSE     = $3ED2
 defc ROM_CLOSEDIR   = $3EDB
 defc ROM_RENAME     = $3EE4
@@ -35,6 +37,10 @@ defc STAGE_WRITE  = 3
 defc STAGE_VCLOSE = 4
 defc STAGE_CHMOD  = 5
 defc STAGE_RENAME = 6
+defc STAGE_VERIFY_TEMP = 7
+defc STAGE_VERIFY_TARGET = 8
+defc STAGE_UNSHADOW = 9
+defc READ_CHUNK = 64
 
 ; Proof TAP only. Production builds leave this 0 so the helper stays
 ; inside the atomic CODE/BSS gate.
@@ -73,6 +79,20 @@ ENDIF
     ex de,hl
     call replace_path_valid
     jr z,replace_einval
+    inc hl
+    ld a,(hl)
+    dec hl
+    cp ':'
+    jr nz,replace_same_path
+    inc hl
+    inc hl                      ; compare the actual names, including aliases with N:
+    call replace_path_valid
+    jr z,replace_einval
+    inc hl
+    ld a,(hl)
+    dec hl
+    cp ':'                      ; stripping the slot must not expose a second prefix
+    jr z,replace_einval
 replace_same_path:
     ld a,(de)
     cp (hl)
@@ -94,6 +114,34 @@ replace_paths_differ:
     jr z,replace_einval
 
 replace_args_valid:
+    ld l,(ix+6)
+    ld h,(ix+7)
+    inc hl
+    ld a,(hl)
+    cp ':'
+    jr nz,replace_save_payload
+    ; RENAME resolves its destination on the source mount. Both the rename
+    ; and all later opens/unlinks must address the caller's current slot.
+    ld hl,replace_current_slot
+    call _spxn_rom_hlcall
+    ld l,(ix+6)
+    ld h,(ix+7)
+    cp (hl)
+    jp nz,replace_einval
+    inc hl
+    inc hl
+    ld (ix+6),l
+    ld (ix+7),h
+replace_save_payload:
+    ld l,(ix+8)
+    ld h,(ix+9)
+    push hl                     ; ix-3: immutable payload address
+    ld l,(ix+10)
+    ld h,(ix+11)
+    push hl                     ; ix-5: immutable payload length
+    ld hl,-READ_CHUNK
+    add hl,sp
+    ld sp,hl                    ; ix-5-READ_CHUNK: verification buffer
 IFDEF SPXF_MOUNT_PROFILE_1_6
     ld a,(_spxf_mount_profile_ready)
     or a
@@ -157,17 +205,17 @@ IF SPXF_ATOMIC_PROOF
 ENDIF
     ld hl,ROM_WRITE
     call _spxn_rom_ixcall
-    jr c,replace_write_erom
+    jp c,replace_write_erom
 
     ld bc,(_spxn_regs+1)
     ld a,b
     or c
-    jr z,replace_write_eproto
+    jp z,replace_write_eproto
     ld l,(ix+10)
     ld h,(ix+11)
     or a
     sbc hl,bc
-    jr c,replace_write_eproto
+    jp c,replace_write_eproto
     ld (ix+10),l
     ld (ix+11),h
     ld l,(ix+8)
@@ -186,7 +234,7 @@ IF SPXF_ATOMIC_PROOF
 ENDIF
     ld hl,ROM_VCLOSE
     call _spxn_rom_hlcall
-    jr c,replace_discard_erom
+    jp c,replace_discard_erom
 
     call replace_set_temp
     ld hl,COMMIT
@@ -197,7 +245,17 @@ IF SPXF_ATOMIC_PROOF
 ENDIF
     ld hl,ROM_CHMOD
     call _spxn_rom_ixcall
-    jr c,replace_discard_erom
+    jp c,replace_discard_erom
+
+IF SPXF_ATOMIC_PROOF
+    ld a,STAGE_VERIFY_TEMP
+    call replace_mark
+ENDIF
+    call replace_set_temp
+    call replace_verify
+    ld a,l
+    or a
+    jp nz,replace_checked_return ; preserve OLD and the committed temp
 
     call replace_set_temp
     ld l,(ix+4)
@@ -209,7 +267,45 @@ IF SPXF_ATOMIC_PROOF
 ENDIF
     ld hl,ROM_RENAME
     call _spxn_rom_ixcall
-    sbc hl,hl                   ; 0 or -1; failed rename keeps committed temp
+    jp c,replace_erom           ; failed rename keeps committed temp
+IF SPXF_ATOMIC_PROOF
+    ld a,STAGE_VERIFY_TARGET
+    call replace_mark
+ENDIF
+    call replace_verify_target
+    ld a,l
+    cp 1
+    jp nz,replace_return        ; exact match or I/O failure: never unlink
+
+    ; A verified, committed temp was renamed in its own layer. Before
+    ; peeling a mismatched destination, require translated OPEN/ENOENT for
+    ; the source. A surviving temp or an ambiguous error leaves both alone.
+    call replace_set_temp
+    call replace_open_read
+    jr c,replace_check_absent
+    call replace_close_fd
+    jp c,replace_erom
+    jr replace_eproto
+replace_check_absent:
+    cp $02
+    jp nz,replace_erom
+    call _spxn_rom_error_clear
+IF SPXF_ATOMIC_PROOF
+    ld a,STAGE_UNSHADOW
+    call replace_mark
+ENDIF
+    ; On old ROMs the preceding OPEN already primed the same mount.
+    call replace_set_target
+    ld hl,ROM_UNLINK
+    call _spxn_rom_ixcall
+    jp c,replace_erom
+    call replace_verify_target ; one peel only, even on another mismatch
+replace_checked_return:
+    ld a,l
+    cp 1
+    jr nz,replace_return
+replace_eproto:
+    ld hl,-7
     jr replace_return
 
 replace_write_erom:
@@ -265,6 +361,156 @@ replace_set_temp:
     ld h,(ix+7)
     ld (_spxn_regs+5),hl
     ret
+
+; Executed in Spectrum RAM through HLCALL while the cart sysvars are paged in.
+replace_current_slot:
+    ld a,($3F6F)
+    add a,'0'
+    or a
+    ret
+
+replace_set_target:
+    ld l,(ix+4)
+    ld h,(ix+5)
+    ld (_spxn_regs+5),hl
+    ret
+
+replace_verify_target:
+    call replace_set_target
+; Return 0 for exact, +1 for a confirmed length/byte mismatch, negative
+; for an uncertain result. In particular a READ or VCLOSE error never
+; authorizes removal of a destination.
+replace_verify:
+    call replace_open_read
+    jp c,replace_verify_open_error
+    ld (ix-1),a
+    ld bc,2                     ; SEEK_END, signed 32-bit offset zero
+    call replace_seek_zero
+    jp c,replace_verify_io
+    ld hl,(_spxn_regs+3)
+    ld a,h
+    or l
+    jp nz,replace_verify_different
+    ld hl,(_spxn_regs+5)
+    ld e,(ix-5)
+    ld d,(ix-4)
+    sbc hl,de                   ; OR above cleared carry
+    jp nz,replace_verify_different
+    ld a,d
+    or e
+    jp z,replace_verify_equal
+    ld (ix+10),e
+    ld (ix+11),d
+    ld l,(ix-3)
+    ld h,(ix-2)
+    ld (ix+8),l
+    ld (ix+9),h
+    ld bc,0                     ; SEEK_SET
+    call replace_seek_zero
+    jr c,replace_verify_io
+replace_read_loop:
+    ld c,(ix+10)
+    ld a,(ix+11)
+    or a
+    jr nz,replace_full_chunk
+    ld a,c
+    or a
+    jr z,replace_verify_equal
+    cp READ_CHUNK
+    jr c,replace_read_chunk
+replace_full_chunk:
+    ld c,READ_CHUNK
+replace_read_chunk:
+    ld b,0
+    ld (_spxn_regs+1),bc
+    push ix
+    pop hl
+    ld de,-5-READ_CHUNK
+    add hl,de
+    ld (_spxn_regs+3),hl
+    push hl
+    push bc
+    ld a,(ix-1)
+    ld (_spxn_regs),a
+    ld hl,ROM_READ
+    call _spxn_rom_hlcall
+    pop de                      ; requested
+    pop bc                      ; buffer
+    jr c,replace_verify_io
+    ld hl,(_spxn_regs+1)
+    ld a,h
+    or l
+    jr z,replace_verify_count
+    ex de,hl
+    sbc hl,de
+    jr c,replace_verify_count
+    ld l,(ix+10)
+    ld h,(ix+11)
+    sbc hl,de
+    ld (ix+10),l
+    ld (ix+11),h
+    ld l,(ix+8)
+    ld h,(ix+9)
+replace_compare_byte:
+    ld a,(bc)
+    cp (hl)
+    jr nz,replace_verify_different
+    inc bc
+    inc hl
+    dec e                       ; 1..READ_CHUNK bytes
+    jr nz,replace_compare_byte
+    ld (ix+8),l
+    ld (ix+9),h
+    jr replace_read_loop
+
+replace_verify_io:
+    ld a,(_spxn_rom_last_error)
+    push af
+    ld a,(ix-1)
+    call replace_close_fd
+    pop af
+    ld (_spxn_rom_last_error),a
+replace_verify_open_error:
+    ld hl,-1
+    ret
+replace_verify_count:
+    ld hl,-7
+    jr replace_verify_close
+replace_verify_different:
+    ld hl,1
+    jr replace_verify_close
+replace_verify_equal:
+    ld hl,0
+replace_verify_close:
+    push hl
+    ld a,(ix-1)
+    call replace_close_fd
+    pop hl
+    ret nc
+    jr replace_verify_open_error
+
+replace_close_fd:
+    ld (_spxn_regs),a
+    ld hl,ROM_VCLOSE
+    jp _spxn_rom_hlcall
+
+replace_open_read:
+    ld hl,0
+    ld (_spxn_regs+1),hl
+    inc hl                      ; O_RDONLY
+    ld (_spxn_regs+3),hl
+    ld hl,ROM_OPEN
+    jp _spxn_rom_ixcall
+
+replace_seek_zero:
+    ld a,(ix-1)
+    ld (_spxn_regs),a
+    ld (_spxn_regs+1),bc
+    ld hl,0
+    ld (_spxn_regs+3),hl
+    ld (_spxn_regs+5),hl
+    ld hl,ROM_LSEEK
+    jp _spxn_rom_ixcall
 
 ; NZ = nonempty, <=255 bytes, no trailing ASCII space; preserve HL and DE.
 replace_path_valid:

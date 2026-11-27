@@ -24,6 +24,7 @@ EROM = 0xFFFF
 TARGET = "/TARGET.CFG"
 TEMP = "/TARGET.TMP"
 PAYLOAD = b"NEW!"
+VERIFY = ["OPEN", "LSEEK", "LSEEK", "READ", "VCLOSE"]
 
 
 class GateError(SystemExit):
@@ -169,7 +170,10 @@ def assert_success_geometry(result, symbols, write_counts):
     expected = (
         ["UNLINK", "OPEN"]
         + ["WRITE"] * len(write_counts)
-        + ["VCLOSE", "CHMOD", "RENAME"]
+        + ["VCLOSE", "CHMOD"]
+        + VERIFY
+        + ["RENAME"]
+        + VERIFY
     )
     check(names(result) == expected, f"wrong success trace: {result.trace()}")
     unlink, opened = body(result)[:2]
@@ -264,12 +268,18 @@ def check_invalid_arguments(image, symbols):
         {"buf": 0, "length": 1},
         {"length": 0x8000},
         {"target": symbols["atomic_prefixed"]},
+        {"temp": symbols["atomic_prefixed"]},
+        {"temp": symbols["atomic_foreign_temp"]},
+        {"temp": symbols["atomic_nested_temp"]},
     )
     cases += tuple(
         {argument: symbols[name]}
         for argument in ("target", "temp")
         for name in (
-            "atomic_empty", "atomic_space", "atomic_trailing_space", "atomic_overlong"
+            "atomic_empty",
+            "atomic_space",
+            "atomic_trailing_space",
+            "atomic_overlong",
         )
     )
     for case in cases:
@@ -330,7 +340,10 @@ def check_stage_failures(image, symbols):
         ("write", ["UNLINK", "OPEN", "WRITE", "VCLOSE", "UNLINK"]),
         ("close", ["UNLINK", "OPEN", "WRITE", "VCLOSE", "UNLINK"]),
         ("chmod", ["UNLINK", "OPEN", "WRITE", "VCLOSE", "CHMOD", "UNLINK"]),
-        ("rename", ["UNLINK", "OPEN", "WRITE", "VCLOSE", "CHMOD", "RENAME"]),
+        (
+            "rename",
+            ["UNLINK", "OPEN", "WRITE", "VCLOSE", "CHMOD"] + VERIFY + ["RENAME"],
+        ),
     )
     for fault, expected in cases:
         result, rc = execute(image, symbols, faults={fault: 1})
@@ -352,6 +365,86 @@ def check_stage_failures(image, symbols):
             check(temporary is None, f"{fault} failure retained temporary")
 
 
+def check_overlay(image, symbols):
+    def run(old, faults=None, **kwargs):
+        files = [
+            MockFile(TARGET, 0, old, committed=False),
+            MockFile(TARGET, 0, b"previous flash"),
+        ]
+        return execute(
+            image,
+            symbols,
+            files=files,
+            faults={"overlay_rename": 1, **(faults or {})},
+            **kwargs,
+        )
+
+    for old in (b"LOCAL", b"OLD!", b"", PAYLOAD):
+        result, rc = run(old, temp=symbols["atomic_prefix_temp"])
+        check(rc == 0 and rom_error(result, symbols) == 0, result.trace())
+        check(
+            result.file(TARGET).data == PAYLOAD and result.file(TEMP) is None,
+            "reopen did not see NEW immediately",
+        )
+        unlinks = [c.path for c in result.named("UNLINK")]
+        check(unlinks == ([TEMP] if old == PAYLOAD else [TEMP, TARGET]), result.trace())
+
+    for fault in (
+        {"corrupt": 1},
+        {"seek": 1},
+        {"close": 2},
+        {"rename": 1},
+        {"open": 3},
+        {"open": 4},  # uncertain whether the source disappeared
+        {"read": 2},
+        {"close": 3},
+        {"unlink": 2},
+    ):
+        result, rc = run(b"OLD!", fault)
+        check(rc != 0 and result.file(TARGET).data == b"OLD!", result.trace())
+        check(
+            all(c.path != TARGET or c.failed for c in result.named("UNLINK")),
+            "ambiguous error removed the visible target",
+        )
+        if fault == {"corrupt": 1}:
+            check(rc == EPROTO and not result.named("RENAME"), result.trace())
+
+    result, rc = run(
+        b"LOCAL", {"read": 2}
+    )  # length mismatch, then failed read after peel
+    check(rc == EROM and result.file(TARGET).data == PAYLOAD, result.trace())
+    check([c.path for c in result.named("UNLINK")] == [TEMP, TARGET], result.trace())
+    result, rc = run(b"OLD", buf=0, length=0)
+    check(rc == 0 and result.file(TARGET).data == b"", result.trace())
+    # Same length, different byte after two full chunks.
+    payload = b"/" + b"A" * 190
+    result, rc = run(
+        payload[:-1] + b"B", buf=symbols["atomic_long_target"], length=len(payload)
+    )
+    check(rc == 0 and result.file(TARGET).data == payload, result.trace())
+    check(all(0 < c.bc <= 64 for c in result.named("READ")), "unbounded read")
+
+    for leftover in (TARGET, TEMP):
+        # Leave a second visible entry at the target, or a lower temp that
+        # reappears after rename. Neither case permits a second peel.
+        files = [MockFile(TARGET, 0, b"LOCAL", committed=False)]
+        if leftover == TEMP:
+            files.extend(
+                [
+                    MockFile(TEMP, 0, b"old", committed=False),
+                    MockFile(TEMP, 0, b"scratch", committed=False),
+                ]
+            )
+        files.append(MockFile(leftover, 0, b"lower", committed=False))
+        result, rc = execute(image, symbols, files=files, faults={"overlay_rename": 1})
+        check(rc == EPROTO and result.file(leftover).data == b"lower", result.trace())
+        unlinks = [c.path for c in result.named("UNLINK")]
+        check(
+            unlinks == ([TEMP, TARGET] if leftover == TARGET else [TEMP]),
+            result.trace(),
+        )
+
+
 def main():
     image, symbols = build_candidate()
     check_success(image, symbols)
@@ -360,6 +453,7 @@ def main():
     check_count_failures(image, symbols)
     check_stage_failures(image, symbols)
     check_error_attribution(image, symbols)
+    check_overlay(image, symbols)
     print("atomic replace Z80 harness: PASS")
     return 0
 

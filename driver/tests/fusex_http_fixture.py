@@ -1,7 +1,12 @@
-"""Loopback HTTP fixtures for the XFS mount and async latency proof TAPs."""
+"""HTTP fixtures for the XFS mount and async latency proof TAPs."""
 
+from argparse import ArgumentParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from ipaddress import IPv4Address
+from pathlib import Path
 from time import sleep
+
+PORT = 18765
 
 
 class ProofHandler(BaseHTTPRequestHandler):
@@ -29,6 +34,21 @@ class ProofHandler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    with ThreadingHTTPServer(("127.0.0.1", 18765), ProofHandler) as server:
-        print("FuseX proof fixtures on http://127.0.0.1:18765/", flush=True)
-        server.serve_forever()
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("--bind", type=IPv4Address, default="127.0.0.1")
+    parser.add_argument(
+        "--write-header", type=Path, help="write the TAP endpoint and exit"
+    )
+    args = parser.parse_args()
+    endpoint = f"{args.bind}:{PORT}"
+    if args.write_header:
+        header = f'#define SPX_PROOF_HTTP_HOST "{endpoint}"\n'
+        if (
+            not args.write_header.exists()
+            or args.write_header.read_text(encoding="ascii") != header
+        ):
+            args.write_header.write_text(header, encoding="ascii")
+    else:
+        with ThreadingHTTPServer((str(args.bind), PORT), ProofHandler) as server:
+            print(f"Proof fixtures on http://{endpoint}/", flush=True)
+            server.serve_forever()

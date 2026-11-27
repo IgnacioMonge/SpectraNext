@@ -7,6 +7,7 @@
 #include "spxf.h"
 #include "spxn_rom.h"
 #ifdef SPXENGINE_ASYNC_LATENCY
+#include "proof_http.h"
 #include "spxmount.h"
 #endif
 
@@ -104,12 +105,10 @@ int main(void)
 }
 #else
 
-/* Opt-in emulator diagnostic. One HTTP engine request, with the host serving
-   /delayed.json after a one-second delay. Never deploy this loopback mount as
-   a hardware test. Mount slot 3 is owned by this standalone proof. */
+/* The host serves /delayed.json after one second. This proof owns slot 3. */
 static const char empty[] = "";
 static const struct spxmount_spec remote = {
-    "http", "127.0.0.1:18765", "/", empty, empty
+    "http", SPX_PROOF_HTTP_HOST, "/", empty, empty
 };
 
 /* Atomic low-16-bit FRAMES snapshot without DI. The ten-second proof budget

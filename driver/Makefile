@@ -66,6 +66,8 @@ ORG      := 32768
 COLLECTOR ?= $(shell $(PYTHON) ../tools/dev.py ip)
 PROOF_LISTEN_PORT ?= 2000
 PROOF_NET_HEADER := $(BUILD)/proof_net.h
+PROOF_HTTP_IP ?= 127.0.0.1
+PROOF_HTTP_HEADER := $(BUILD)/proof_http.h
 
 # Network proof targets generate this header lazily. That validates and freezes
 # one collector value without making offline `make check` discover an address.
@@ -173,11 +175,14 @@ ENGINE_PROOF_CORE := $(ENGINE_ASYNC_SRCS) spxengine_async_rom.asm spxf.c engine_
 $(BUILD)/engine-async-proof.tap: $(call driver_inputs,$(ENGINE_PROOF_CORE) $(ENGINE_ASYNC_HEADERS) spxf.h) | $(BUILD)
 	$(CC) $(CFLAGS) -pragma-define:CRT_ENABLE_EIDI=0x03 $(filter %.c %.asm,$(filter-out lib/%,$^)) -o $(BUILD)/engine-async-proof -create-app
 
-$(BUILD)/engine-async-latency-proof.tap: $(call driver_inputs,$(ENGINE_PROOF_CORE) spxmount.c spxmount_rom.asm $(ENGINE_ASYNC_HEADERS) spxf.h spxmount.h spxmount_rom.h) | $(BUILD)
-	$(CC) $(CFLAGS) -DSPXENGINE_ASYNC_LATENCY -pragma-define:CRT_ENABLE_EIDI=0x03 $(filter %.c %.asm,$(filter-out lib/%,$^)) -o $(BUILD)/engine-async-latency-proof -create-app
+$(PROOF_HTTP_HEADER): FORCE tests/fusex_http_fixture.py | $(BUILD)
+	@$(PYTHON) tests/fusex_http_fixture.py --bind "$(PROOF_HTTP_IP)" --write-header "$@"
 
-$(BUILD)/mount-slot-proof.tap: $(call driver_inputs,spxf.c spxf_replace.asm spxf_mount_profile.asm spxmount.c mount_slot_proof/main.c spxn_rom.asm spxmount_rom.asm console.asm spxf.h spxmount.h spxn.h spxn_rom.h) | $(BUILD)
-	$(CC) $(CFLAGS) $(MOUNT_PROFILE_DEFINE) -Ca$(MOUNT_PROFILE_DEFINE) \
+$(BUILD)/engine-async-latency-proof.tap: $(call driver_inputs,$(ENGINE_PROOF_CORE) spxmount.c spxmount_rom.asm $(ENGINE_ASYNC_HEADERS) spxf.h spxmount.h spxmount_rom.h) $(PROOF_HTTP_HEADER) | $(BUILD)
+	$(CC) $(PROOF_CFLAGS) -DSPXENGINE_ASYNC_LATENCY -pragma-define:CRT_ENABLE_EIDI=0x03 $(filter %.c %.asm,$(filter-out lib/%,$^)) -o $(BUILD)/engine-async-latency-proof -create-app
+
+$(BUILD)/mount-slot-proof.tap: $(call driver_inputs,spxf.c spxf_replace.asm spxf_mount_profile.asm spxmount.c mount_slot_proof/main.c spxn_rom.asm spxmount_rom.asm console.asm spxf.h spxmount.h spxn.h spxn_rom.h) $(PROOF_HTTP_HEADER) | $(BUILD)
+	$(CC) $(PROOF_CFLAGS) $(MOUNT_PROFILE_DEFINE) -Ca$(MOUNT_PROFILE_DEFINE) \
 		-Dspxn_rom_ixcall=spxf_count_ixcall -Dspxn_rom_hlcall=spxf_count_hlcall $(filter %.c %.asm,$(filter-out lib/%,$^)) -o $(BUILD)/mount-slot-proof -create-app
 
 engine-async-check: $(BUILD)/test_spxengine_async.exe

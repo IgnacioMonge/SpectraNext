@@ -20,7 +20,8 @@ static const char source[] = "/q14-ar-tmp";
 static const char destination[] = "/q14-ar-dst";
 static const char control[] = "/q14-ar-ctl";
 static const char *const replace_stages[] = {
-    "STAGE", "UNLINK", "OPEN", "WRITE", "VCLOSE", "CHMOD", "RENAME"
+    "STAGE", "UNLINK", "OPEN", "WRITE", "VCLOSE", "CHMOD", "RENAME",
+    "VERIFY TEMP", "VERIFY TARGET", "UNSHADOW"
 };
 #else
 #define PROOF_TITLE "SPX RENAME Q13"
@@ -374,9 +375,8 @@ static uint8_t replace_existing(void)
 #ifdef SPXF_ATOMIC_PROOF
         {
             uint8_t stage = spxf_replace_last_stage;
-            const char *label = (stage < 7u) ? replace_stages[stage]
-                                             : replace_stages[0];
-            printf("FAIL %s ROM %u\n", label, (unsigned)spxn_rom_error());
+            if (stage >= sizeof replace_stages / sizeof replace_stages[0]) stage = 0;
+            printf("FAIL %s ROM %u\n", replace_stages[stage], (unsigned)spxn_rom_error());
         }
 #else
         printf("FAIL RENAME ROM %u\n", (unsigned)spxn_rom_error());

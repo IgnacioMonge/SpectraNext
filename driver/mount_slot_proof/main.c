@@ -9,7 +9,8 @@
 #include "spxn_rom.h"
 
 #ifndef SPXF_SLOT_REMOTE_HOST
-#define SPXF_SLOT_REMOTE_HOST "127.0.0.1:18765"
+#include "proof_http.h"
+#define SPXF_SLOT_REMOTE_HOST SPX_PROOF_HTTP_HOST
 #endif
 #ifndef SPXF_SLOT_REMOTE_PATH
 #define SPXF_SLOT_REMOTE_PATH "/"
@@ -165,7 +166,8 @@ int main(void)
     }
     if (poison_remote()) {
         check(spxf_replace_atomic("/MTS_B", "/MTS_TMP", "ATOM", 4) == 0, "ATOMIC AFTER HTTP");
-        check(file_is("/MTS_B", "ATOM", 4), "ATOMIC LOCAL TARGET");
+        if (file_is("/MTS_B", "ATOM", 4)) say("OK /MTS_B READ 4 ATOM");
+        else check(0, "ATOMIC LOCAL TARGET");
     }
 done:
     cleanup();

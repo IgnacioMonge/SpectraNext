@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 
-MAX_CODE_DELTA = 372
+MAX_CODE_DELTA = 803  # includes exact temp/target readback and guarded unshadow
 
 
 def symbol(text, name):

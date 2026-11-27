@@ -287,8 +287,13 @@ the ROM, and `spxf_close_all()` for a clean exit.
 unit over the shared ROM trampoline. An atomic-only consumer links
 that file and `spxn_rom.asm`; it does not pull `spxf.c`, its handle state, or
 any unrelated public `spxf_*` function. The guarded `sdcc_iy` composition adds
-369 bytes CODE and 0 bytes BSS over the same empty ROM-bridge baseline.
-The ASM body is 358 bytes. Its executable `z88dk-ticks` harness asserts the
+803 bytes CODE and 0 bytes BSS over the same empty ROM-bridge baseline.
+It verifies the committed temp and the visible destination by length and
+contents with a 64-byte stack buffer. If the destination differs after
+successful rename, only an `OPEN` of the temp reporting `ENOENT` permits
+one destination unlink. Success then requires another exact readback.
+An I/O error during verification leaves the current view in place.
+Its executable `z88dk-ticks` harness asserts the
 order, paths and A/BC/DE/HL geometry through the real ROM bridge, because a shim
 that passes the buffer in DE to `WRITE` compiles and looks right.
 

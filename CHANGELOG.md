@@ -19,10 +19,16 @@
 - `backend-proof`, `engine-async-proof` and `mount-slot-proof` exercise
   the backend through cart stdout in FuseX. `engine-async-latency-proof`
   measures foreground progress during a delayed HTTP request to the included
-  loopback fixture. Repeated `fusex-test --next-boot`
+  HTTP fixture. The latency and mount-slot TAPs accept `PROOF_HTTP_IP` for
+  cartridge runs. Start the fixture on that address with `--bind`. The
+  default for FuseX is loopback. Repeated `fusex-test --next-boot`
   arguments restart the emulator with the same isolated XFS for multi-boot tests.
   The [backend implementation plan](docs/backend-implementation-plan.md)
   records the ROMs used, FuseX results and the physical Q15 observation.
+  The cartridge passed both async engine TAPs and the corrected mount-slot
+  TAP. Reopening the local destination immediately after atomic replacement
+  returned all four bytes of `ATOM`.
+  [Cartridge measurements and verdicts](docs/status.md#async-engine-and-xfs-mount-slots-on-cartridge-2026-11-28).
 
 - Driver API 0.14.0 exposes separate archive/member and HTTP rate-limit engine
   results (`SPXENGINE_EARCHIVE`, `SPXENGINE_ERATELIMIT`). Callers can still
@@ -296,15 +302,19 @@
 
 ### Fixed
 
+- Native atomic replacement now verifies the committed temporary and the
+  reopened destination. When an older XFS entry hides the renamed file, the
+  driver confirms the temp is absent, removes one shadow and rechecks the
+  bytes. MOUNTS reports the immediate four-byte `ATOM` readback separately.
 - `spxload_pages()` checks the available SRAM span before loading. Oversized
   32-bit lengths can no longer wrap the end address and pass the check.
 - `spxn_rom_error()` after `spxf_replace_atomic()` names what failed. A
   successful replace used to leave the page-A byte of its best-effort `UNLINK`
   (on firmware 1.4, whenever the temp was absent), and the cleanup `VCLOSE` or
   `UNLINK` after a failed step could overwrite that step's errno. Now success
-  leaves 0 and a failure keeps the failing step's byte. The helper adds 369
-  bytes CODE and 0 bytes BSS over the empty bridge. Its worst cleanup path
-  uses 17 driver-owned stack bytes. The `z88dk-ticks` harness checks both cases.
+  leaves 0 and a failure keeps the failing step's byte. Including verified
+  publication, the helper adds 803 bytes CODE and 0 bytes BSS over the empty
+  bridge. The `z88dk-ticks` harness checks both cases.
 - `make` from Git Bash on Windows no longer leaves an empty `driver/NUL`
   file: the proof-header recipe, which already needs a POSIX shell, discards
   its output to `/dev/null`.

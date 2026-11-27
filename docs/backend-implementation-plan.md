@@ -7,7 +7,7 @@ es `1.5-540277fd` y la beta revisada es `1.6-5fa04408`.
 
 | Orden | Trabajo | Criterio de aceptación |
 | --- | --- | --- |
-| 1 | Corregir el guardado relativo, los rangos de carga a SRAM y las rutas nativas de VFS. | El arnés Z80 conserva el fichero anterior si falla `GETCWD`. El cargador acepta el último byte de la última página válida. Las entradas inválidas terminan antes de despachar a la ROM. El reemplazo atómico sigue dentro de 372 bytes de código y 0 de BSS incremental. |
+| 1 | Corregir el guardado relativo, los rangos de carga a SRAM y las rutas nativas de VFS. | El arnés Z80 conserva el fichero anterior si falla `GETCWD`. El cargador acepta el último byte de la última página válida. El reemplazo atómico comprueba el contenido visible y sigue enlazándose de forma independiente, con 803 bytes de código y 0 de BSS incremental. |
 | 2 | Traducir los errores ZIP y HTTP 429 y registrar las cuatro diferencias XFS en el comparador de firmware. | Un ZIP inválido y un límite HTTP dan diagnósticos distintos. Un firmware sin ZIP conserva el error de motor desconocido. Las cuatro comprobaciones de montaje dan el mismo resultado en 1.4 y 1.5 y cambian en la beta 1.6. |
 | 3 | Reducir las llamadas a ROM de `esx_freplace` para todos los firmwares soportados. | Un reemplazo selecciona el slot 0 una sola vez. Las entradas públicas independientes siguen seleccionándolo y el arnés comprueba creación, sobrescritura y fallos de cierre. |
 | 4 | Reconocer la identidad de 1.5 en el proceso de entrega y verificar la persistencia física. | Contrastar el identificador exacto en la OTA y en FuseX y probar el validador de manifests e informes. Para aceptar la persistencia, ejecutar Q15 en el cartucho con slot 0 local y sin almacenamiento USB. Registrar tres arranques, dos ciclos de alimentación, firmware y SHA-256 del TAP. [Procedimiento Q15](persistence.md). |
@@ -18,8 +18,8 @@ es `1.5-540277fd` y la beta revisada es `1.6-5fa04408`.
 
 Los pasos 1–3 están implementados en la API del driver `0.14.0`. El comparador
 da 0 diferencias entre las 36 comprobaciones de 1.4 y 1.5 y detecta las cuatro
-previstas en 1.6 beta. El reemplazo atómico aporta 369 bytes de código y
-0 de BSS. El peor caso de limpieza usa 17 bytes de pila del driver.
+previstas en 1.6 beta. En ese primer lote, el reemplazo atómico aportaba
+369 bytes de código y 0 de BSS. Su limpieza usaba hasta 17 bytes de pila.
 El adaptador completo crece 30 bytes de código, mantiene sus 20 bytes de
 estado y conserva idéntico el binario mínimo.
 
@@ -54,7 +54,13 @@ La inicialización reparte la lectura de la ROM en ocho ventanas. La mayor
 ocupó como máximo 4,2 ms a 3,5 MHz en el arnés Z80. El módulo asíncrono añade
 409 bytes al binario del consumidor de referencia. La consulta de una
 operación pendiente, después de inicializar, midió 0,32 ms en el arnés.
-El tiempo de respuesta del controlador físico queda por medir.
+En el cartucho, la prueba HTTP terminó en 54 fotogramas, con 53 consultas
+pendientes y un intervalo máximo de un fotograma entre consultas. El motor
+asíncrono pasó ambas pruebas. En la primera ejecución, MOUNTS volvió a leer
+`LOCAL` y LAYER confirmó que esa entrada ocultaba `ATOM`. Con el backend
+corregido, la reapertura inmediata de `/MTS_B` en el cartucho mostró
+`OK /MTS_B READ 4 ATOM` y la prueba terminó con `PASS XFS MOUNT SLOT`.
+[Resultados físicos y TAP](status.md#async-engine-and-xfs-mount-slots-on-cartridge-2026-11-28).
 
 Las pruebas de host cubren los errores de ZIP y HTTP 429 de la beta. El
 controlador de la distribución oficial de FuseX ejecutada todavía devuelve
@@ -86,3 +92,16 @@ directorio de pruebas y sustituir en esa copia `roms/spectranet.rom` por
 `build/firmware/1.6-5fa04408/z80/flash.bin`. Pasar el ejecutable de esa
 copia con `--exe` y esperar `SELF SELECT 1`, `NATIVE OPENDIR 0 CLOSEDIR 0`
 y el mismo veredicto final. En Windows se usa `tools\dev`.
+
+### Cargar las tres pruebas en el cartucho
+
+Obtén la IPv4 del PC con `tools/dev ip`. Compila con
+`make -C driver BUILD=build/cart-http PROOF_HTTP_IP=<IPv4> engine-async-proof engine-async-latency-proof mount-slot-proof`.
+Arranca `driver/tests/fusex_http_fixture.py --bind <IPv4>` con Python 3 y
+mantén el servidor en marcha durante las pruebas de latencia y montaje.
+El servidor responde en TCP 18765. La compilación predeterminada de FuseX
+usa `127.0.0.1`.
+
+Sirve los TAP de `driver/build/cart-http/` por TNFS en el slot 2 y
+selecciona `%fs 2` antes de cada carga. Las pruebas trabajan con el XFS
+local en el slot 0. Las dos últimas desmontan el slot 3 para usarlo con HTTP.

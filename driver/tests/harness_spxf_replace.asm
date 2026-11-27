@@ -84,6 +84,12 @@ atomic_empty:       defb 0
 atomic_space:       defm " ",0
 atomic_trailing_space: defm "/TARGET.CFG ",0
 atomic_prefixed:    defm "0:/TARGET.CFG",0
+PUBLIC atomic_prefix_temp
+PUBLIC atomic_foreign_temp
+PUBLIC atomic_nested_temp
+atomic_prefix_temp: defm "0:/TARGET.TMP",0
+atomic_foreign_temp: defm "3:/TARGET.TMP",0
+atomic_nested_temp: defm "0:3:/TARGET.TMP",0
 atomic_long_target: defm "/"
                     defs 254,'A'
                     defb 0

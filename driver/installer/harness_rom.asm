@@ -338,6 +338,12 @@ find_file_loop:
     cp (ix+24)
     jr nz,find_file_next
     call name_matches
+    jr nz,find_file_next
+    ld a,(rename_layer)
+    or a
+    jr z,find_file_hit
+    xor (ix+25)
+    and 2                         ; replace only the destination in the source's layer
     jr z,find_file_hit
 find_file_next:
     ld bc,FILE_STRIDE
@@ -1810,12 +1816,23 @@ do_rename:
     ld hl,(sv_hl)
     call find_file
     jp c,finish_pagea
+    ld a,(overlay_rename)
+    or a
+    jr z,do_rename_destination
+    ld a,(ix+25)
+    or $80                        ; enable layer filter, retaining committed bit
+    ld (rename_layer),a
+do_rename_destination:
     push ix
     pop hl
     ld (parent_slash),hl
     ld hl,(sv_de)
     ld (sv_path),hl
     call find_file
+    push af
+    xor a
+    ld (rename_layer),a
+    pop af
     jr c,do_rename_missing
     ld (ix+25),a
 do_rename_missing:
@@ -2020,6 +2037,8 @@ fault_closedir:defb 0
 fault_unlink:  defb 0
 fault_chmod:   defb 0
 fault_rename:  defb 0
+overlay_rename: defb 0
+rename_layer:   defb 0
 fault_short:   defb 0
 fault_sram:    defb 0
 fault_seek:    defb 0
@@ -2073,6 +2092,8 @@ defc harness_fault_closedir = fault_closedir
 defc harness_fault_unlink = fault_unlink
 defc harness_fault_chmod = fault_chmod
 defc harness_fault_rename = fault_rename
+PUBLIC harness_fault_overlay_rename
+defc harness_fault_overlay_rename = overlay_rename
 defc harness_fault_short = fault_short
 defc harness_fault_sram = fault_sram
 defc harness_page_fault = page_fault

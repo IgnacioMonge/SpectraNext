@@ -357,10 +357,12 @@ skip-recommit rule. [Version boundary and required cases](docs/firmware-1.1.md#s
   survive power-off. A flash-backed existing path is overwritten in place and
   must not receive a second commit.
 - `spxf_replace_atomic(target, temp, buf, len)` writes and closes a distinct
-  caller-owned temp, commits it, then renames it over the target. The old target
-  is not truncated first. A failed final rename deliberately leaves the
-  committed temp for retry. It does not promise atomicity across a power cut
-  inside the firmware's `RENAME` call.
+  caller-owned temp, commits it, verifies its contents and renames it over the
+  target. Success requires exact readback through the visible destination.
+  If an older XFS entry hides the replacement, the helper confirms the temp
+  is absent, removes the visible entry once and verifies the destination again.
+  A failed rename leaves the committed temp for retry. Power cuts inside a
+  firmware mutation are outside the tested guarantee.
 - `STAT` is disabled by default because the ROM call has no destination
   capacity and its variable-output bound is not proven. `SPXF_ENABLE_STAT` is
   reserved for the bounded canary documented in the storage canon.

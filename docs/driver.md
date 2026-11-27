@@ -158,12 +158,12 @@ standalone native atomic-replace unit: an atomic-only consumer links it with
 `spxn_rom.asm` without pulling `spxf.c`. An executable `z88dk-ticks` harness
 drives the real ROM bridge through argument, short-write and failure cases; a
 dedicated `sdcc_iy` map gate rejects every unrelated `spxf_*` symbol and new
-compiler-runtime pull. Its measured incremental cost is 369 bytes CODE and 0
-bytes BSS over the empty bridge baseline. The ASM body is 358 bytes and uses at
-most 17 additional driver-owned stack bytes beyond function entry, including
-the bridge's transient IXCALL pushes. `spxf_replace_atomic()` writes and commits
-a caller-owned temp, then renames it over the existing target so `OLD` is not
-truncated first. After validating both paths, it runs `OPENDIR` on the temp path, plus `CLOSEDIR`
+compiler-runtime pull. Its measured incremental cost is 803 bytes CODE and 0
+bytes BSS over the empty bridge baseline. The helper reserves a 64-byte read
+buffer on the stack. It verifies the committed temp against the caller's bytes,
+renames it and verifies the visible destination. A confirmed mismatch with
+an absent temp permits one unlink and a final verification. After validating
+both paths, it runs `OPENDIR` on the temp path, plus `CLOSEDIR`
 if that opened, so that the `UNLINK` after it acts on the right mount
 ([storage](storage.md#limits-and-rules)). That initial `UNLINK` is best effort: any carry
 counts as absent, because a failed `UNLINK` returns the caller's page-A number
