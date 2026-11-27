@@ -13,7 +13,7 @@
 ; With z88dk's sdcc_iy library IX is SDCC's frame pointer and IY is reserved.
 ; The ROM promises neither, and IXCALL also consumes IX, so preserve both.
 
-SECTION code_user
+INCLUDE "lib/spxn_rom/common.inc"
 
 PUBLIC _spxn_rom_hlcall
 PUBLIC _spxn_rom_ixcall
@@ -32,13 +32,6 @@ PUBLIC _spxn_rom_held
 ENDIF
 ENDIF
 
-EXTERN asm_z80_push_di
-EXTERN asm_z80_pop_ei
-
-defc HLCALL  = $3FFA
-defc IXCALL  = $3FFD
-defc CTRLREG = $033B
-
 ; uint8_t spxn_rom_hlcall(uint16_t addr) __z88dk_fastcall   ; HL = entry
 ; ASM callers also receive the ROM's AF unchanged; both bridges share this
 ; contract. L returns ROM F and H is zero. BC and DE remain clobbered.
@@ -51,187 +44,17 @@ defc CTRLREG = $033B
 ; at $0038. Blocking entries (ACCEPT, RECV, CONNECT) may spin while paged
 ; in; an enabled interrupt then fetches cart flash instead of the ROM ISR.
 ; Disable interrupts around the trampoline and restore the caller's IFF.
-_spxn_rom_hlcall:
-    call asm_z80_push_di
-    push iy
-    push ix
-IFDEF SPXN_ROM_HELD
-    ; Both paths return to store: HLCALL through PAGEOUT, the held path
-    ; directly with the cart still mapped. LD keeps the Z from OR A.
-    ld   de, store
-    push de
-    ld   a, (_spxn_rom_held)
-    or   a
-    ld   a, (_spxn_regs)
-    ld   bc, (_spxn_regs + 1)
-    ld   de, (_spxn_regs + 3)
-    jp   z, HLCALL
-    jp   (hl)
-ELSE
-    ld   a, (_spxn_regs)
-    ld   bc, (_spxn_regs + 1)
-    ld   de, (_spxn_regs + 3)
-    call HLCALL
-    jr   store
+IFNDEF SPXN_AGGREGATE
+defc SPXN_AGGREGATE=1
 ENDIF
-
-; uint8_t spxn_rom_ixcall(uint16_t addr) __z88dk_fastcall   ; HL = entry
-_spxn_rom_ixcall:
-    call asm_z80_push_di
-    push iy
-    push ix
-    push hl
-    pop  ix                 ; IX = entry point
-IFDEF SPXN_ROM_HELD
-    ld   de, store
-    push de
-    ld   a, (_spxn_rom_held)
-    or   a
-ENDIF
-    ld   a, (_spxn_regs)
-    ld   bc, (_spxn_regs + 1)
-    ld   de, (_spxn_regs + 3)
-    ld   hl, (_spxn_regs + 5)
-IFDEF SPXN_ROM_HELD
-    jp   z, IXCALL
-    jp   (ix)
-ELSE
-    call IXCALL
-ENDIF
-
-; Common tail: save what the ROM returned and report its flags. Nothing
-; between the ROM and the flag copy may disturb F, and LD does not.
-store:
-    ld   (_spxn_regs + 1), bc
-    ld   (_spxn_regs + 3), de
-    ld   (_spxn_regs + 5), hl
-    ld   (_spxn_regs), a
-    push af
-    pop  bc                 ; B=ROM A, C=ROM F
-    ; Saved indices are above the IFF word. Restore them while still DI:
-    ; pop_ei can admit IM1 immediately on return, and IM1 needs caller IY.
-    pop  ix
-    pop  iy
-    call asm_z80_pop_ei
-    push bc
-    pop  af                 ; ROM flags for the test below
-    jr   nc, no_rom_error
-    ld   (last_error), a
-no_rom_error:
-    ld   l, c               ; raw ROM F: ROM_CARRY bit 0, ROM_ZERO bit 6
-    ld   h, 0
-    ret
-
-; uint8_t spxn_rom_error(void)
-_spxn_rom_error:
-    ld   a, (last_error)
-    ld   l, a
-    ld   h, 0
-    ret
-
-; void spxn_rom_error_clear(void)
-; Clear immediately before a diagnostic ROM call when the caller needs to
-; distinguish that call's carry byte from an earlier failure.
-_spxn_rom_error_clear:
-    xor  a
-    ld   (last_error), a
-    ret
-
-; Internal seam helper: restore a captured diagnostic after cleanup.
-; void spxn_rom_error_set(uint8_t error) __z88dk_fastcall
-_spxn_rom_error_set:
-    ld   a, l
-    ld   (last_error), a
-    ret
-
-; CTRLREG readback primitive shared with the proof-only diagnostics.
-; Interrupts must already be disabled. Returns the two readbacks, masked to
-; bit 7, in L then H. The Spectranext path mirrors the fixed SDK detector and
-; leaves the final bit-7 write in place; restoring the original CTRLREG byte
-; on that path pages the cartridge in.
-;
-; That final write also clears bit 3, the cart's programmable-trap enable.
-; The ROM's virtual tape (%tapein) arms that trap on a 48K ROM address and
-; leaves it armed for the whole session, and the trap fires on the address
-; alone without checking paging. HLCALL pages cart flash over $0000-$3FFF, so
-; an M1 fetch at the armed address inside the cart's own ROM takes an NMI
-; whose return address does not match the one the trap handler expects, and
-; the Spectranet menu appears instead of the call returning. Whether the
-; collision happens depends only on where the firmware puts an instruction
-; boundary, so it moves between firmware builds: 0.8-f15fefb8 is safe and
-; 0.9-9b043466 is not. Detect gates every driver entry point, so clearing the
-; bit here disarms the trap before the first paged call and keeps it clear.
-spxn_ctrlreg_probe_locked:
-    ld   bc, CTRLREG
-    in   a, (c)
-    ld   d, a               ; original
-
-    and  $08                ; preserve only control bit 3
-    out  (c), a
-    in   a, (c)
-    and  $80
-    ld   e, a
-
-    ld   a, $80             ; fixed SDK's final Spectranext state, and
-                            ; bit 3 clear: see the trap note above
-    out  (c), a
-    in   a, (c)
-    and  $80
-    ld   h, a
-
-    ld   l, e
-    ld   a, e
-    or   a
-    jr   z, ctrlreg_restore
-    ld   a, h
-    or   a
-    ret  z                  ; inverted pair: keep final write, as the SDK does
-ctrlreg_restore:
-    ld   a, d
-    out  (c), a
-    ret
-
-; int16_t spxn_rom_detect(void)
-;
-; docs/cart.md: on Spectranext bit 7 of CTRLREG reads back inverted; on a
-; classic Spectranet it reads back as written; with no cartridge it does
-; neither. Preserve the caller's interrupt state around all CTRLREG writes.
-_spxn_rom_detect:
-    call asm_z80_push_di
-    call spxn_ctrlreg_probe_locked
-
-    ld   a, l
-    or   a
-    jr   z, detect_follows  ; first readback was 0
-    ld   a, h               ; first was 1: Spectranext if second is 0
-    or   a
-    jr   nz, detect_absent
-    ld   hl, 1
-    jr   detect_finish
-
-detect_follows:
-    ld   a, h               ; first 0, second 1: reads back as written
-    or   a
-    jr   z, detect_absent
-    ld   hl, 0
-    jr   detect_finish
-
-detect_absent:
-    ld   hl, -1
-detect_finish:
-    call asm_z80_pop_ei
-    ret
-
-SECTION bss_user
-
-_spxn_regs:
-    defs 7                  ; a, bc, de, hl
-IFDEF SPXN_ROM_HELD
-IFNDEF SPXN_ROM_HELD_EXTERNAL
-_spxn_rom_held:
-    defs 1
-ENDIF
-ENDIF
-_spxn_rom_last_error:
-last_error:
-    defs 1
+INCLUDE "lib/spxn_rom/hlcall.asm"
+INCLUDE "lib/spxn_rom/ixcall.asm"
+INCLUDE "lib/spxn_rom/store.asm"
+INCLUDE "lib/spxn_rom/error.asm"
+INCLUDE "lib/spxn_rom/error_clear.asm"
+INCLUDE "lib/spxn_rom/error_set.asm"
+INCLUDE "lib/spxn_rom/probe.asm"
+INCLUDE "lib/spxn_rom/detect.asm"
+INCLUDE "lib/spxn_rom/regs.asm"
+INCLUDE "lib/spxn_rom/held.asm"
+INCLUDE "lib/spxn_rom/last_error.asm"

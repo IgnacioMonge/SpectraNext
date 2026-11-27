@@ -98,7 +98,53 @@ Backend-selection defines use the consumer's own prefix and are passed to both
 `zcc` and the standalone assembler. SpectraNext does not prescribe or inherit
 product-specific macro names.
 
-Sources, by selection:
+### Selective linking with z88dk
+
+Build the native library from the platform checkout and add it after the
+consumer's sources at the final link. Keep the existing public headers.
+
+```sh
+make -C driver library
+zcc +zx -clib=sdcc_iy -Idriver main.c -Ldriver/build/lib -lspectranext -o app
+```
+
+z80asm extracts each referenced operation and its dependencies. For example,
+`spxf_select_slot()` uses HLCALL and the shared register/error storage.
+`spxtime_parse_sntp()` needs neither an idle hook nor a socket. A caller of
+`spxtime_sntp()` supplies `spxtime_idle()` as usual. A consumer linking
+`spxn_send_all()` supplies `spxn_send_idle()`. ROM detection works on its own.
+
+An existing compact `esx_*` seam can use a second archive. Pass the product's
+own layout definitions (the same ones passed to the direct assembler) and link
+`-lspectranext_xfs -lspectranext`. The native library needs no XFS layout.
+
+```sh
+# XFS_LAYOUT contains the consumer's space-separated NAME=value definitions.
+make -C "$SPXN_DIR" library xfs-library XFS_DEFINES="$XFS_LAYOUT"
+```
+
+For a custom profile, pass the same space-separated `SPX_DEFINES` when
+building the two archives. For example, `SPX_DEFINES=SPXN_ROM_HELD` enables
+the held bridge for matchmaking. Pass matching public defines when compiling
+the consumer. Use distinct `LIBDIR` values for concurrently built profiles.
+Feature flags and XFS layout are compiled into these archives.
+
+`make -C driver library-check` links each public entry in isolation and
+checks the resulting maps. It also checks the default BSS costs and the
+link-time rejection of conflicting channel-1 owners. The `backend-proof`
+TAP exercises both libraries together.
+
+Compile and link resident state once. When migrating TCP or native VFS,
+replace its aggregate and its stateful calls together so they share the
+same connection or handle table. Separately linked overlays must import
+their resident functions and shared state through the product's existing
+symbol bindings. Compiling the original aggregate sources for an established
+resident/overlay split is still supported. When staging these sources outside
+the driver tree, preserve their relative paths to the included `lib/` files
+and headers. Supplying a whole driver source or object on the final link line
+explicitly includes that entire unit.
+
+### Direct source composition
 
 | Selection | Adds | Drops |
 | --- | --- | --- |
@@ -843,7 +889,9 @@ authorization for that tree:
 
 1. Add one public product target that selects the valid Spectranext network and
    XFS composition. Internal backend variables may remain for compatibility.
-2. Link `spxn.c`, `spxresolve.c`, `spxn_stream.c`, and `spxn_rom.asm` from `SPXN_DIR`; drop
+2. Use the [selective libraries](#selective-linking-with-z88dk) for a new
+   integration. A direct-source build links `spxn.c`, `spxresolve.c`,
+   `spxn_stream.c`, and `spxn_rom.asm` from `SPXN_DIR`; drop
    `esp_at.c` and UART ASM for that target. A resident that never calls
    `spxn_accept()` may build `spxn.c` with `-DSPXN_OMIT_ACCEPT`; one that
    reads `spxn_status()` only on a cold path may build it with

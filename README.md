@@ -26,6 +26,11 @@ overlay rules. Hardware acceptance of firmware 1.1 and later remains pending.
 
 ## What the platform provides
 
+Build the [selective z88dk libraries](docs/driver.md#selective-linking-with-z88dk)
+with `make -C driver library`. Linking with `-lspectranext` includes each
+called operation and its dependencies. The compact XFS adapter has a separate
+`xfs-library` target for the consumer's memory layout.
+
 | Surface | Implementation | Purpose |
 | --- | --- | --- |
 | ROM bridge | `driver/spxn_rom.asm` | Jump-table dispatch, paging, register marshalling, carry/zero, and ROM error capture |

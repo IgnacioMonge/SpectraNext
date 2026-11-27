@@ -68,13 +68,11 @@ def build_driver(
     with tempfile.TemporaryDirectory(prefix="spxf-harness-") as raw:
         work = Path(raw)
         sources = SOURCES + ((ROOT / "tests/harness_mount_profile_ready.asm",) if profile else ())
-        for source in sources:
-            shutil.copy2(source, work / source.name)
         completed = subprocess.run(
             [assembler, "-b", "-m", "-s", f"-O{work}", "-oxfsdriver"]
             + [f"-D{value}" for value in defines]
             + (["-DSPXF_MOUNT_PROFILE_1_6"] if profile else [])
-            + [str(work / source.name) for source in sources],
+            + [str(source) for source in sources],
             cwd=work,
             capture_output=True,
             text=True,

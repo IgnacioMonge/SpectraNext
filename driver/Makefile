@@ -124,6 +124,8 @@ TEST_RAW := $(BUILD)/test_raw_proof.exe
 
 all: check
 
+include library.mk
+
 check: test adapter-check z80-check installer-check rom-dispatch-check engine-async-check mount-slot-check
 
 proof: check $(TAP)
@@ -150,8 +152,13 @@ persistence-check: $(TEST_PERSISTENCE)
 .PHONY: backend-proof
 backend-proof: $(BUILD)/backend-proof.tap
 
-$(BUILD)/backend-proof.tap: spxf.c spxf_replace.asm spxload.c spxengine.c backend_proof/main.c spxn_rom.asm adapters/xfs_compat.asm console.asm spxf.h spxload.h spxengine.h spxengine_internal.h spxn.h spxn_rom.h | $(BUILD)
-	$(CC) $(CFLAGS) $(XFS_ADAPTER_CFLAGS) $(filter %.c %.asm,$^) -o $(BUILD)/backend-proof -create-app
+ifneq ($(LIBDIR),$(BUILD)/lib-proof)
+$(BUILD)/lib-proof/spectranext_xfs.lib: $(xfs_members) $(wildcard lib/xfs_compat/*.inc) Makefile library.mk
+	$(MAKE) xfs-library LIBDIR=$(BUILD)/lib-proof SPX_DEFINES= XFS_DEFINES="$(patsubst -D%,%,$(XFS_ADAPTER_DEFS))"
+endif
+
+$(BUILD)/backend-proof.tap: backend_proof/main.c console.asm spxf.h spxload.h spxengine.h spxn.h spxn_rom.h $(LIBDIR)/spectranext.lib $(BUILD)/lib-proof/spectranext_xfs.lib
+	$(CC) $(CFLAGS) backend_proof/main.c console.asm -l$(BUILD)/lib-proof/spectranext_xfs.lib -l$(LIBDIR)/spectranext.lib -o $(BUILD)/backend-proof -create-app
 
 .PHONY: engine-async-proof engine-async-latency-proof engine-async-check mount-slot-proof mount-slot-check
 engine-async-proof: $(BUILD)/engine-async-proof.tap
@@ -163,22 +170,22 @@ ENGINE_ASYNC_HEADERS := spxengine.h spxengine_internal.h spxengine_async.h spxn.
 MOUNT_PROFILE_DEFINE := -DSPXF_MOUNT_PROFILE_1_6
 
 ENGINE_PROOF_CORE := $(ENGINE_ASYNC_SRCS) spxengine_async_rom.asm spxf.c engine_async_proof/main.c spxn_rom.asm console.asm
-$(BUILD)/engine-async-proof.tap: $(ENGINE_PROOF_CORE) $(ENGINE_ASYNC_HEADERS) spxf.h | $(BUILD)
-	$(CC) $(CFLAGS) -pragma-define:CRT_ENABLE_EIDI=0x03 $(filter %.c %.asm,$^) -o $(BUILD)/engine-async-proof -create-app
+$(BUILD)/engine-async-proof.tap: $(call driver_inputs,$(ENGINE_PROOF_CORE) $(ENGINE_ASYNC_HEADERS) spxf.h) | $(BUILD)
+	$(CC) $(CFLAGS) -pragma-define:CRT_ENABLE_EIDI=0x03 $(filter %.c %.asm,$(filter-out lib/%,$^)) -o $(BUILD)/engine-async-proof -create-app
 
-$(BUILD)/engine-async-latency-proof.tap: $(ENGINE_PROOF_CORE) spxmount.c spxmount_rom.asm $(ENGINE_ASYNC_HEADERS) spxf.h spxmount.h spxmount_rom.h | $(BUILD)
-	$(CC) $(CFLAGS) -DSPXENGINE_ASYNC_LATENCY -pragma-define:CRT_ENABLE_EIDI=0x03 $(filter %.c %.asm,$^) -o $(BUILD)/engine-async-latency-proof -create-app
+$(BUILD)/engine-async-latency-proof.tap: $(call driver_inputs,$(ENGINE_PROOF_CORE) spxmount.c spxmount_rom.asm $(ENGINE_ASYNC_HEADERS) spxf.h spxmount.h spxmount_rom.h) | $(BUILD)
+	$(CC) $(CFLAGS) -DSPXENGINE_ASYNC_LATENCY -pragma-define:CRT_ENABLE_EIDI=0x03 $(filter %.c %.asm,$(filter-out lib/%,$^)) -o $(BUILD)/engine-async-latency-proof -create-app
 
-$(BUILD)/mount-slot-proof.tap: spxf.c spxf_replace.asm spxf_mount_profile.asm spxmount.c mount_slot_proof/main.c spxn_rom.asm spxmount_rom.asm console.asm spxf.h spxmount.h spxn.h spxn_rom.h | $(BUILD)
+$(BUILD)/mount-slot-proof.tap: $(call driver_inputs,spxf.c spxf_replace.asm spxf_mount_profile.asm spxmount.c mount_slot_proof/main.c spxn_rom.asm spxmount_rom.asm console.asm spxf.h spxmount.h spxn.h spxn_rom.h) | $(BUILD)
 	$(CC) $(CFLAGS) $(MOUNT_PROFILE_DEFINE) -Ca$(MOUNT_PROFILE_DEFINE) \
-		-Dspxn_rom_ixcall=spxf_count_ixcall -Dspxn_rom_hlcall=spxf_count_hlcall $(filter %.c %.asm,$^) -o $(BUILD)/mount-slot-proof -create-app
+		-Dspxn_rom_ixcall=spxf_count_ixcall -Dspxn_rom_hlcall=spxf_count_hlcall $(filter %.c %.asm,$(filter-out lib/%,$^)) -o $(BUILD)/mount-slot-proof -create-app
 
 engine-async-check: $(BUILD)/test_spxengine_async.exe
 	@./$<
 	@$(PYTHON) tests/test_engine_async_rom.py
 
-$(BUILD)/test_spxengine_async.exe: $(ENGINE_ASYNC_SRCS) tests/test_spxengine_async.c tests/fake_rom.c $(ENGINE_ASYNC_HEADERS) tests/fake_rom.h | $(BUILD)
-	$(HOSTCC) $(HOSTFLAGS) $(filter %.c,$^) -o $@
+$(BUILD)/test_spxengine_async.exe: $(call driver_inputs,$(ENGINE_ASYNC_SRCS) tests/test_spxengine_async.c tests/fake_rom.c $(ENGINE_ASYNC_HEADERS) tests/fake_rom.h) | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) $(filter %.c,$(filter-out lib/%,$^)) -o $@
 
 mount-slot-check: $(BUILD)/test_mount_slots_default.exe $(BUILD)/test_mount_slots_profile.exe
 	@./$(BUILD)/test_mount_slots_default.exe
@@ -186,8 +193,8 @@ mount-slot-check: $(BUILD)/test_mount_slots_default.exe $(BUILD)/test_mount_slot
 	@$(PYTHON) tests/test_mount_profile.py
 	@$(PYTHON) tests/test_mount_profile_mutations.py
 
-$(BUILD)/test_mount_slots_default.exe $(BUILD)/test_mount_slots_profile.exe: spxf.c tests/test_spxf_mount_slots.c spxf.h spxn.h spxn_rom.h | $(BUILD)
-	$(HOSTCC) $(HOSTFLAGS) $(if $(findstring _profile,$@),$(MOUNT_PROFILE_DEFINE)) $(filter %.c,$^) -o $@
+$(BUILD)/test_mount_slots_default.exe $(BUILD)/test_mount_slots_profile.exe: $(call driver_inputs,spxf.c tests/test_spxf_mount_slots.c spxf.h spxn.h spxn_rom.h) | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) $(if $(findstring _profile,$@),$(MOUNT_PROFILE_DEFINE)) $(filter %.c,$(filter-out lib/%,$^)) -o $@
 
 .PHONY: raw-proof raw-check
 raw-proof: raw-check $(RAW_TAP)
@@ -208,14 +215,14 @@ $(BUILD)/test_icmp_packet.exe: tests/test_icmp_packet.c icmp_proof/icmp_packet.h
 $(BUILD)/test_icmp_proof.exe: tests/test_icmp_proof.c icmp_proof/main.c icmp_proof/icmp_packet.h spxn_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) -I. tests/test_icmp_proof.c -o $@
 
-$(BUILD)/icmp-proof.tap: Makefile icmp_proof/main.c icmp_proof/icmp_packet.h icmp_proof/probe.asm spxn_rom.asm console.asm spxn_rom.h | $(BUILD)
+$(BUILD)/icmp-proof.tap: $(call driver_inputs,Makefile icmp_proof/main.c icmp_proof/icmp_packet.h icmp_proof/probe.asm spxn_rom.asm console.asm spxn_rom.h) | $(BUILD)
 	$(CC) $(CFLAGS) -pragma-define:CRT_ENABLE_EIDI=0x03 icmp_proof/main.c icmp_proof/probe.asm spxn_rom.asm console.asm -o $(BUILD)/icmp-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/icmp-proof.map').read_text(); v=next(x for x in t.splitlines() if x.startswith('__crt_enable_eidi ')); assert int(v.split('=')[1].split(';')[0].strip()[1:],16) & 2, 'ICMP frame timeout requires interrupts enabled'"
 
 $(TEST_RAW): tests/test_raw_proof.c raw_proof/main.c spxn_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) -I. tests/test_raw_proof.c -o $@
 
-$(RAW_TAP): raw_proof/main.c spxn_rom.asm console.asm spxn_rom.h | $(BUILD)
+$(RAW_TAP): $(call driver_inputs,raw_proof/main.c spxn_rom.asm console.asm spxn_rom.h) | $(BUILD)
 	$(CC) $(CFLAGS) raw_proof/main.c spxn_rom.asm console.asm -o $(BUILD)/raw-proof -create-app
 
 tls-proof: check $(TLS_TAP)
@@ -239,7 +246,7 @@ adapter-check: $(ADAPTER_CHECK)
 rom-dispatch-check:
 	@$(PYTHON) tests/test_rom_dispatch.py
 
-z80-check: $(Z80_CHECK) $(Z80_TIME_CHECK) $(Z80_ATOMIC_CHECK) $(Z80_WIFI_CHECK)
+z80-check: library-check $(Z80_CHECK) $(Z80_TIME_CHECK) $(Z80_ATOMIC_CHECK) $(Z80_WIFI_CHECK)
 
 installer-check:
 	@cd .. && $(PYTHON) -m unittest tools.tests.test_installer_package tools.tests.test_spectrum_screen tools.tests.test_build_installer
@@ -304,93 +311,93 @@ FORCE:
 $(PROOF_NET_HEADER): FORCE | $(BUILD)
 	@$(PYTHON) -c "import ipaddress; from pathlib import Path; a=ipaddress.IPv4Address('$(COLLECTOR)').packed; port=int('$(PROOF_LISTEN_PORT)'); assert 1 <= port <= 65535; p=Path('$@'); text='#define SPXN_COLLECTOR_A %u\n#define SPXN_COLLECTOR_B %u\n#define SPXN_COLLECTOR_C %u\n#define SPXN_COLLECTOR_D %u\n#define SPXN_LISTEN_PORT %u\n' % (a[0], a[1], a[2], a[3], port); old=p.read_text(encoding='ascii') if p.exists() else None; p.write_text(text, encoding='ascii') if old != text else None" >/dev/null 2>&1 || { echo "COLLECTOR must be IPv4 and PROOF_LISTEN_PORT must be 1..65535"; exit 2; }
 
-$(TEST): spxn.c spxn_status.c spxresolve.c tests/test_spxn.c tests/fake_rom.c spxn.h spxn_internal.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+$(TEST): $(call driver_inputs,spxn.c spxn_status.c spxresolve.c tests/test_spxn.c tests/fake_rom.c spxn.h spxn_internal.h spxn_rom.h tests/fake_rom.h) | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxn.c spxresolve.c tests/test_spxn.c tests/fake_rom.c -o $@
 
 # The same rules with spxn_status() compiled on its own, as an SPXN_OMIT_STATUS
 # consumer links it.
-$(TEST_STATUS_SPLIT): spxn.c spxn_status.c spxresolve.c tests/test_spxn.c tests/fake_rom.c spxn.h spxn_internal.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+$(TEST_STATUS_SPLIT): $(call driver_inputs,spxn.c spxn_status.c spxresolve.c tests/test_spxn.c tests/fake_rom.c spxn.h spxn_internal.h spxn_rom.h tests/fake_rom.h) | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) -DSPXN_OMIT_STATUS spxn.c spxn_status.c spxresolve.c tests/test_spxn.c tests/fake_rom.c -o $@
 
-$(TEST_OMIT): spxn.c spxn_status.c spxresolve.c tests/test_spxn_omit.c tests/fake_rom.c spxn.h spxn_internal.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+$(TEST_OMIT): $(call driver_inputs,spxn.c spxn_status.c spxresolve.c tests/test_spxn_omit.c tests/fake_rom.c spxn.h spxn_internal.h spxn_rom.h tests/fake_rom.h) | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) -DSPXN_OMIT_STATUS -DSPXN_OMIT_ACCEPT spxn.c spxresolve.c tests/test_spxn_omit.c tests/fake_rom.c -o $@
 
-$(TAP): $(SRCS) spxn_status.c $(ASMS) spxn.h spxn_rom.h spxn_stream.h spxf.h proof/rom_diag.h $(PROOF_NET_HEADER) | $(BUILD)
+$(TAP): $(call driver_inputs,$(SRCS) spxn_status.c $(ASMS) spxn.h spxn_rom.h spxn_stream.h spxf.h proof/rom_diag.h $(PROOF_NET_HEADER)) | $(BUILD)
 	$(CC) $(PROOF_CFLAGS) $(SRCS) $(ASMS) -o $(BUILD)/proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxn_rom_dump' in t and '_spxn_rom_probe' in t, 'proof ROM diagnostics missing'; assert '_spxf_stat' not in t, 'unbounded ROM STAT leaked into default target surface'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(TAP)'); print(p, p.stat().st_size, 'bytes')"
 
-$(MOUNT_TAP): spxn.c spxn_status.c spxf.c spxmount.c mount_proof/main.c spxn_rom.asm spxmount_rom.asm spxn.h spxf.h spxmount.h spxmount_rom.h spxn_rom.h tests/check_mount_artifact.py | $(BUILD)
+$(MOUNT_TAP): $(call driver_inputs,spxn.c spxn_status.c spxf.c spxmount.c mount_proof/main.c spxn_rom.asm spxmount_rom.asm spxn.h spxf.h spxmount.h spxmount_rom.h spxn_rom.h tests/check_mount_artifact.py) | $(BUILD)
 	$(CC) $(CFLAGS) spxn.c spxf.c spxmount.c mount_proof/main.c spxn_rom.asm spxmount_rom.asm -o $(BUILD)/mount-proof -create-app
 	@$(PYTHON) tests/check_mount_artifact.py --map $(BUILD)/mount-proof.map --bin $(BUILD)/mount-proof_CODE.bin
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(MOUNT_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
-$(INFO_TAP): spxinfo.c info_proof/main.c spxn_rom.asm console.asm spxinfo.h spxn.h spxn_rom.h | $(BUILD)
+$(INFO_TAP): $(call driver_inputs,spxinfo.c info_proof/main.c spxn_rom.asm console.asm spxinfo.h spxn.h spxn_rom.h) | $(BUILD)
 	$(CC) $(CFLAGS) spxinfo.c info_proof/main.c spxn_rom.asm console.asm -o $(BUILD)/info-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/info-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxinfo_read' in t and '_spxn_connect' not in t, 'info proof composition is not standalone'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(INFO_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
-$(WIFI_TAP): spxwifi.c wifi_proof/main.c spxn_rom.asm console.asm spxwifi.h spxn.h spxn_rom.h | $(BUILD)
+$(WIFI_TAP): $(call driver_inputs,spxwifi.c wifi_proof/main.c spxn_rom.asm console.asm spxwifi.h spxn.h spxn_rom.h) | $(BUILD)
 	$(CC) $(CFLAGS) spxwifi.c wifi_proof/main.c spxn_rom.asm console.asm -o $(BUILD)/wifi-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/wifi-proof.map').read_text(); assert '_spxwifi_scan' in t and '_spxwifi_get_ap' in t and '_con_putc' in t, 'Wi-Fi scan proof incomplete'; p=Path('$(WIFI_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
-$(PERSISTENCE_TAP): spxf.c spxf_replace.asm persistence_proof/main.c spxn_rom.asm console.asm spxf.h spxn.h spxn_rom.h | $(BUILD)
+$(PERSISTENCE_TAP): $(call driver_inputs,spxf.c spxf_replace.asm persistence_proof/main.c spxn_rom.asm console.asm spxf.h spxn.h spxn_rom.h) | $(BUILD)
 	$(CC) $(CFLAGS) spxf.c spxf_replace.asm persistence_proof/main.c spxn_rom.asm console.asm -o $(BUILD)/persistence-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/persistence-proof.map').read_text(encoding='utf-8', errors='replace'); assert all(s in t for s in ('_spxf_replace_atomic','_spxf_seek','_spxf_commit','_con_putc')) and '_spxf_stat' not in t and '_spxn_connect' not in t, 'persistence proof composition incomplete'; p=Path('$(PERSISTENCE_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
-$(WIFI_JOIN_TAP): spxwifi.c wifi_proof/main.c spxn_rom.asm console.asm spxwifi.h spxn.h spxn_rom.h $(BUILD)/wifi_proof_config.h | $(BUILD)
+$(WIFI_JOIN_TAP): $(call driver_inputs,spxwifi.c wifi_proof/main.c spxn_rom.asm console.asm spxwifi.h spxn.h spxn_rom.h $(BUILD)/wifi_proof_config.h) | $(BUILD)
 	$(CC) $(CFLAGS) -I$(BUILD) -DSPXWIFI_PROOF_JOIN -pragma-define:CRT_ENABLE_EIDI=0x03 spxwifi.c wifi_proof/main.c spxn_rom.asm console.asm -o $(BUILD)/wifi-join-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/wifi-join-proof.map').read_text(); v=next(x for x in t.splitlines() if x.startswith('__crt_enable_eidi ')); assert int(v.split('=')[1].split(';')[0].strip()[1:],16) & 2, 'Wi-Fi wait budget requires interrupts enabled'; p=Path('$(WIFI_JOIN_TAP)'); print(p, p.stat().st_size, 'bytes (contains local credentials; do not publish)')"
 
-$(TLS_TAP): spxn.c spxn_status.c spxresolve.c spxn_stream.c spxtls.c tls_proof/main.c spxn_rom.asm console.asm spxn.h spxn_internal.h spxn_stream.h spxtls.h spxn_rom.h | $(BUILD)
+$(TLS_TAP): $(call driver_inputs,spxn.c spxn_status.c spxresolve.c spxn_stream.c spxtls.c tls_proof/main.c spxn_rom.asm console.asm spxn.h spxn_internal.h spxn_stream.h spxtls.h spxn_rom.h) | $(BUILD)
 	$(CC) $(CFLAGS) spxn.c spxresolve.c spxn_stream.c spxtls.c tls_proof/main.c spxn_rom.asm console.asm -o $(BUILD)/tls-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/tls-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxtls_connect' in t and '_spxn_internal_connect_offload' in t and '_spxn_resolve' in t, 'TLS proof composition is incomplete'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(TLS_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
-$(ENGINE_TAP): spxengine.c spxf.c engine_proof/main.c spxn_rom.asm spxengine.h spxengine_internal.h spxf.h spxn.h spxn_rom.h | $(BUILD)
+$(ENGINE_TAP): $(call driver_inputs,spxengine.c spxf.c engine_proof/main.c spxn_rom.asm spxengine.h spxengine_internal.h spxf.h spxn.h spxn_rom.h) | $(BUILD)
 	$(CC) $(CFLAGS) spxengine.c spxf.c engine_proof/main.c spxn_rom.asm -o $(BUILD)/engine-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/engine-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxengine_call' in t and '_spxn_connect' not in t, 'engine proof composition is not standalone'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ENGINE_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
-$(VFS_TAP): spxf.c vfs_proof/main.c spxn_rom.asm spxf.h spxn.h spxn_rom.h | $(BUILD)
+$(VFS_TAP): $(call driver_inputs,spxf.c vfs_proof/main.c spxn_rom.asm spxf.h spxn.h spxn_rom.h) | $(BUILD)
 	$(CC) $(CFLAGS) spxf.c vfs_proof/main.c spxn_rom.asm -o $(BUILD)/vfs-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/vfs-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxf_rmdir' in t and '_spxn_connect' not in t, 'VFS proof composition is incomplete'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(VFS_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
-$(SEEK_TAP): spxf.c seek_proof/main.c spxn_rom.asm spxf.h spxn.h spxn_rom.h | $(BUILD)
+$(SEEK_TAP): $(call driver_inputs,spxf.c seek_proof/main.c spxn_rom.asm spxf.h spxn.h spxn_rom.h) | $(BUILD)
 	$(CC) $(CFLAGS) spxf.c seek_proof/main.c spxn_rom.asm -o $(BUILD)/seek-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/seek-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxf_seek' in t and '_spxn_connect' not in t, 'LSEEK proof composition is incomplete'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(SEEK_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
-$(RENAME_TAP): spxf.c rename_proof/main.c spxn_rom.asm spxf.h spxn.h spxn_rom.h | $(BUILD)
+$(RENAME_TAP): $(call driver_inputs,spxf.c rename_proof/main.c spxn_rom.asm spxf.h spxn.h spxn_rom.h) | $(BUILD)
 	$(CC) $(CFLAGS) spxf.c rename_proof/main.c spxn_rom.asm -o $(BUILD)/rename-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/rename-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxf_rename' in t and '_spxf_seek' in t and '_spxf_commit' in t and '_spxn_connect' not in t, 'RENAME proof composition is incomplete'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(RENAME_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
-$(ATOMIC_REPLACE_TAP): spxf.c spxf_replace.asm rename_proof/main.c spxn_rom.asm spxf.h spxn.h spxn_rom.h | $(BUILD)
+$(ATOMIC_REPLACE_TAP): $(call driver_inputs,spxf.c spxf_replace.asm rename_proof/main.c spxn_rom.asm spxf.h spxn.h spxn_rom.h) | $(BUILD)
 	$(CC) $(CFLAGS) -DSPXF_ATOMIC_PROOF -Ca-DSPXF_ATOMIC_PROOF=1 spxf.c spxf_replace.asm rename_proof/main.c spxn_rom.asm -o $(BUILD)/atomic-replace-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/atomic-replace-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxf_replace_atomic' in t and '_spxf_replace_last_stage' in t and '_spxf_rename' in t and '_spxn_connect' not in t, 'atomic replace proof composition is incomplete'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ATOMIC_REPLACE_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
-$(COMMIT_TAP): spxf.c commit_proof/main.c spxn_rom.asm spxf.h spxn.h spxn_rom.h | $(BUILD)
+$(COMMIT_TAP): $(call driver_inputs,spxf.c commit_proof/main.c spxn_rom.asm spxf.h spxn.h spxn_rom.h) | $(BUILD)
 	$(CC) $(CFLAGS) spxf.c commit_proof/main.c spxn_rom.asm -o $(BUILD)/commit-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/commit-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxf_commit' in t and '_spxf_mkdir' in t and '_spxn_connect' not in t, 'commit proof composition is incomplete'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(COMMIT_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
-$(XFS_ADAPTER_TAP): spxf.c xfs_adapter_proof/main.c spxn_rom.asm adapters/xfs_compat.asm spxf.h spxn.h spxn_rom.h | $(BUILD)
+$(XFS_ADAPTER_TAP): $(call driver_inputs,spxf.c xfs_adapter_proof/main.c spxn_rom.asm adapters/xfs_compat.asm spxf.h spxn.h spxn_rom.h) | $(BUILD)
 	$(CC) $(CFLAGS) $(XFS_ADAPTER_CFLAGS) spxf.c xfs_adapter_proof/main.c spxn_rom.asm adapters/xfs_compat.asm -o $(BUILD)/xfs-adapter-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/xfs-adapter-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_esx_freplace' in t and '_esx_fcreate_exclusive' not in t and '_spxn_connect' not in t, 'XFS adapter proof composition is incomplete'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(XFS_ADAPTER_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
-$(ACCEPT_TAP): $(ACCEPT_SRCS) spxn_status.c $(ACCEPT_ASMS) spxn.h spxf.h spxn_rom.h proof/rom_diag.h accept_proof/accept_logic.h accept_proof/accept_probe.h $(PROOF_NET_HEADER) | $(BUILD)
+$(ACCEPT_TAP): $(call driver_inputs,$(ACCEPT_SRCS) spxn_status.c $(ACCEPT_ASMS) spxn.h spxf.h spxn_rom.h proof/rom_diag.h accept_proof/accept_logic.h accept_proof/accept_probe.h $(PROOF_NET_HEADER)) | $(BUILD)
 	$(CC) $(ACCEPT_CFLAGS) $(ACCEPT_SRCS) $(ACCEPT_ASMS) -o $(BUILD)/accept-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ACCEPT_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
-$(ACCEPT_DATA_TAP): $(ACCEPT_DATA_SRCS) spxn_status.c $(ACCEPT_DATA_ASMS) spxn.h spxf.h spxn_rom.h accept_data_proof/accept_data_proof.h $(PROOF_NET_HEADER) | $(BUILD)
+$(ACCEPT_DATA_TAP): $(call driver_inputs,$(ACCEPT_DATA_SRCS) spxn_status.c $(ACCEPT_DATA_ASMS) spxn.h spxf.h spxn_rom.h accept_data_proof/accept_data_proof.h $(PROOF_NET_HEADER)) | $(BUILD)
 	$(CC) $(ACCEPT_DATA_CFLAGS) $(ACCEPT_DATA_SRCS) $(ACCEPT_DATA_ASMS) -o $(BUILD)/accept-data-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ACCEPT_DATA_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
-$(ADAPTER_CHECK): spxn_rom.asm adapters/xfs_compat.asm tests/check_adapter_artifact.py tests/test_xfs_adapter_harness.py tests/harness_xfs_driver.asm installer/harness_rom.asm installer/installer_harness.py | $(BUILD)
+$(ADAPTER_CHECK): $(call driver_inputs,spxn_rom.asm adapters/xfs_compat.asm tests/check_adapter_artifact.py tests/test_xfs_adapter_harness.py tests/harness_xfs_driver.asm installer/harness_rom.asm installer/installer_harness.py) | $(BUILD)
 	$(CC) -vn $(TARGET) -clib=$(CLIB) --no-crt -m $(XFS_ADAPTER_CFLAGS) spxn_rom.asm adapters/xfs_compat.asm -o $(ADAPTER_CHECK)
 	@$(PYTHON) tests/check_adapter_artifact.py --map $(BUILD)/adapter_check.map --bin $(ADAPTER_CHECK) --state-base 0x5B30 --dir-scratch 0x662B
 	$(CC) -vn $(TARGET) -clib=$(CLIB) --no-crt -m $(XFS_ADAPTER_CFLAGS) $(addprefix -Ca,$(XFS_ADAPTER_MIN_DEFS)) spxn_rom.asm adapters/xfs_compat.asm -o $(ADAPTER_CHECK)_min
@@ -398,89 +405,89 @@ $(ADAPTER_CHECK): spxn_rom.asm adapters/xfs_compat.asm tests/check_adapter_artif
 	@$(PYTHON) tests/test_xfs_adapter_harness.py
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ADAPTER_CHECK)'); print(p, p.stat().st_size, 'bytes')"
 
-$(Z80_CHECK): Makefile spxmatch.c spxmatch.h spxn.c spxn_status.c spxresolve.c spxn_stream.c spxudp.c spxtime.c spxf.c spxf_replace.asm spxmount.c spxinfo.c spxwifi.c spxtls.c spxssh.c spxengine.c spxload.c spxn_rom.asm spxmount_rom.asm tests/z80_surface_check.c tests/check_mount_artifact.py spxn.h spxn_internal.h spxn_stream.h spxudp.h spxtime.h spxf.h spxmount.h spxmount_rom.h spxinfo.h spxwifi.h spxtls.h spxengine.h spxn_rom.h | $(BUILD)
+$(Z80_CHECK): $(call driver_inputs,Makefile spxmatch.c spxmatch.h spxn.c spxn_status.c spxresolve.c spxn_stream.c spxudp.c spxtime.c spxf.c spxf_replace.asm spxmount.c spxinfo.c spxwifi.c spxtls.c spxssh.c spxengine.c spxload.c spxn_rom.asm spxmount_rom.asm tests/z80_surface_check.c tests/check_mount_artifact.py spxn.h spxn_internal.h spxn_stream.h spxudp.h spxtime.h spxf.h spxmount.h spxmount_rom.h spxinfo.h spxwifi.h spxtls.h spxengine.h spxn_rom.h) | $(BUILD)
 	$(CC) $(CFLAGS) -Ca-DSPXN_ROM_HELD spxn.c spxmatch.c spxresolve.c spxn_stream.c spxudp.c spxtime.c spxf.c spxf_replace.asm spxmount.c spxinfo.c spxwifi.c spxtls.c spxssh.c spxengine.c spxload.c tests/z80_surface_check.c spxn_rom.asm spxmount_rom.asm -o $(Z80_CHECK_BASE)
 	@$(PYTHON) tests/check_mount_artifact.py --map $(Z80_CHECK_BASE).map --bin $(Z80_CHECK)
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(Z80_CHECK_BASE).map').read_text(encoding='utf-8', errors='replace'); assert '_spxn_rom_dump' not in t and '_spxn_rom_probe' not in t, 'proof ROM diagnostics leaked into product surface'; assert '_spxf_rename' in t and '_spxf_replace_atomic' in t, 'RENAME/replace-atomic missing from target surface'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(Z80_CHECK)'); print(p, p.stat().st_size, 'bytes')"
 
-$(Z80_WIFI_CHECK): Makefile spxwifi.c spxwifi.h spxn.h spxn_rom.h spxn_rom.asm tests/z80_wifi_check.c tests/check_wifi_artifact.py | $(BUILD)
+$(Z80_WIFI_CHECK): $(call driver_inputs,Makefile spxwifi.c spxwifi.h spxn.h spxn_rom.h spxn_rom.asm tests/z80_wifi_check.c tests/check_wifi_artifact.py) | $(BUILD)
 	$(CC) $(CFLAGS) spxwifi.c tests/z80_wifi_check.c spxn_rom.asm -o $(Z80_WIFI_CHECK_BASE)
 	$(CC) $(CFLAGS) -DSPXWIFI_BASELINE tests/z80_wifi_check.c spxn_rom.asm -o $(BUILD)/z80-wifi-baseline
 	@$(PYTHON) tests/check_wifi_artifact.py --map $(Z80_WIFI_CHECK_BASE).map --baseline-map $(BUILD)/z80-wifi-baseline.map
 
-$(Z80_ATOMIC_CHECK): Makefile spxf_replace.asm spxf.h spxn.h spxn_rom.h spxn_rom.asm tests/z80_atomic_check.c tests/check_atomic_artifact.py | $(BUILD)
+$(Z80_ATOMIC_CHECK): $(call driver_inputs,Makefile spxf_replace.asm spxf.h spxn.h spxn_rom.h spxn_rom.asm tests/z80_atomic_check.c tests/check_atomic_artifact.py) | $(BUILD)
 	$(CC) $(CFLAGS) spxf_replace.asm tests/z80_atomic_check.c spxn_rom.asm -o $(Z80_ATOMIC_CHECK_BASE)
 	$(CC) $(CFLAGS) -DSPXF_ATOMIC_BASELINE tests/z80_atomic_check.c spxn_rom.asm -o $(Z80_ATOMIC_BASELINE_BASE)
 	@$(PYTHON) tests/check_atomic_artifact.py --atomic-map $(Z80_ATOMIC_CHECK_BASE).map --baseline-map $(Z80_ATOMIC_BASELINE_BASE).map
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(Z80_ATOMIC_CHECK)'); print(p, p.stat().st_size, 'bytes')"
 
-$(Z80_TIME_CHECK): Makefile spxresolve.c spxudp.c spxtime.c spxn_rom.asm tests/z80_time_check.c spxn.h spxudp.h spxtime.h spxn_rom.h | $(BUILD)
+$(Z80_TIME_CHECK): $(call driver_inputs,Makefile spxresolve.c spxudp.c spxtime.c spxn_rom.asm tests/z80_time_check.c spxn.h spxudp.h spxtime.h spxn_rom.h) | $(BUILD)
 	$(CC) $(CFLAGS) spxresolve.c spxudp.c spxtime.c tests/z80_time_check.c spxn_rom.asm -o $(Z80_TIME_CHECK_BASE)
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(Z80_TIME_CHECK_BASE).map').read_text(encoding='utf-8', errors='replace'); forbidden=('_spxn_connect','_spxn_listen','_spxn_accept','_spxn_send','_spxn_recv','_spxmount_mount','_spxmount_unmount','_spxinfo_read','_spxtls_connect','_spxengine_call'); assert not any(s in t for s in forbidden), 'unselected TCP/mount/info/TLS/engine code leaked into time-only surface'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(Z80_TIME_CHECK)'); print(p, p.stat().st_size, 'bytes')"
 
-$(TEST_FS): spxf.c tests/test_spxf.c tests/fake_rom.c spxf.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+$(TEST_FS): $(call driver_inputs,spxf.c tests/test_spxf.c tests/fake_rom.c spxf.h spxn_rom.h tests/fake_rom.h) | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) -DSPXF_ENABLE_STAT spxf.c tests/test_spxf.c tests/fake_rom.c -o $@
 
-$(TEST_MOUNT): spxmount.c tests/test_spxmount.c tests/fake_rom.c spxmount.h spxmount_rom.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+$(TEST_MOUNT): $(call driver_inputs,spxmount.c tests/test_spxmount.c tests/fake_rom.c spxmount.h spxmount_rom.h spxn.h spxn_rom.h tests/fake_rom.h) | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxmount.c tests/test_spxmount.c tests/fake_rom.c -o $@
 
-$(TEST_INFO): spxinfo.c tests/test_spxinfo.c tests/fake_rom.c spxinfo.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+$(TEST_INFO): $(call driver_inputs,spxinfo.c tests/test_spxinfo.c tests/fake_rom.c spxinfo.h spxn.h spxn_rom.h tests/fake_rom.h) | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxinfo.c tests/test_spxinfo.c tests/fake_rom.c -o $@
 
-$(TEST_INFO_STRING): Makefile spxinfo.c tests/test_spxinfo.c tests/fake_rom.c spxinfo.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+$(TEST_INFO_STRING): $(call driver_inputs,Makefile spxinfo.c tests/test_spxinfo.c tests/fake_rom.c spxinfo.h spxn.h spxn_rom.h tests/fake_rom.h) | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) -DSPXINFO_STRING_ONLY spxinfo.c tests/test_spxinfo.c tests/fake_rom.c -o $@
 	@$(PYTHON) -c "import subprocess; symbols={line.split()[-1].lstrip('_') for line in subprocess.check_output(['nm', '-g', '$@'], text=True).splitlines() if line.split()}; assert 'spxinfo_string' in symbols and not symbols.intersection(('spxinfo_read', 'spxinfo_version')), 'string-only build has the wrong info surface'"
 
 # The test includes spxmatch.c to replace its fixed cartridge addresses.
-$(TEST_MATCH): spxn.c spxn_status.c spxresolve.c spxmatch.c tests/test_spxmatch.c tests/fake_rom.c spxmatch.h spxn.h spxn_internal.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+$(TEST_MATCH): $(call driver_inputs,spxn.c spxn_status.c spxresolve.c spxmatch.c tests/test_spxmatch.c tests/fake_rom.c spxmatch.h spxn.h spxn_internal.h spxn_rom.h tests/fake_rom.h) | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxn.c spxresolve.c tests/test_spxmatch.c tests/fake_rom.c -o $@
 
-$(TEST_WIFI): spxwifi.c tests/test_spxwifi.c tests/fake_rom.c spxwifi.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+$(TEST_WIFI): $(call driver_inputs,spxwifi.c tests/test_spxwifi.c tests/fake_rom.c spxwifi.h spxn.h spxn_rom.h tests/fake_rom.h) | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxwifi.c tests/test_spxwifi.c tests/fake_rom.c -o $@
 
-$(TEST_INFO_PROOF): spxinfo.c info_proof/main.c tests/test_info_proof.c tests/fake_rom.c spxinfo.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+$(TEST_INFO_PROOF): $(call driver_inputs,spxinfo.c info_proof/main.c tests/test_info_proof.c tests/fake_rom.c spxinfo.h spxn.h spxn_rom.h tests/fake_rom.h) | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) -I. spxinfo.c tests/test_info_proof.c tests/fake_rom.c -o $@
 
-$(TEST_WIFI_PROOF): spxwifi.c wifi_proof/main.c tests/test_wifi_proof.c tests/fake_rom.c spxwifi.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+$(TEST_WIFI_PROOF): $(call driver_inputs,spxwifi.c wifi_proof/main.c tests/test_wifi_proof.c tests/fake_rom.c spxwifi.h spxn.h spxn_rom.h tests/fake_rom.h) | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) -I. spxwifi.c tests/test_wifi_proof.c tests/fake_rom.c -o $@
 
-$(TEST_WIFI_JOIN): spxwifi.c wifi_proof/main.c tests/test_wifi_proof.c tests/wifi_proof_config.h tests/fake_rom.c spxwifi.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+$(TEST_WIFI_JOIN): $(call driver_inputs,spxwifi.c wifi_proof/main.c tests/test_wifi_proof.c tests/wifi_proof_config.h tests/fake_rom.c spxwifi.h spxn.h spxn_rom.h tests/fake_rom.h) | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) -I. -Itests -DSPXWIFI_PROOF_JOIN spxwifi.c tests/test_wifi_proof.c tests/fake_rom.c -o $@
 
 $(TEST_PERSISTENCE): persistence_proof/main.c tests/test_persistence_proof.c spxf.h spxn.h spxn_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) -I. tests/test_persistence_proof.c -o $@
 
-$(TEST_TLS): spxn.c spxn_status.c spxresolve.c spxtls.c spxssh.c tests/test_spxtls.c tests/fake_rom.c spxn.h spxn_internal.h spxtls.h spxssh.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+$(TEST_TLS): $(call driver_inputs,spxn.c spxn_status.c spxresolve.c spxtls.c spxssh.c tests/test_spxtls.c tests/fake_rom.c spxn.h spxn_internal.h spxtls.h spxssh.h spxn_rom.h tests/fake_rom.h) | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxn.c spxresolve.c spxtls.c spxssh.c tests/test_spxtls.c tests/fake_rom.c -o $@
 
-$(TEST_ENGINE): spxengine.c tests/test_spxengine.c tests/fake_rom.c spxengine.h spxengine_internal.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+$(TEST_ENGINE): $(call driver_inputs,spxengine.c tests/test_spxengine.c tests/fake_rom.c spxengine.h spxengine_internal.h spxn.h spxn_rom.h tests/fake_rom.h) | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxengine.c tests/test_spxengine.c tests/fake_rom.c -o $@
 
 $(TEST_LOAD): spxload.c tests/test_spxload.c tests/fake_rom.c spxload.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxload.c tests/test_spxload.c tests/fake_rom.c -o $@
 
 # The same matchmaking rules on controller mailbox channel 1.
-$(TEST_MATCH_CH1): spxn.c spxn_status.c spxresolve.c spxmatch.c tests/test_spxmatch.c tests/fake_rom.c spxmatch.h spxn.h spxn_internal.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+$(TEST_MATCH_CH1): $(call driver_inputs,spxn.c spxn_status.c spxresolve.c spxmatch.c tests/test_spxmatch.c tests/fake_rom.c spxmatch.h spxn.h spxn_internal.h spxn_rom.h tests/fake_rom.h) | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) -DSPXMATCH_CHANNEL1 spxn.c spxresolve.c tests/test_spxmatch.c tests/fake_rom.c -o $@
 
-$(TEST_UDP): spxudp.c tests/test_spxudp.c tests/fake_rom.c spxudp.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+$(TEST_UDP): $(call driver_inputs,spxudp.c tests/test_spxudp.c tests/fake_rom.c spxudp.h spxn.h spxn_rom.h tests/fake_rom.h) | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxudp.c tests/test_spxudp.c tests/fake_rom.c -o $@
 
-$(TEST_TIME): spxtime.c tests/test_spxtime.c spxtime.h spxudp.h spxn.h | $(BUILD)
+$(TEST_TIME): $(call driver_inputs,spxtime.c tests/test_spxtime.c spxtime.h spxudp.h spxn.h) | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxtime.c tests/test_spxtime.c -o $@
 
-$(TEST_TIME_UDP): spxresolve.c spxudp.c spxtime.c tests/test_spxtime_udp.c tests/fake_rom.c spxtime.h spxudp.h spxn.h spxn_rom.h tests/fake_rom.h | $(BUILD)
+$(TEST_TIME_UDP): $(call driver_inputs,spxresolve.c spxudp.c spxtime.c tests/test_spxtime_udp.c tests/fake_rom.c spxtime.h spxudp.h spxn.h spxn_rom.h tests/fake_rom.h) | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxresolve.c spxudp.c spxtime.c tests/test_spxtime_udp.c tests/fake_rom.c -o $@
 
 $(TEST_STREAM): spxn_stream.c tests/test_spxn_stream.c spxn_stream.h spxn.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxn_stream.c tests/test_spxn_stream.c -o $@
 
-$(TEST_ACCEPT): spxn.c spxn_status.c accept_proof/accept_logic.c tests/test_accept_proof.c tests/fake_rom.c spxn.h spxn_rom.h accept_proof/accept_logic.h accept_proof/accept_probe.h tests/fake_rom.h | $(BUILD)
+$(TEST_ACCEPT): $(call driver_inputs,spxn.c spxn_status.c accept_proof/accept_logic.c tests/test_accept_proof.c tests/fake_rom.c spxn.h spxn_rom.h accept_proof/accept_logic.h accept_proof/accept_probe.h tests/fake_rom.h) | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) -I. -DSPXN_ACCEPT_PROOF spxn.c accept_proof/accept_logic.c tests/test_accept_proof.c tests/fake_rom.c -o $@
 
-$(TEST_ACCEPT_DATA): spxn.c spxn_status.c tests/test_accept_data_proof.c tests/fake_rom.c spxn.h spxn_rom.h accept_data_proof/accept_data_proof.h tests/fake_rom.h | $(BUILD)
+$(TEST_ACCEPT_DATA): $(call driver_inputs,spxn.c spxn_status.c tests/test_accept_data_proof.c tests/fake_rom.c spxn.h spxn_rom.h accept_data_proof/accept_data_proof.h tests/fake_rom.h) | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) -I. -DSPXN_ACCEPT_DATA_PROOF spxn.c tests/test_accept_data_proof.c tests/fake_rom.c -o $@
 
 $(BUILD):

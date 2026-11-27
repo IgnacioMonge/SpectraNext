@@ -4,6 +4,13 @@
 
 ### Added
 
+- z88dk consumers can link individual network, storage, controller and ROM
+  operations from `spectranext.lib`. The compact XFS adapter offers the same
+  selection in a separate archive built for the consumer's memory layout.
+  Existing direct-source builds keep their public API and feature defines.
+  The [combined backend proof](docs/status.md#selective-backend-link-on-cartridge-2026-11-27)
+  passed on the physical cartridge over TNFS.
+
 - Driver API 0.15.0 adds optional nonblocking channel-1 engine submission and
   polling. Default channel-0 matchmaking remains available between polls.
 - The optional `SPXF_MOUNT_PROFILE_1_6` build checks the cartridge's XFS
@@ -15,7 +22,8 @@
   loopback fixture. Repeated `fusex-test --next-boot`
   arguments restart the emulator with the same isolated XFS for multi-boot tests.
   The [backend implementation plan](docs/backend-implementation-plan.md)
-  records the ROMs used, FuseX results and the pending cartridge test.
+  records the ROMs used, FuseX results and the pending three-boot Q15
+  persistence test.
 
 - Driver API 0.14.0 exposes separate archive/member and HTTP rate-limit engine
   results (`SPXENGINE_EARCHIVE`, `SPXENGINE_ERATELIMIT`). Callers can still
@@ -30,7 +38,8 @@
   `SPXMOUNT_EBUSY`, `SPXN_SEND_MAX`, `SPXN_HOST_MAX` and the
   `SPXN_CONTROLLER_*` states; and opt-in `SPXMATCH_CHANNEL1`, which moves
   matchmaking to controller mailbox channel 1. Host tests cover these APIs.
-  FuseX also exercised the SRAM range check. Cartridge validation is pending.
+  FuseX and the physical cartridge passed the SRAM range check. A successful
+  SRAM transfer still awaits cartridge validation.
 - The generic installer has an opt-in `--controller-fetch` variant: the
   controller copies the package to `/SPXI.PKG` with its `cp` engine and op 8
   stages it into the reserved pages before the CRC, then `rm` removes it. The
@@ -63,8 +72,8 @@
   `driver/spxn_status.c`, which `spxn.c` includes by default and a consumer
   can compile on its own where it reads the status. Without the defines the
   build, API and behaviour are unchanged; host tests cover both options. A
-  consumer that stages driver files beside `spxn.c` must stage
-  `spxn_status.c` too.
+  consumer that stages `spxn.c` must include `spxn_status.c` and preserve
+  its `lib/spxn/` source directory.
 - The optional MATCH module supports joining codes: `spxmatch_select()`
   takes the code CONNECT sends for a protected peer (NULL for public ones),
   `spxmatch_read()` also copies the caller's own generated code into the new

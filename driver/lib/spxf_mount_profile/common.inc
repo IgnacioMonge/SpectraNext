@@ -1,0 +1,7 @@
+SECTION code_user
+EXTERN _spxn_rom_detect
+EXTERN asm_z80_push_di
+EXTERN asm_z80_pop_ei
+IFDEF SPXN_ROM_HELD
+EXTERN _spxn_rom_held
+ENDIF
