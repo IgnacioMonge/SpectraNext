@@ -13,6 +13,7 @@
 #   make rename-proof gates plus the firmware-sensitive RENAME proof TAP
 #   make commit-proof gates plus the two-run XFS directory commit proof TAP
 #   make persistence-proof standalone gates plus the three-boot XFS Q15 TAP
+#   make mount-persistence-proof  two-boot MOUNTS readback TAP
 #   make backend-proof engine-async-proof engine-async-latency-proof mount-slot-proof   FuseX regression TAPs
 #   make installer-persistence-proof  build the two-resource hardware proof
 #   make run        emulator diagnostic only: build it and launch FuseX.
@@ -39,6 +40,7 @@ RENAME_TAP := $(BUILD)/rename-proof.tap
 ATOMIC_REPLACE_TAP := $(BUILD)/atomic-replace-proof.tap
 COMMIT_TAP := $(BUILD)/commit-proof.tap
 PERSISTENCE_TAP := $(BUILD)/persistence-proof.tap
+MOUNT_PERSISTENCE_TAP := $(BUILD)/mount-persistence-proof.tap
 XFS_ADAPTER_TAP := $(BUILD)/xfs-adapter-proof.tap
 ADAPTER_CHECK := $(BUILD)/adapter_check
 Z80_CHECK_BASE := $(BUILD)/z80-surface-check
@@ -145,8 +147,10 @@ wifi-check: $(TEST_WIFI) $(TEST_WIFI_PROOF) $(TEST_WIFI_JOIN) $(Z80_WIFI_CHECK)
 	@./$(TEST_WIFI_PROOF)
 	@./$(TEST_WIFI_JOIN)
 
-.PHONY: persistence-proof persistence-check
+.PHONY: persistence-proof persistence-check mount-persistence-proof
 persistence-proof: persistence-check $(PERSISTENCE_TAP)
+
+mount-persistence-proof: $(MOUNT_PERSISTENCE_TAP)
 
 persistence-check: $(TEST_PERSISTENCE)
 	@./$(TEST_PERSISTENCE)
@@ -349,6 +353,9 @@ $(WIFI_TAP): $(call driver_inputs,spxwifi.c wifi_proof/main.c spxn_rom.asm conso
 $(PERSISTENCE_TAP): $(call driver_inputs,spxf.c spxf_replace.asm persistence_proof/main.c spxn_rom.asm console.asm spxf.h spxn.h spxn_rom.h) | $(BUILD)
 	$(CC) $(CFLAGS) spxf.c spxf_replace.asm persistence_proof/main.c spxn_rom.asm console.asm -o $(BUILD)/persistence-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/persistence-proof.map').read_text(encoding='utf-8', errors='replace'); assert all(s in t for s in ('_spxf_replace_atomic','_spxf_seek','_spxf_commit','_con_putc')) and '_spxf_stat' not in t and '_spxn_connect' not in t, 'persistence proof composition incomplete'; p=Path('$(PERSISTENCE_TAP)'); print(p, p.stat().st_size, 'bytes')"
+
+$(MOUNT_PERSISTENCE_TAP): $(call driver_inputs,spxf.c spxf_replace.asm mount_persistence_proof/main.c spxn_rom.asm console.asm spxf.h spxn.h spxn_rom.h) | $(BUILD)
+	$(CC) $(CFLAGS) spxf.c spxf_replace.asm mount_persistence_proof/main.c spxn_rom.asm console.asm -o $(BUILD)/mount-persistence-proof -create-app
 
 $(WIFI_JOIN_TAP): $(call driver_inputs,spxwifi.c wifi_proof/main.c spxn_rom.asm console.asm spxwifi.h spxn.h spxn_rom.h $(BUILD)/wifi_proof_config.h) | $(BUILD)
 	$(CC) $(CFLAGS) -I$(BUILD) -DSPXWIFI_PROOF_JOIN -pragma-define:CRT_ENABLE_EIDI=0x03 spxwifi.c wifi_proof/main.c spxn_rom.asm console.asm -o $(BUILD)/wifi-join-proof -create-app

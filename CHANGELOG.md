@@ -4,6 +4,12 @@
 
 ### Added
 
+- `mount-persistence-proof` checks that the four bytes `ATOM` in local
+  `/MTS_B` remain visible after a power cycle. The verification phase only
+  reads the test files. The cartridge reported `PASS MTS PERSIST 2/2` after
+  the Spectrum was switched off and back on.
+  [Hardware result](docs/status.md#mounts-persistence-on-cartridge-2026-11-28).
+
 - z88dk consumers can link individual network, storage, controller and ROM
   operations from `spectranext.lib`. The compact XFS adapter offers the same
   selection in a separate archive built for the consumer's memory layout.
