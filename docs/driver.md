@@ -110,7 +110,7 @@ standalone native atomic-replace unit: an atomic-only consumer links it with
 `spxn_rom.asm` without pulling `spxf.c`. An executable `z88dk-ticks` harness
 drives the real ROM bridge through argument, short-write and failure cases; a
 dedicated `sdcc_iy` map gate rejects every unrelated `spxf_*` symbol and new
-compiler-runtime pull. Its measured incremental cost is 803 bytes CODE and 0
+compiler-runtime pull. Its measured incremental cost is 806 bytes CODE and 0
 bytes BSS over the empty bridge baseline. The helper reserves a 64-byte read
 buffer on the stack. It verifies the committed temp against the caller's bytes,
 renames it and verifies the visible destination. A confirmed mismatch with
@@ -604,7 +604,7 @@ Do not link `libsocket` in v0. The body is an ASM jump-table shim.
 intended semantics; minor changes only add backward-compatible surface; patches
 preserve declarations and may correct behavior that violated the documented
 semantics. The
-current contract is **0.15.0**, for firmware `0.9-6fc153a3` or later; its
+current contract is **0.16.0**, for firmware `0.9-6fc153a3` or later; its
 `1.4-5217bab9`-derived surfaces (`spxtls_connect_port()`, `spxssh_connect()`,
 `spxmount_info()`, `spxload_pages()`) have not been checked on earlier builds. Source files remain selectively linkable: DNS
 is `spxresolve.c`, not part of the TCP state machine.
@@ -621,6 +621,7 @@ driver/
   spxudp.c        caller-owned UDP transport
   spxtime.c       reusable SNTP-to-UTC service
   spxf.h spxf.c   general storage backend (docs/storage.md)
+  spxf_space.c spxf_space_rom.asm  optional guarded capacity query
   spxf_replace.asm  standalone native atomic replace
   spxf_mount_profile.asm  optional XFS mount-selection detection
   spxmount.c      optional mount/unmount/mount-info API

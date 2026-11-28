@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+### Added
+
+- Driver API 0.16.0 adds directory tell/seek and a 32-bit KiB query for
+  total or free space. The query recognizes the 1.6 beta's slot ABI and
+  returns `SPXN_ENOTSUP` on stable 1.5. The `cursor-space-proof` TAP
+  exercises the public APIs and checks the engines available on each build.
+- `SPXENGINE_IMAGE_SCR` requests a 256×192 SCR from PNG/JPEG on the
+  1.6 beta. Image argument errors are decoded on both engine interfaces.
+
+### Fixed
+
+- XFS validates paths before closing an active file or changing storage.
+  Open, rename and replace enforce 127-byte name fields, and commit enforces
+  the 253-byte field before its mode word. A valid input mount prefix does
+  not consume name capacity. Native operations and retained reads keep
+  the 255-byte total for identified TNFS mounts.
+- A compact file close or retained-handle release reports a backend error
+  and drops the consumed descriptor. Later opens can reuse its number safely.
+- Compact replacement resolves `0:name` and `0:/name` against the same
+  local directory during the existence check and open. It rejects a
+  nonlocal slot or empty basename before touching the current handle.
+
 ## [1.0.0] - 2026-11-28
 
 ### Added

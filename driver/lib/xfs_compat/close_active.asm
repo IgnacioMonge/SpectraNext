@@ -1,5 +1,5 @@
 ; Idempotent cleanup also reaches owned descriptors hidden by a failed OPEN.
-; Returns 0 / $FF, preserving the ordinary CLOSE retry semantics.
+; Returns 0 / $FF. A failed CLOSEDIR retains ownership for retry.
 
 IFNDEF SPXN_AGGREGATE
 defc SPXN_LIB_MEMBER = 1

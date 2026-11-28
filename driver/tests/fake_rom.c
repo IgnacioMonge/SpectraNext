@@ -20,6 +20,17 @@ static int script_len;
 static int script_pos;
 static int16_t detect_value = 1;
 static uint8_t last_error;
+static const char *tnfs_source;
+
+void fake_rom_tnfs_path(const char *source)
+{
+    tnfs_source = source;
+}
+
+uint8_t spxn_rom_tnfs_path(const char *source)
+{
+    return source && source == tnfs_source;
+}
 
 void fake_rom_reset(int16_t detect)
 {
@@ -29,6 +40,7 @@ void fake_rom_reset(int16_t detect)
     script_pos = 0;
     detect_value = detect;
     last_error = 0u;
+    tnfs_source = NULL;
 }
 
 void fake_rom_expect(struct rom_step step)

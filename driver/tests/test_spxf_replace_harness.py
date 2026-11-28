@@ -279,6 +279,11 @@ def check_invalid_arguments(image, symbols):
             "atomic_empty",
             "atomic_space",
             "atomic_trailing_space",
+            "atomic_128",
+            "atomic_prefix_128",
+            "atomic_prefix_empty",
+            "atomic_prefix_space",
+            "atomic_long_target",
             "atomic_overlong",
         )
     )
@@ -292,16 +297,17 @@ def check_invalid_arguments(image, symbols):
 
 def check_maximum_paths(image, symbols):
     # The mock file table stores 23-byte names. Stop at OPEN instead of claiming
-    # long-name filesystem semantics; both 255-byte inputs must pass validation.
-    result, rc = execute(image, symbols,
-                         target=symbols["atomic_long_target"],
-                         temp=symbols["atomic_long_temp"], faults={"open": 1})
-    check(rc == EROM, f"255-byte paths rejected: {result.trace()}")
-    check([call.name for call in result.calls] == ["OPENDIR", "UNLINK", "OPEN"],
-          f"255-byte paths did not reach OPEN: {result.trace()}")
-    check(result.named("OPEN")[0].hl == symbols["atomic_long_temp"],
-          "255-byte temporary pointer changed")
-    check(result.file(TARGET).data == b"OLD", "failed OPEN changed OLD")
+    # long-name filesystem semantics; 127 effective bytes must pass validation.
+    for temp in ("atomic_max_temp", "atomic_max_prefix_temp"):
+        result, rc = execute(image, symbols,
+                             target=symbols["atomic_max_target"],
+                             temp=symbols[temp], faults={"open": 1})
+        check(rc == EROM, f"127-byte paths rejected: {result.trace()}")
+        check([call.name for call in result.calls] == ["OPENDIR", "UNLINK", "OPEN"],
+              f"127-byte paths did not reach OPEN: {result.trace()}")
+        check(result.named("OPEN")[0].hl == symbols[temp] + (2 if "prefix" in temp else 0),
+              "127-byte temporary pointer changed")
+        check(result.file(TARGET).data == b"OLD", "failed OPEN changed OLD")
 
 
 def check_count_failures(image, symbols):

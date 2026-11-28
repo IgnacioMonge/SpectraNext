@@ -48,6 +48,9 @@ int main(void)
     if (spxf_open(long_path, SPXF_RDONLY, 0u) != SPXN_EINVAL ||
         spxf_opendir("") != SPXN_EINVAL || spxf_commit("x ") != SPXN_EINVAL)
         return stop("FAIL VFS GUARDS");
+    long_path[128] = '\0';
+    if (spxf_open(long_path, SPXF_RDONLY, 0u) != SPXN_EINVAL)
+        return stop("FAIL XFS FIELD LIMIT");
     fd = spxf_open(temp, SPXF_WRONLY | SPXF_CREAT | SPXF_TRUNC, 0u);
     if (fd < 0 || spxf_write((uint8_t)fd, "K", 1u) != 1 ||
         spxf_close((uint8_t)fd) != SPXN_OK)
@@ -72,10 +75,18 @@ int main(void)
     esx_freplace(relative);
     if (!esx_handle || esx_result != 0u || esx_fclose())
         return stop("FAIL RELATIVE CREATE");
-    esx_freplace(relative);
+    esx_freplace("0:spx-guard.cfg");
     if (!esx_handle || esx_result != 1u || esx_fclose() ||
         spxf_unlink(relative) != SPXN_OK)
-        return stop("FAIL RELATIVE OVERWRITE");
+        return stop("FAIL PREFIXED RELATIVE OVERWRITE");
+    esx_freplace("/spx-prefix.cfg");
+    if (!esx_handle || esx_result != 0u || esx_fclose())
+        return stop("FAIL ROOT CREATE");
+    esx_freplace("0:/spx-prefix.cfg");
+    if (!esx_handle || esx_result != 1u || esx_fclose() ||
+        spxf_unlink("/spx-prefix.cfg") != SPXN_OK)
+        return stop("FAIL PREFIXED ROOT OVERWRITE");
+    say("OK LOCAL PREFIX OVERWRITES");
     say("PASS BACKEND GUARDS");
     return 0;
 }

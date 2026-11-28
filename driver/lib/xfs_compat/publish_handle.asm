@@ -21,8 +21,8 @@ IFDEF SPXN_XFS_KEEP_HANDLES
 ENDIF
     call _esx_fclose
     xor a
-    ; If rejecting fd $FF cannot close it, retain only CLOSE-retry ownership:
-    ; READ/WRITE must not reach that descriptor through a zero public handle.
+    ; A failed CLOSEDIR may retain private ownership; reject file I/O through
+    ; this unrepresentable public handle regardless of the close result.
     ld (active_mode), a
 xfs_publish_store:
     ld (_esx_handle), a

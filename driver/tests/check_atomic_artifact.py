@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 
-MAX_CODE_DELTA = 803  # includes exact temp/target readback and guarded unshadow
+MAX_CODE_DELTA = 806  # readback, guarded unshadow and prefix-aware XFS path bound
 
 
 def symbol(text, name):

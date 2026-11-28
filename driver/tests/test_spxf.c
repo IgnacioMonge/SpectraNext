@@ -543,11 +543,15 @@ static void test_all_path_guards_and_rom_limit(void)
     struct spxf_stat st;
     uint8_t raw[SPXF_STAT_RAW_SIZE];
     char overlong[257];
-    const char *invalid[] = { 0, "", " ", "/A ", overlong };
+    char prefixed[259] = "3:";
+    const char *invalid[] = { 0, "", " ", "/A ", "3:", "3: ", "3:/A ",
+                             overlong, prefixed };
     unsigned i;
 
     memset(overlong, 'A', sizeof overlong - 1u);
     overlong[sizeof overlong - 1u] = 0;
+    memset(prefixed + 2, 'A', 256u);
+    prefixed[258] = 0;
     reset();
     memset(raw, 0xA5, sizeof raw);
     for (i = 0; i < sizeof invalid / sizeof invalid[0]; ++i) {
@@ -567,8 +571,18 @@ static void test_all_path_guards_and_rom_limit(void)
     assert(spxf_open_count() == 0);
     assert(fake_rom_position() == 0);
 
-    /* Exactly 255 path bytes still reach each public native path operation. */
-    overlong[255] = 0;
+    /* 128 effective bytes must also fail, before either rename name mutates. */
+    overlong[128] = 0;
+    assert(spxf_open(overlong, SPXF_RDONLY, 0) == SPXN_EINVAL);
+    assert(spxf_rename(overlong, path) == SPXN_EINVAL);
+    assert(spxf_rename(path, overlong) == SPXN_EINVAL);
+    prefixed[130] = 0;
+    assert(spxf_open(prefixed, SPXF_RDONLY, 0) == SPXN_EINVAL);
+    assert(spxf_rename(prefixed, path) == SPXN_EINVAL);
+    assert(fake_rom_position() == 0);
+
+    /* Exactly 127 effective bytes reach every public native path operation. */
+    overlong[127] = 0;
     for (i = 0; i < 10; ++i) {
         static const uint16_t calls[] = {
             ROM_OPEN, ROM_OPEN, ROM_CHMOD, ROM_OPENDIR, ROM_STAT,
@@ -592,6 +606,191 @@ static void test_all_path_guards_and_rom_limit(void)
         case 9: assert(spxf_rename(path, overlong) == SPXN_EROM); break;
         }
     }
+    /* N: is removed by the ROM dispatcher; it does not consume field space. */
+    prefixed[129] = 0;
+    for (i = 0; i < 9; ++i) {
+        static const uint16_t calls[] = {
+            ROM_OPEN, ROM_OPEN, ROM_CHMOD, ROM_OPENDIR, ROM_STAT,
+            ROM_UNLINK, ROM_MKDIR, ROM_RMDIR, ROM_RENAME
+        };
+        struct rom_step s = { 0 };
+        if (i >= 5) expect_prime(prefixed, 0);
+        s.addr = calls[i];
+        s.check_hl = 1;
+        s.want_hl = (uint16_t)(uintptr_t)prefixed;
+        s.carry = 1;
+        fake_rom_expect(s);
+        switch (i) {
+        case 0: assert(spxf_open(prefixed, SPXF_RDONLY, 0) == SPXN_EROM); break;
+        case 1: assert(spxf_open_raw(prefixed, SPXF_RDONLY) == SPXN_EROM); break;
+        case 2: assert(spxf_commit(prefixed) == SPXN_EROM); break;
+        case 3: assert(spxf_opendir(prefixed) == SPXN_EROM); break;
+        case 4: assert(spxf_stat(prefixed, &st, raw) == SPXN_EROM); break;
+        case 5: assert(spxf_unlink(prefixed) == SPXN_EROM); break;
+        case 6: assert(spxf_mkdir(prefixed) == SPXN_EROM); break;
+        case 7: assert(spxf_rmdir(prefixed) == SPXN_EROM); break;
+        case 8: assert(spxf_rename(prefixed, path) == SPXN_EROM); break;
+        }
+    }
+    assert(spxf_rename(path, prefixed) == SPXN_EINVAL);
+    assert(fake_rom_drained());
+    reset();
+
+    /* Unary calls retain their safe 255-byte dispatcher limit. */
+    memset(overlong, 'A', 255u);
+    overlong[255] = 0;
+    memset(prefixed + 2, 'A', 254u);
+    prefixed[256] = 0;
+    assert(spxf_opendir(prefixed) == SPXN_EINVAL);
+    prefixed[255] = 0;
+    for (i = 0; i < 10; ++i) {
+        static const uint16_t calls[] = {
+            ROM_OPENDIR, ROM_STAT, ROM_UNLINK, ROM_MKDIR, ROM_RMDIR
+        };
+        char *p = i < 5 ? overlong : prefixed;
+        unsigned operation = i % 5;
+        struct rom_step s = { 0 };
+        if (operation >= 2) expect_prime(p, 0);
+        s.addr = calls[operation];
+        s.carry = 1;
+        fake_rom_expect(s);
+        switch (operation) {
+        case 0: assert(spxf_opendir(p) == SPXN_EROM); break;
+        case 1: assert(spxf_stat(p, &st, raw) == SPXN_EROM); break;
+        case 2: assert(spxf_unlink(p) == SPXN_EROM); break;
+        case 3: assert(spxf_mkdir(p) == SPXN_EROM); break;
+        case 4: assert(spxf_rmdir(p) == SPXN_EROM); break;
+        }
+    }
+    /* CHMOD's field ends before its mode word: 253 bytes plus NUL. */
+    for (i = 0; i < 2; ++i) {
+        char *p = i ? prefixed : overlong;
+        unsigned offset = i ? 2u : 0u;
+        struct rom_step s = { 0 };
+        memset(p + offset, 'A', 254u);
+        p[offset + 254u] = 0;
+        assert(spxf_commit(p) == SPXN_EINVAL);
+        p[offset + 253u] = 0;
+        s.addr = ROM_CHMOD;
+        s.carry = 1;
+        fake_rom_expect(s);
+        assert(spxf_commit(p) == SPXN_EROM);
+    }
+    /* Only 0:..3: are parsed: 4: and A: are literal field bytes. */
+    for (i = 0; i < 6; ++i) {
+        struct rom_step s = { 0 };
+        prefixed[0] = i < 5 ? (char)('0' + i) : 'A';
+        memset(prefixed + 2, 'A', 127u);
+        prefixed[129] = 0;
+        if (i >= 4) {
+            assert(spxf_open(prefixed, SPXF_RDONLY, 0) == SPXN_EINVAL);
+            prefixed[127] = 0;
+        }
+        s.addr = ROM_OPEN;
+        s.carry = 1;
+        fake_rom_expect(s);
+        assert(spxf_open(prefixed, SPXF_RDONLY, 0) == SPXN_EROM);
+    }
+    assert(fake_rom_drained());
+}
+
+static void test_long_paths_require_positive_tnfs_source(void)
+{
+    char long_path[257];
+    char prefixed[256] = "3:";
+    unsigned i;
+
+    reset();
+    memset(long_path, 'A', 256u);
+    long_path[255] = 0;
+    memset(prefixed + 2, 'B', 253u);
+    prefixed[255] = 0;
+
+    for (i = 0; i < 4; ++i) {
+        char *p = i & 1u ? prefixed : long_path;
+        unsigned end = i < 2 ? (i ? 130u : 128u) : 255u;
+        struct rom_step s = { 0 };
+        p[end] = 0;
+        fake_rom_tnfs_path(p);
+        s.addr = ROM_OPEN;
+        s.check_hl = 1;
+        s.want_hl = (uint16_t)(uintptr_t)p;
+        s.carry = 1;
+        fake_rom_expect(s);
+        assert(spxf_open(p, SPXF_RDONLY, 0) == SPXN_EROM);
+        fake_rom_expect(s);
+        assert(spxf_open_raw(p, SPXF_RDONLY) == SPXN_EROM);
+        p[end] = i & 1u ? 'B' : 'A';
+    }
+    long_path[255] = 0;
+    prefixed[255] = 0;
+    /* CHMOD also retains the larger bounded TNFS packet path. */
+    fake_rom_tnfs_path(long_path);
+    for (i = 254; i <= 255; ++i) {
+        struct rom_step s = { 0 };
+        long_path[i] = 0;
+        s.addr = ROM_CHMOD;
+        s.carry = 1;
+        fake_rom_expect(s);
+        assert(spxf_commit(long_path) == SPXN_EROM);
+        long_path[i] = 'A';
+    }
+    long_path[255] = 0;
+
+    for (i = 0; i < 4; ++i) {
+        const char *source = i == 1 ? path : i == 3 ? prefixed : long_path;
+        const char *destination = i == 0 ? path : long_path;
+        struct rom_step s = { 0 };
+        /* Even a long destination uses its source's provider. */
+        fake_rom_tnfs_path(source);
+        expect_prime(source, 0);
+        s.addr = ROM_RENAME;
+        s.check_hl = 1;
+        s.want_hl = (uint16_t)(uintptr_t)source;
+        s.check_de = 1;
+        s.want_de = (uint16_t)(uintptr_t)destination;
+        s.carry = 1;
+        fake_rom_expect(s);
+        assert(spxf_rename(source, destination) == SPXN_EROM);
+    }
+    assert(fake_rom_drained());
+    reset();
+
+    /* Positive provider identification never relaxes syntax or total size. */
+    fake_rom_tnfs_path(long_path);
+    /* A TNFS destination cannot authorize a long name on another source mount. */
+    assert(spxf_rename(path, long_path) == SPXN_EINVAL);
+    long_path[254] = ' ';
+    assert(spxf_open(long_path, SPXF_RDONLY, 0) == SPXN_EINVAL);
+    assert(spxf_commit(long_path) == SPXN_EINVAL);
+    assert(spxf_rename(long_path, path) == SPXN_EINVAL);
+    assert(spxf_rename(path, long_path) == SPXN_EINVAL);
+    long_path[254] = 'A';
+    long_path[255] = 'A';
+    long_path[256] = 0;
+    assert(spxf_open(long_path, SPXF_RDONLY, 0) == SPXN_EINVAL);
+    assert(spxf_commit(long_path) == SPXN_EINVAL);
+    assert(spxf_rename(long_path, path) == SPXN_EINVAL);
+    assert(spxf_rename(path, long_path) == SPXN_EINVAL);
+    long_path[255] = 0;
+    assert(spxf_rename(long_path, "") == SPXN_EINVAL);
+    assert(spxf_rename("", long_path) == SPXN_EINVAL);
+    assert(spxf_rename(long_path, prefixed) == SPXN_EINVAL);
+    assert(fake_rom_position() == 0);
+
+    /* Short paths work without a matching provider proof. */
+    {
+        struct rom_step s = { 0 };
+        s.addr = ROM_OPEN;
+        s.carry = 1;
+        fake_rom_expect(s);
+        assert(spxf_open(path, SPXF_RDONLY, 0) == SPXN_EROM);
+    }
+    fake_rom_tnfs_path(0);
+    assert(spxf_open(long_path, SPXF_RDONLY, 0) == SPXN_EINVAL);
+    assert(spxf_commit(long_path) == SPXN_EINVAL);
+    assert(spxf_rename(long_path, path) == SPXN_EINVAL);
+    assert(spxf_rename(path, long_path) == SPXN_EINVAL);
     assert(fake_rom_drained());
 }
 
@@ -665,6 +864,7 @@ int main(void)
     test_readdir_other_carry_is_rom_error();
     test_file_and_directory_ids_may_match();
     test_all_path_guards_and_rom_limit();
+    test_long_paths_require_positive_tnfs_source();
     test_argument_and_namespace_guards();
 
     printf("all storage rules hold\n");

@@ -9,9 +9,23 @@ EXTERN xfs_path_result
 EXTERN xfs_prime_mount
 EXTERN xfs_select_slot0
 EXTERN xfs_unlink_close_fail
+EXTERN xfs_unlink_fail
+EXTERN xfs_validate_open_path
 ENDIF
 _esx_frename:
 PUBLIC _esx_frename
+    call xfs_validate_open_path
+    jp c, xfs_unlink_fail
+    push hl
+    ld hl, (_esx_buf)
+    call xfs_validate_open_path
+    jr c, xfs_rename_path_invalid
+    ; The ROM does not prefix-parse the destination.
+    inc hl
+    ld a, (hl)
+    cp ':'
+    jr z, xfs_rename_path_invalid
+    pop hl
     push hl
     ld a, (active_kind)
     or a
@@ -35,3 +49,6 @@ xfs_rename_no_previous:
     ld hl, ROM_RENAME
     call _spxn_rom_ixcall
     jp xfs_path_result
+xfs_rename_path_invalid:
+    pop hl
+    jp xfs_unlink_fail

@@ -8,9 +8,12 @@ EXTERN xfs_prime_mount
 EXTERN xfs_select_slot0
 EXTERN xfs_unlink_close_fail
 EXTERN xfs_unlink_fail
+EXTERN xfs_validate_path
 ENDIF
 _esx_funlink:
 PUBLIC _esx_funlink
+    call xfs_validate_path
+    jp c, xfs_unlink_fail
     push hl
     ld a, (active_kind)
     or a
@@ -32,11 +35,7 @@ xfs_unlink_no_previous:
     ld hl, ROM_UNLINK
     call _spxn_rom_ixcall
     bit 0, l
-IFDEF SPXN_LIB_MEMBER
     jp nz, xfs_unlink_fail
-ELSE
-    jr nz, xfs_unlink_fail
-ENDIF
     ld hl, 1
     ld (_esx_result), hl
     ret

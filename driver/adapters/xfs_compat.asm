@@ -89,3 +89,5 @@ INCLUDE "../lib/xfs_compat/init.asm"
 INCLUDE "../lib/xfs_compat/publish_handle.asm"
 INCLUDE "../lib/xfs_compat/scratch_preserve.asm"
 INCLUDE "../lib/xfs_compat/scratch_restore.asm"
+INCLUDE "../lib/xfs_compat/validate_path.asm"
+xfs_adapter_code_end:

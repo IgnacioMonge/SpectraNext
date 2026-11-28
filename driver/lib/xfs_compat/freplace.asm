@@ -17,6 +17,7 @@ EXTERN xfs_readdir_fail
 EXTERN xfs_scratch_preserve
 EXTERN xfs_scratch_restore
 EXTERN xfs_select_slot0
+EXTERN xfs_validate_open_path
 ENDIF
 IFNDEF SPXN_XFS_NO_REPLACE
 ; Positive new/existing discriminator for persistent files. Scan the parent
@@ -28,6 +29,46 @@ IFNDEF SPXN_XFS_NO_REPLACE
 ; for an existing file.
 _esx_freplace:
 PUBLIC _esx_freplace
+    call xfs_validate_open_path
+    jr c, xfs_replace_path_invalid
+    cp '/'
+    jr z, xfs_replace_path_invalid
+    ; Replacement owns slot 0. Strip its optional prefix before parent/name
+    ; decomposition; nonlocal replacement belongs to the native spxf API.
+    ld a, (hl)
+    sub '0'
+    cp 4
+    jr nc, xfs_replace_path_valid
+    ld b, a
+    inc hl
+    ld a, (hl)
+    cp ':'
+    jr nz, xfs_replace_prefix_reset
+    ld a, b
+    or a
+    jr nz, xfs_replace_path_invalid
+    inc hl
+    ; Stripping 0: must not expose another prefix to the ROM dispatcher.
+    ld a, (hl)
+    sub '0'
+    cp 4
+    jr nc, xfs_replace_path_valid
+    inc hl
+    ld a, (hl)
+    dec hl
+    cp ':'
+    jr z, xfs_replace_path_invalid
+    jr xfs_replace_path_valid
+xfs_replace_prefix_reset:
+    dec hl
+    jr xfs_replace_path_valid
+xfs_replace_path_invalid:
+    xor a
+    ld (_esx_handle), a
+    ld hl, 0
+    ld (_esx_result), hl
+    ret
+xfs_replace_path_valid:
     push hl
     call xfs_scratch_preserve
     pop hl
@@ -41,19 +82,12 @@ xfs_freplace:
     ld (replace_slash), a
     ld (replace_slash + 1), a
 
-    ; Locate the final slash. READDIR and this adapter both bind paths to at
-    ; most 255 non-NUL bytes; reject a longer path before touching scratch RAM.
+    ; Validation already bounded this path to the XFS OPEN field.
     ld hl, (replace_path)
-    ld bc, 256
 xfs_replace_scan_path:
     ld a, (hl)
     or a
     jr z, xfs_replace_path_scanned
-    dec bc
-    ld a, b
-    or c
-    jr z, xfs_replace_path_too_long
-    ld a, (hl)
     cp '/'
     jr nz, xfs_replace_scan_next
     ld (replace_slash), hl
@@ -63,14 +97,6 @@ xfs_replace_scan_path:
 xfs_replace_scan_next:
     inc hl
     jr xfs_replace_scan_path
-
-xfs_replace_path_too_long:
-    ld a, (active_kind)
-    or a
-    call nz, _esx_fclose
-    ld hl, XFS_ERR_NAMETOOLONG
-    call _spxn_rom_error_set
-    jp xfs_replace_close_fail
 
 xfs_replace_path_scanned:
     ; No nested operation changes the slot during this synchronous call.

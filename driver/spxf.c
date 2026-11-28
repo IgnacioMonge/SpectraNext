@@ -34,4 +34,7 @@
 #include "lib/spxf/spxf_stat.c"
 #include "lib/spxf/spxf_opendir.c"
 #include "lib/spxf/spxf_readdir.c"
+#include "lib/spxf/spxf_dirpos.c"
+#include "lib/spxf/spxf_telldir.c"
+#include "lib/spxf/spxf_seekdir.c"
 #include "lib/spxf/spxf_closedir.c"

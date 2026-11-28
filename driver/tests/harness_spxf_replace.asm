@@ -90,6 +90,30 @@ PUBLIC atomic_nested_temp
 atomic_prefix_temp: defm "0:/TARGET.TMP",0
 atomic_foreign_temp: defm "3:/TARGET.TMP",0
 atomic_nested_temp: defm "0:3:/TARGET.TMP",0
+PUBLIC atomic_max_target
+PUBLIC atomic_max_temp
+PUBLIC atomic_max_prefix_temp
+PUBLIC atomic_128
+PUBLIC atomic_prefix_128
+PUBLIC atomic_prefix_empty
+PUBLIC atomic_prefix_space
+atomic_max_target: defm "/"
+                   defs 126,'A'
+                   defb 0
+atomic_max_temp: defm "/"
+                 defs 126,'B'
+                 defb 0
+atomic_max_prefix_temp: defm "0:/"
+                        defs 126,'B'
+                        defb 0
+atomic_128: defm "/"
+            defs 127,'C'
+            defb 0
+atomic_prefix_128: defm "0:/"
+                   defs 127,'C'
+                   defb 0
+atomic_prefix_empty: defm "0:",0
+atomic_prefix_space: defm "0: ",0
 atomic_long_target: defm "/"
                     defs 254,'A'
                     defb 0

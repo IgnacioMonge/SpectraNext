@@ -31,6 +31,7 @@ struct rom_step {
 };
 
 void fake_rom_reset(int16_t detect);
+void fake_rom_tnfs_path(const char *source);
 void fake_rom_expect(struct rom_step step);
 int  fake_rom_drained(void);
 int  fake_rom_position(void);

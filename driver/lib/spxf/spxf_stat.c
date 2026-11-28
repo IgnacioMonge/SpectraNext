@@ -8,7 +8,7 @@ int16_t spxf_stat(const char *path, struct spxf_stat *out,
        mtime 14, ctime 18. Not static-hidden, so a host test can play the
        ROM's part and write into it. */
     uint8_t i;
-    if (spxf_private_path_bad(path) || !out || !raw) return SPXN_EINVAL;
+    if (spxf_private_path_bad(path, 255u) || !out || !raw) return SPXN_EINVAL;
 
     for (i = 0; i < SPXF_STAT_FIXED_SIZE; i++) raw[i] = 0;
 

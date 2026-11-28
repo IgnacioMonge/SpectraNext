@@ -23,8 +23,8 @@ firmware del cartucho. [Registro de la prueba física](status.md#q15-persistence
 
 ## Implementación y pruebas en FuseX
 
-El código implementa la API `0.15.0`. FuseX `1.10.1-fusex-0.3` ejecutó en
-Classic 48K la misma ROM Z80 de 128 KiB de la OTA estable. El instalador y el
+Las pruebas de la API `0.15.0` se realizaron con FuseX `1.10.1-fusex-0.3` en
+Classic 48K y la misma ROM Z80 de 128 KiB de la OTA estable. El instalador y el
 validador de informes reconocen `1.5-540277fd`.
 
 | Prueba | Configuración y resultado |

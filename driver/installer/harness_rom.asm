@@ -364,6 +364,17 @@ name_matches:
     push ix
     pop de
     ld hl,(sv_path)
+    ; GETCWD models root: relative and absolute names identify the same file.
+    ld a,(de)
+    cp '/'
+    jr nz,name_matches_path
+    inc de
+name_matches_path:
+    ld a,(hl)
+    cp '/'
+    jr nz,name_matches_start
+    inc hl
+name_matches_start:
     ld b,24
 name_matches_loop:
     ld a,(de)
@@ -652,9 +663,6 @@ do_open_ready:
     jp finish_ok
 
 do_vclose:
-    ld hl,fault_close
-    call fault_hit
-    jp c,finish_err
     ld a,(sv_a)
     call find_fd
     jp c,finish_err
@@ -662,6 +670,10 @@ do_vclose:
     cp 1
     jr nz,do_vclose_bad_kind
     ld (ix+0),0
+    ; The VFS wrapper frees the file slot before returning a backend error.
+    ld hl,fault_close
+    call fault_hit
+    jp c,finish_err
     xor a
     jp finish_ok
 do_vclose_bad_kind:
@@ -1097,7 +1109,7 @@ do_readdir_scan:
     ld b,a
     ld a,(readdir_index)
     cp b
-    jr nc,do_readdir_eof
+    jp nc,do_readdir_eof
 
     ; Advance the descriptor cursor before examining this table entry.
     ld l,a
@@ -1123,6 +1135,20 @@ do_readdir_scan:
     ; Candidate must be a direct child of the opened directory. Compare the
     ; complete parent path, require one slash, then reject deeper descendants.
     ld hl,(readdir_dir)
+    ld a,(hl)
+    cp '/'
+    jr nz,do_readdir_parent_prefix
+    inc hl
+    ld a,(hl)
+    dec hl
+    or a
+    jr nz,do_readdir_parent_prefix
+    ; Root children may be stored by an absolute or a root-relative OPEN.
+    ld a,(iy+0)
+    cp '/'
+    jr nz,do_readdir_basename
+    inc iy
+    jr do_readdir_basename
 do_readdir_parent_prefix:
     ld a,(hl)
     or a
@@ -1137,6 +1163,7 @@ do_readdir_parent_done:
     cp '/'
     jr nz,do_readdir_scan
     inc iy
+do_readdir_basename:
     ld a,(iy+0)
     or a
     jr z,do_readdir_scan
@@ -1148,7 +1175,7 @@ do_readdir_validate_name:
     or a
     jr z,do_readdir_copy_name
     cp '/'
-    jr z,do_readdir_scan
+    jp z,do_readdir_scan
     inc iy
     jr do_readdir_validate_name
 

@@ -35,6 +35,7 @@ EXTERN _esx_fwrite
 EXTERN _esx_fclose
 EXTERN _spxn_xfs_fseek
 EXTERN _esx_funlink
+EXTERN _esx_frename
 EXTERN _esx_opendir
 EXTERN _esx_readdir
 EXTERN _esx_mkdir
@@ -62,6 +63,8 @@ defc PRESERVE_SIZE     = 64
 
 xfs_test_start:
     ld a,(xfs_test_mode)
+    cp 28
+    jp nc,xfs_boundary_start
     cp 19
     jp nc,xfs_relative_start
 IFDEF SPXN_XFS_KEEP_HANDLES
@@ -278,8 +281,7 @@ xfs_failed_predecessor_close_start:
     jp fail
 
 xfs_failed_predecessor_mode_start:
-    ; A failed implicit close must retain the predecessor's write-only mode:
-    ; READ is rejected locally, while WRITE still reaches its live fd.
+    ; A failed VCLOSE consumes its descriptor; neither I/O nor retry is safe.
     ld a,STAGE_FILE_CREATE
     ld (xfs_stage),a
     ld hl,cfg_path
@@ -304,15 +306,12 @@ xfs_failed_predecessor_mode_start:
     jp nz,fail
 
     call _esx_fwrite
-    ld hl,(_esx_result)
-    ld de,1
-    or a
-    sbc hl,de
+    call result_zero
     jp nz,fail
 
     call _esx_fclose
     ld a,l
-    or a
+    cp $FF
     jp nz,fail
     jp done
 
@@ -444,7 +443,7 @@ ENDIF
     ld a,l
     cp $FF
     jp nz,fail
-    call _esx_fclose
+    jp done
 xfs_relative_close_checked:
     ld a,l
     or a
@@ -674,10 +673,22 @@ xfs_keep_release_failure:
     ld a,l
     cp $FF
     jp nz,fail
+    call _spxn_rom_error
+    ld a,l
+    cp $12
+    jp nz,fail
+    call xfs_keep_read
+    call result_zero
+    jp nz,fail
+    ; Reassignment of the consumed byte must create a fresh live borrow.
+    ld hl,remote_dat
+    call _spxn_xfs_open_keep
+    ld a,l
+    ld (keep_ovl),a
     call xfs_keep_read
     jp nz,fail
     ld a,(xfs_record)
-    cp 'O'
+    cp 'D'
     jp nz,fail
     ld a,(keep_ovl)
     ld l,a
@@ -710,8 +721,7 @@ xfs_keep_seek_failure:
     jp done
 
 xfs_keep_predecessor_start:
-    ; Failed local CLOSE blocks both binding and new retained OPEN, retaining
-    ; its private write-only mode until an explicit retry succeeds.
+    ; Failed local VCLOSE blocks this attempt but consumes its private fd.
     ld hl,cfg_path
     call _esx_fcreate
     ld a,(_esx_handle)
@@ -776,6 +786,176 @@ remote_dat: defm "APP.DAT",0
 remote_missing: defm "MISSING.OVL",0
 keep_ovl: defb 0
 keep_dat: defb 0
+ENDIF
+
+xfs_boundary_start:
+IFDEF SPXN_ROM_HELD
+    push af
+    ld a,1
+    ld (_spxn_rom_held),a
+    pop af
+ENDIF
+    cp 30
+    jp z,xfs_boundary_owned_alias
+    cp 28
+    jr nz,xfs_boundary_invoke_ready
+    ld hl,cfg_path
+    call _esx_fopen_update
+    ld a,(_esx_handle)
+    or a
+    jp z,fail
+xfs_boundary_invoke_ready:
+IFDEF SPXN_XFS_TEST_TNFS_PATH
+    ld a,(xfs_tnfs_alias)
+    or a
+    jr z,xfs_boundary_rom_ready
+    ld hl,($3EB2)
+    ld (xfs_tnfs_original_open),hl
+    ld hl,xfs_tnfs_mock_open
+    ld ($3EB2),hl
+xfs_boundary_rom_ready:
+ENDIF
+    ld hl,xfs_boundary_dest
+    ld (_esx_buf),hl
+    ld hl,(xfs_boundary_path_ptr)
+    call xfs_boundary_invoke
+    ld a,(_esx_handle)
+    ld (xfs_boundary_handle),a
+    ld hl,(_esx_result)
+    ld (xfs_boundary_result),hl
+    call _spxn_rom_error
+    ld (xfs_boundary_error),hl
+    ld a,(xfs_test_mode)
+IFDEF SPXN_XFS_KEEP_HANDLES
+    cp 32
+    jr z,xfs_boundary_keep_read
+ENDIF
+    cp 31
+    jr z,xfs_boundary_write_record
+    cp 28
+    jr nz,xfs_boundary_close
+xfs_boundary_write_record:
+    ld hl,xfs_record
+    ld (_esx_buf),hl
+    ld hl,1
+    ld a,(xfs_test_mode)
+    cp 31
+    jr nz,xfs_boundary_count_ready
+    ld hl,RECORD_SIZE
+xfs_boundary_count_ready:
+    ld (_esx_count),hl
+    call _esx_fwrite
+    ld hl,(_esx_result)
+    ld (xfs_boundary_write),hl
+xfs_boundary_close:
+    call _esx_fclose
+    ld (xfs_boundary_close_result),hl
+    jp done
+IFDEF SPXN_XFS_KEEP_HANDLES
+xfs_boundary_keep_read:
+    ld hl,xfs_record
+    ld (_esx_buf),hl
+    ld hl,4
+    ld (_esx_count),hl
+    call _esx_fread
+    ld hl,(_esx_result)
+    ld (xfs_boundary_read),hl
+    ld a,(xfs_boundary_handle)
+    ld l,a
+    call _spxn_xfs_release_keep
+    ld (xfs_boundary_close_result),hl
+    jp done
+ENDIF
+xfs_boundary_invoke:
+    ld ix,(xfs_boundary_entry)
+    jp (ix)
+xfs_boundary_owned_alias:
+IFDEF SPXN_XFS_KEEP_HANDLES
+    ld hl,cfg_path
+    call _esx_fopen_update
+    ld a,(_esx_handle)
+    ld l,a
+    call _spxn_xfs_use_keep
+    ld a,l
+    or a
+    jp nz,fail
+    ld hl,xfs_record
+    ld (_esx_buf),hl
+    ld hl,1
+    ld (_esx_count),hl
+    call _esx_fwrite
+    call result_zero
+    jp z,fail
+    call _esx_fclose
+    ld a,l
+    or a
+    jp nz,fail
+    jp done
+ELSE
+    jp fail
+ENDIF
+xfs_boundary_entry: defw _esx_fopen
+xfs_boundary_path_ptr: defw xfs_boundary_path
+xfs_boundary_path: defs 258,0
+xfs_boundary_dest: defs 258,0
+xfs_boundary_handle: defb 0
+xfs_boundary_error: defw 0
+xfs_boundary_result: defw 0
+xfs_boundary_write: defw 0
+xfs_boundary_close_result: defw 0
+xfs_boundary_read: defw 0
+
+IFDEF SPXN_XFS_TEST_TNFS_PATH
+; Bounded module classifier stand-in; production provider paging has its own
+; executable gate. Clobber caller registers to bind the OPEN preservation ABI.
+PUBLIC xfs_test_tnfs_path
+xfs_test_tnfs_path:
+    ld (xfs_tnfs_source),hl
+    ld a,(xfs_tnfs_probes)
+    inc a
+    ld (xfs_tnfs_probes),a
+    ld a,(hl)
+    sub '0'
+    cp 4
+    jr nc,xfs_tnfs_current
+    ld b,a
+    inc hl
+    ld a,(hl)
+    cp ':'
+    ld a,b
+    jr z,xfs_tnfs_provider_slot
+xfs_tnfs_current:
+    ld a,($3F6F)
+xfs_tnfs_provider_slot:
+    ld b,a
+    ld a,(xfs_tnfs_slot)
+    cp b
+    ld hl,0
+    jr nz,xfs_tnfs_classified
+    inc l
+xfs_tnfs_classified:
+    ld bc,$BEEF
+    ld de,$D00D
+    ret
+
+; The shared mock stores only short names. This test-only vector records the
+; complete real OPEN input, then opens a short alias with real descriptor I/O.
+xfs_tnfs_mock_open:
+    ld (xfs_tnfs_open_source),hl
+    ld (xfs_tnfs_open_flags),de
+    ld (xfs_tnfs_open_mode),bc
+    ld hl,xfs_tnfs_alias_path
+    ld ix,(xfs_tnfs_original_open)
+    jp (ix)
+xfs_tnfs_original_open: defw 0
+xfs_tnfs_alias_path: defm "/TNFS-LONG",0
+xfs_tnfs_alias: defb 0
+xfs_tnfs_slot: defb 2
+xfs_tnfs_source: defw 0
+xfs_tnfs_open_source: defw 0
+xfs_tnfs_open_flags: defw 0
+xfs_tnfs_open_mode: defw 0
+xfs_tnfs_probes: defb 0
 ENDIF
 
 xfs_guard_fill:

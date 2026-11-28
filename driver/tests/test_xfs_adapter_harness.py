@@ -71,6 +71,8 @@ def build_driver(
         completed = subprocess.run(
             [assembler, "-b", "-m", "-s", f"-O{work}", "-oxfsdriver"]
             + [f"-D{value}" for value in defines]
+            + (["-DSPXN_XFS_TEST_TNFS_PATH"]
+               if any(d.startswith("SPXN_XFS_KEEP_HANDLES") for d in defines) else [])
             + (["-DSPXF_MOUNT_PROFILE_1_6"] if profile else [])
             + [str(source) for source in sources],
             cwd=work,
@@ -88,6 +90,9 @@ def build_driver(
             r"^(\w+)\s*=\s*\$([0-9A-Fa-f]+)\b", map_text, re.MULTILINE
         )
     }
+    scratch = symbols["_spxn_xfs_dir_scratch"]
+    check(not (scratch < 0x6000 + len(image) and 0x6000 < scratch + 256),
+          "fixture executable overlaps its directory scratch")
     return image, symbols
 
 
@@ -415,6 +420,64 @@ def case_overlong_path_is_bounded(image, symbols) -> None:
     )
 
 
+def case_path_preflight(image, symbols) -> None:
+    def probe(entry, path, *, destination=b"/DEST", invalid=True, pointer=None):
+        candidate = bytearray(image)
+
+        def put(name, value):
+            start = symbols[name] - 0x6000
+            candidate[start:start + len(value)] = value
+
+        put("xfs_test_mode", bytes((28 if invalid else 29,)))
+        put("xfs_boundary_entry", symbols[entry].to_bytes(2, "little"))
+        put("xfs_boundary_path", path + b"\0")
+        put("xfs_boundary_dest", destination + b"\0")
+        if pointer is not None:
+            put("xfs_boundary_path_ptr", pointer.to_bytes(2, "little"))
+        result = run_installer(bytes(candidate), [
+            MockFile(CFG_PATH, 0, b"OLD"),
+            MockFile("/", 0, b"", directory=True),
+        ], mounted=(0, 2), start_slot=2)
+        check(result.memory[symbols["xfs_failed"]] == 0,
+              f"path probe failed for {entry} {path!r}")
+        if invalid:
+            calls = [c.name for c in result.calls]
+            check(calls == ["SETMOUNTPOINT", "OPEN", "WRITE", "VCLOSE"],
+                  f"invalid {entry} changed predecessor or reached ROM: {calls}")
+            check(result.memory[symbols["xfs_boundary_write"]] == 1
+                  and result.memory[symbols["xfs_boundary_close_result"]] == 0,
+                  f"invalid {entry} lost predecessor ownership")
+        else:
+            check(any(c.name in ("OPEN", "OPENDIR", "UNLINK", "MKDIR", "CHMOD", "RENAME")
+                      for c in result.calls),
+                  f"valid boundary {entry} was rejected locally")
+        return result
+
+    opening = ("_esx_fopen", "_esx_fcreate", "_esx_fopen_update",
+               "_esx_fopen_write_trunc", "_esx_freplace", "_esx_frename")
+    unary = ("_esx_opendir", "_esx_funlink", "_esx_mkdir", "_esx_commit")
+    if "_spxn_xfs_open_keep" in symbols:
+        opening += ("_spxn_xfs_open_keep",)
+    for entry in opening + unary:
+        for path in (b"", b"/BAD ", b"0:", b"/" + b"A" * 255):
+            probe(entry, path)
+        probe(entry, b"unused", pointer=0)
+    for entry in opening:
+        for prefix in (b"", b"0:"):
+            probe(entry, prefix + b"/" + b"A" * 127)
+            probe(entry, prefix + b"/" + b"A" * 126, invalid=False)
+        probe(entry, b"4:" + b"A" * 126)
+    for entry in unary:
+        limit = 253 if entry == "_esx_commit" else 255
+        probe(entry, b"/" + b"A" * (limit - 1), invalid=False)
+        if entry == "_esx_commit":
+            probe(entry, b"/" + b"A" * limit)
+            probe(entry, b"0:" + b"/" + b"A" * (limit - 1), invalid=False)
+            probe(entry, b"0:" + b"/" + b"A" * limit)
+    for destination in (b"", b"/BAD ", b"/" + b"A" * 127, b"0:/DEST"):
+        probe("_esx_frename", b"/SOURCE", destination=destination)
+
+
 def case_scratch_live_range_is_preserved(image, symbols) -> None:
     result, stage, failed = save(image, symbols, [], mode=4)
     check(failed == 0 and stage == STAGE_OK,
@@ -426,6 +489,84 @@ def case_scratch_live_range_is_preserved(image, symbols) -> None:
     result, stage, failed = save(image, symbols, files, mode=5)
     check(failed == 0 and stage == STAGE_OK,
           f"readdir scratch guard failed at stage {stage}")
+
+
+def case_replace_local_prefix(image, symbols) -> None:
+    def run(path, existing=False, invalid=False):
+        candidate = bytearray(image)
+        for name, value in {
+            "xfs_test_mode": bytes((28 if invalid else 31,)),
+            "xfs_boundary_entry": symbols["_esx_freplace"].to_bytes(2, "little"),
+            "xfs_boundary_path": path.encode("ascii") + b"\0",
+        }.items():
+            start = symbols[name] - 0x6000
+            candidate[start:start + len(value)] = value
+        plain = path[2:] if path[:2] in ("0:", "1:", "2:", "3:") else path
+        canonical = "/" + plain.lstrip("/")
+        files = [MockFile("/", 0, directory=True),
+                 MockFile(CFG_DIR, 0, directory=True)]
+        if invalid:
+            files.append(MockFile(CFG_PATH, 0, b"OLD", capacity=64))
+        elif existing:
+            files.append(MockFile(canonical, 0, b"OLD", capacity=64))
+        files += [MockFile(canonical, slot, b"REMOTE") for slot in (1, 2, 3)]
+        result = run_installer(bytes(candidate), files, mounted=(0, 1, 2, 3),
+                               start_slot=2)
+        check(result.memory[symbols["xfs_failed"]] == 0,
+              f"local replacement harness failed for {path!r}")
+
+        def word(name):
+            start = symbols[name]
+            return int.from_bytes(result.memory[start:start + 2], "little")
+
+        check(all(c.slot == 0 for c in result.calls if c.name != "SETMOUNTPOINT"),
+              f"replacement {path!r} escaped local slot 0")
+        check(all(result.file(canonical, slot=slot).data == b"REMOTE"
+                  for slot in (1, 2, 3)),
+              f"replacement {path!r} changed a nonlocal file")
+        if invalid:
+            check([c.name for c in result.calls] ==
+                  ["SETMOUNTPOINT", "OPEN", "WRITE", "VCLOSE"],
+                  f"invalid replacement {path!r} scanned or closed its predecessor")
+            check(result.memory[symbols["xfs_boundary_handle"]] == 0
+                  and word("xfs_boundary_result") == 0
+                  and word("xfs_boundary_write") == 1
+                  and word("xfs_boundary_close_result") == 0,
+                  f"invalid replacement {path!r} lost predecessor ownership")
+            check(result.file(CFG_PATH).data == b"MLD",
+                  f"invalid replacement {path!r} changed predecessor I/O")
+            return
+        check(result.memory[symbols["xfs_boundary_handle"]] != 0
+              and word("xfs_boundary_result") == int(existing)
+              and word("xfs_boundary_write") == len(RECORD)
+              and word("xfs_boundary_close_result") == 0,
+              f"replacement {path!r} misclassified existing={existing}")
+        opens = result.named("OPEN")
+        check(len(opens) == 1 and opens[0].path == plain
+              and opens[0].de == (O_WRITE_TRUNC if existing else O_CREATE_TRUNC)
+              and not opens[0].failed,
+              f"replacement {path!r} did not open its local target exactly once")
+        stored = result.file(canonical) or result.file(plain)
+        check(stored is not None and stored.data == RECORD,
+              f"replacement {path!r} did not store the exact record")
+        parent = CFG_DIR if "/CFG/" in canonical else "/"
+        check(result.first("OPENDIR").path == parent,
+              f"replacement {path!r} scanned the wrong parent")
+        check(bool(result.named("GETCWD")) == ("/" not in plain),
+              f"replacement {path!r} resolved the wrong cwd")
+        check(not existing or not result.named("MKDIR"),
+              f"existing replacement {path!r} followed the new-file path")
+
+    for path in ("0:APP.CFG", "0:/APP.CFG", "0:/CFG/APP.CFG"):
+        for existing in (False, True):
+            run(path, existing=existing)
+    for slot in (1, 2, 3):
+        for path in (f"{slot}:APP.CFG", f"{slot}:/APP.CFG"):
+            run(path, invalid=True)
+    for path in ("/", "0:/", "CFG/", "0:CFG/", "/CFG/", "0:/CFG/"):
+        run(path, invalid=True)
+    for slot in (0, 1, 2, 3):
+        run(f"0:{slot}:/APP.CFG", invalid=True)
 
 
 def case_relative_replace_uses_current_directory(image, symbols) -> None:
@@ -469,13 +610,11 @@ def case_relative_replace_uses_current_directory(image, symbols) -> None:
             if mode == 19
             else ["CLOSEDIR"]
             if mode == 22
-            else ["VCLOSE", "VCLOSE"]
-            if mode == 23
             else ["VCLOSE"]
         )
         check(
             [c.name for c in after] == expected,
-            f"GETCWD failure lost close-retry ownership: {after}",
+            f"GETCWD failure changed descriptor cleanup: {after}",
         )
         check(
             len(result.named("SETMOUNTPOINT")) == (1 if mode in (19, 26, 27) else 2),
@@ -559,7 +698,7 @@ def case_failed_predecessor_close_blocks_open(image, symbols) -> None:
           f"failed directory close was not retried as CLOSEDIR: {closes}")
 
 
-def case_failed_predecessor_close_preserves_mode(image, symbols) -> None:
+def case_failed_file_close_consumes_descriptor(image, symbols) -> None:
     files = [
         MockFile(CFG_DIR, 0, b"", directory=True),
         MockFile(CFG_PATH, 0, b"OLD"),
@@ -572,8 +711,7 @@ def case_failed_predecessor_close_preserves_mode(image, symbols) -> None:
     check(not result.named("READ"),
           "a retained write-only predecessor reached ROM READ")
     writes = result.named("WRITE")
-    check(len(writes) == 1 and not writes[0].failed and writes[0].out_bc == 1,
-          f"a retained write-only predecessor did not permit WRITE: {writes}")
+    check(not writes, "a consumed predecessor reached ROM WRITE")
     opens = result.named("OPEN")
     check(len(opens) == 1,
           "a new OPEN ran after the predecessor VCLOSE failed")
@@ -581,8 +719,8 @@ def case_failed_predecessor_close_preserves_mode(image, symbols) -> None:
         call.name for call in result.calls
         if call.name in ("CLOSEDIR", "VCLOSE")
     ]
-    check(closes == ["VCLOSE", "VCLOSE"],
-          f"failed file close was not retried as VCLOSE: {closes}")
+    check(closes == ["VCLOSE"],
+          f"failed file close retried a consumed descriptor: {closes}")
 
 
 def case_seek_uses_live_file_descriptor(image, symbols) -> None:
@@ -597,6 +735,64 @@ def case_seek_uses_live_file_descriptor(image, symbols) -> None:
           f"seek registers are not fd/SEEK_SET/DEHL=2: {seek}")
 
 
+def case_retained_tnfs_paths(image, symbols) -> None:
+    cases = [("R" * size, 2, True, 1, False) for size in (128, 255)]
+    cases += [("2:" + "R" * size, 2, True, 1, False) for size in (128, 253)]
+    cases += [("SHORT", slot, True, 0, False) for slot in (0, 2)]
+    cases += [("0:" + "R" * 128, 2, False, 1, False),
+              ("R" * 128, 0, False, 1, True)]
+    cases += [(path, 2, False, 0, True)
+              for path in ("", "BAD ", "R" * 256)]
+    for path, slot, accepted, probes, predecessor in cases:
+        candidate = bytearray(image)
+        for name, value in {
+            "xfs_test_mode": bytes((28 if predecessor else 32,)),
+            "xfs_boundary_entry": symbols["_spxn_xfs_open_keep"].to_bytes(2, "little"),
+            "xfs_boundary_path": path.encode("ascii") + b"\0",
+            "xfs_tnfs_alias": b"\1",
+        }.items():
+            start = symbols[name] - 0x6000
+            candidate[start:start + len(value)] = value
+        files = [MockFile(CFG_PATH, 0, b"OLD", capacity=32),
+                 MockFile("/TNFS-LONG", 0, b"DATA"),
+                 MockFile("/TNFS-LONG", 2, b"DATA")]
+        result = run_installer(bytes(candidate), files, mounted=(0, 2), start_slot=slot)
+
+        def word(name):
+            start = symbols[name]
+            return int.from_bytes(result.memory[start:start + 2], "little")
+
+        check(result.memory[symbols["xfs_failed"]] == 0,
+              f"retained path fixture failed len={len(path)} slot={slot}")
+        check(result.memory[symbols["xfs_tnfs_probes"]] == probes,
+              f"wrong retained provider probe count len={len(path)} slot={slot}")
+        handle = result.memory[symbols["xfs_boundary_handle"]]
+        check(bool(handle) == accepted,
+              f"retained path acceptance changed len={len(path)} slot={slot}")
+        if accepted:
+            check(word("xfs_tnfs_open_source") == symbols["xfs_boundary_path"]
+                  and word("xfs_tnfs_open_flags") == O_RDONLY
+                  and word("xfs_tnfs_open_mode") == 0,
+                  "provider inspection corrupted retained OPEN arguments")
+            check(word("xfs_boundary_read") == 4
+                  and result.memory[symbols["xfs_record"]:symbols["xfs_record"] + 4] == b"DATA"
+                  and word("xfs_boundary_close_result") == 0,
+                  "long TNFS descriptor did not read and release its actual data")
+            check([c.name for c in result.calls] == ["OPEN", "READ", "VCLOSE"]
+                  and result.named("OPEN")[0].slot == slot,
+                  "retained TNFS read selected or mutated another mount")
+        elif predecessor:
+            check([c.name for c in result.calls] ==
+                  ["SETMOUNTPOINT", "OPEN", "WRITE", "VCLOSE"]
+                  and word("xfs_tnfs_open_source") == 0
+                  and word("xfs_boundary_write") == 1
+                  and word("xfs_boundary_close_result") == 0
+                  and result.file(CFG_PATH).data == b"MLD",
+                  "invalid retained path probed I/O or lost its predecessor")
+        else:
+            check(not result.calls, "non-TNFS prefixed long path reached the ROM")
+
+
 def case_retained_handles(held=False) -> None:
     base, base_symbols = build_driver()
     check(not any(name in base_symbols for name in
@@ -604,10 +800,11 @@ def case_retained_handles(held=False) -> None:
           "optional retained API leaked into the default build")
     image, symbols = build_driver((
         "SPXN_XFS_STATE_BASE=$5B30",
-        "SPXN_XFS_DIR_SCRATCH=$7000",
+        "SPXN_XFS_DIR_SCRATCH=$7800",
         "SPXN_XFS_SCRATCH_PRESERVE_SIZE=0",
         "SPXN_XFS_KEEP_HANDLES=1",
     ) + (("SPXN_ROM_HELD=1",) if held else ()))
+    case_retained_tnfs_paths(image, symbols)
     case_relative_replace_uses_current_directory(image, symbols)
     files = [MockFile("APP.OVL", 2, b"OVLY"),
              MockFile("APP.DAT", 2, b"DATA"),
@@ -615,6 +812,8 @@ def case_retained_handles(held=False) -> None:
     result, stage, failed = save(image, symbols, files, mode=9)
     check(failed == 0 and stage == STAGE_OK,
           f"retained files/local config failed at stage {stage}")
+    check(result.memory[symbols["xfs_tnfs_probes"]] == 0,
+          "ordinary short retained files unexpectedly probed a provider")
     opens = result.named("OPEN")
     check([(c.path, c.slot) for c in opens] ==
           [("APP.OVL", 2), ("APP.DAT", 2), (CFG_PATH, 0)],
@@ -646,23 +845,27 @@ def case_retained_handles(held=False) -> None:
         elif mode == 11:
             closes = run.named("VCLOSE")
             check(len(closes) == 2 and closes[0].failed and not closes[1].failed,
-                  "failed release did not preserve caller ownership for retry")
+                  "failed release or fresh reassignment cleanup changed")
             check(len(run.named("READ")) == 1,
-                  "release failure lost the borrow or success kept it active")
+                  "release failure left a stale borrow active")
+            opens = run.named("OPEN")
+            check(len(opens) == 2 and opens[0].out_a == opens[1].out_a
+                  and run.named("READ")[0].index > opens[1].index,
+                  "same-byte reassignment did not bind a fresh descriptor")
         elif mode == 12:
             check(len(run.named("LSEEK")) == 1 and run.named("LSEEK")[0].failed,
                   "seek failure was not propagated")
         elif mode in (13, 15):
             check(len(run.named("OPEN")) == 1 and not run.named("READ"),
                   "failed predecessor close permitted replacement OPEN or READ")
-            check(len(run.named("VCLOSE")) == 2,
-                  "failed predecessor close lost its owned descriptor")
+            check(len(run.named("VCLOSE")) == 1,
+                  "failed predecessor close retried a consumed descriptor")
         elif mode in (14, 16):
             check(run.named("OPEN")[0].out_a == 255 and
-                  len(run.named("VCLOSE")) == (2 if mode == 16 else 1) and
+                  len(run.named("VCLOSE")) == 1 and
                   run.named("VCLOSE")[0].a == 255 and
                   run.named("VCLOSE")[0].failed == (mode == 16) and
-                  not run.named("VCLOSE")[-1].failed and not run.named("READ"),
+                  not run.named("READ"),
                   "unrepresentable fd $FF was not physically closed/rejected")
         elif mode == 17:
             check(not run.named("READ") and len(run.named("VCLOSE")) == 1,
@@ -675,10 +878,14 @@ def case_retained_handles(held=False) -> None:
                   closes[0].index > opens[1].index and
                   all(not c.failed for c in closes),
                   "idempotent cleanup closed a borrow or called ROM when empty")
-    added = ((symbols["xfs_adapter_end"] - symbols["_spxn_xfs_close_active"]) -
-             (base_symbols["xfs_adapter_end"] - base_symbols["_esx_fopen"]))
+    added = ((symbols["xfs_adapter_code_end"] - symbols["_spxn_xfs_close_active"]) -
+             (base_symbols["xfs_adapter_code_end"] - base_symbols["_esx_fopen"]))
     check(symbols["_spxn_xfs_state_end"] == base_symbols["_spxn_xfs_state_end"],
           "retained extension moved fixed state ABI")
+    run, stage, failed = save(image, symbols, [MockFile(CFG_PATH, 0, b"OLD")], mode=30)
+    check(failed == 0 and stage == STAGE_OK and len(run.named("VCLOSE")) == 1
+          and len(run.named("WRITE")) == 1,
+          "same-byte keep binding closed an owned file before rejecting it")
     print(f"Retained adapter gate: PASS (+{added} CODE, +0 BSS bytes)")
 
 
@@ -748,8 +955,10 @@ def main() -> int:
     case_missing_parent_is_rejected(image, symbols)
     case_existing_long_name_is_not_recreated(image, symbols)
     case_overlong_path_is_bounded(image, symbols)
+    case_path_preflight(image, symbols)
+    case_replace_local_prefix(image, symbols)
     case_failed_predecessor_close_blocks_open(image, symbols)
-    case_failed_predecessor_close_preserves_mode(image, symbols)
+    case_failed_file_close_consumes_descriptor(image, symbols)
     case_seek_uses_live_file_descriptor(image, symbols)
     case_relative_replace_uses_current_directory(image, symbols)
     case_retained_handles()

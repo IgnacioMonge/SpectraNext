@@ -19,6 +19,15 @@ page switch and store the slot at `$1006` before copying the path. Stable
 1.5 is the binary comparison baseline. Physical persistence acceptance uses
 the separate [Q15 procedure](persistence.md).
 
+In both images XFS page `$0B` writes the OPEN name at `$1008` and flags
+at `$1088`. RENAME puts the second name at `$1088`, and CHMOD writes mode
+at `$1106`. TNFS (module ID `$FA`) serializes paths separately. The XFS
+VCLOSE backend-error exit releases the file mapping and VFS slot before
+returning carry. On 1.5 the public SIZE/FREE vectors call the path parser
+at `$0D62`. On the reviewed beta they call the mount dispatcher at `$0D68`,
+and the XFS module returns the KiB count in DEHL. The beta's bundled
+`engine-local` self-test specifies the `image` command and 6,912-byte SCR.
+
 On Classic 48K, the official Windows FuseX release `1.10.1-fusex-0.3`
 returned `VERSION 1.5-540277fd` via operation 15. The complete 128 KiB
 Spectranet ROM in the ZIP matches the stable OTA Z80 flash (SHA-256

@@ -16,6 +16,13 @@ static const char a_path[] = "/A";
 static const char b_path[] = "/B";
 static const char root[] = "/";
 
+uint8_t spxn_rom_tnfs_path(const char *source)
+{
+    (void)source;
+    assert(0);  /* Short paths never need a provider lookup. */
+    return 0;
+}
+
 uint8_t spxn_rom_hlcall(uint16_t entry) SPXN_FASTCALL
 {
     if (entry == ROM_SETMOUNTPOINT) selected = spxn_regs.a;

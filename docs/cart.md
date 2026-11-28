@@ -101,6 +101,12 @@ engine returns the ordinary unknown-engine error. [ZIP operations](https://docs.
 Use `"jsonpath $.field"` for JSONPath; the generic operation string avoids a
 resident 256-byte concatenation buffer and permits other controller engines.
 
+The `1.6-5fa04408` beta accepts `image 256 192 scr resize=bilinear`
+(`SPXENGINE_IMAGE_SCR`) on PNG/JPEG input. The controller's self-test expects
+a 6,912-byte SCR. Raw `-3` from `image` maps to `SPXENGINE_EARGV` in both
+the blocking call and the asynchronous result. Use `SPXENGINE_EENGINE` to
+select a preconverted asset on firmware without that engine.
+
 ### Asynchronous engine calls
 
 Link `spxengine.c`, `spxengine_async.c`, `spxengine_async_rom.asm` and the

@@ -39,13 +39,15 @@
 #define ROM_UNLINK         0x3EB4  /* IXCALL: HL path */
 #define ROM_MKDIR          0x3EB7  /* IXCALL: HL path */
 #define ROM_RMDIR          0x3EBA  /* IXCALL: HL path */
+#define ROM_SIZE           0x3EBD  /* slot ABI on reviewed beta only */
+#define ROM_FREE           0x3EC0
 #define ROM_STAT           0x3EC3  /* IXCALL: HL path, DE result */
 #define ROM_CHMOD          0x3EC6  /* IXCALL: HL path, DE mode */
 #define ROM_READ           0x3EC9  /* HLCALL: A fd, DE buf, BC max */
 #define ROM_WRITE          0x3ECC  /* IXCALL: A fd, HL buf, BC len */
 #define ROM_LSEEK          0x3ECF  /* IXCALL: A fd, C whence, DEHL offset */
 #define ROM_VCLOSE         0x3ED2  /* HLCALL: A fd */
-#define ROM_READDIR        0x3ED8  /* HLCALL: A dir, DE 256-byte name buf */
+#define ROM_READDIR        0x3ED8  /* DE name buf, or DE=0 + IXCALL: HL cookie, C tell/seek */
 #define ROM_CLOSEDIR       0x3EDB  /* HLCALL: A dir */
 #define ROM_RENAME         0x3EE4  /* IXCALL: HL source, DE destination */
 #define ROM_SETMOUNTPOINT  0x3EE7  /* HLCALL: A slot 0..3 */
@@ -100,6 +102,10 @@ extern uint8_t spxn_rom_held;
    never compare it whole. */
 uint8_t spxn_rom_hlcall(uint16_t addr) SPXN_FASTCALL;
 uint8_t spxn_rom_ixcall(uint16_t addr) SPXN_FASTCALL;
+
+/* Identify the provider for an already validated source path without
+   selecting a mount. Used only when a name exceeds an XFS field. */
+uint8_t spxn_rom_tnfs_path(const char *source) SPXN_FASTCALL;
 
 /* Cartridge probe on CTRLREG $033B (docs/cart.md): 1 Spectranext,
    0 classic Spectranet, -1 nothing. Preserves the SDK-compatible final

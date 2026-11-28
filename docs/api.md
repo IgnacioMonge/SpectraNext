@@ -7,7 +7,7 @@ Use the driver from foreground code on a Classic 48K ZX Spectrum. The public hea
 ## TCP API and state
 
 The public contract is [`spxn.h`](../driver/spxn.h). It exposes API version
-`0.15.0` as `SPXN_API_VERSION` (`0x000F00`) and the following operations:
+`0.16.0` as `SPXN_API_VERSION` (`0x001000`) and the following operations:
 
 | Function | Contract |
 | --- | --- |
@@ -132,11 +132,28 @@ separate unsigned result; close; unlink; mkdir/rmdir; rename; commit; atomic
 replace; and directory iteration. `READDIR` returns one NUL-terminated filename,
 not an esxDOS dirent, and requires a 256-byte destination.
 
+On XFS in 1.5 and 1.6, `spxf_telldir(dir, &pos)` saves a four-byte
+`struct spxf_dirpos`. Use `spxf_seekdir(dir, &pos)` on the same open,
+unchanged directory to resume at the next entry. Other providers must
+implement the directory cursor ABI.
+
+`spxf_space(slot, SPXF_SPACE_TOTAL, &kib)` and `SPXF_SPACE_FREE` read a
+32-bit KiB count on the reviewed 1.6 beta. Zero free is a successful result.
+On stable 1.5 the driver returns `SPXN_ENOTSUP`; an unmounted slot or a
+provider error on the beta returns `SPXN_EROM`. The output changes only on
+success. The archive links this feature on demand. Direct-source users add
+`spxf_space.c` and `spxf_space_rom.asm`.
+
 Storage rules that consumers must preserve:
 
 - Select the intended slot before each batch of path operations. Slot 0
   normally mounts local XFS. HTTP(S) mounts are read-only. Store configuration
   and saves on local XFS.
+- Allow up to 127 name bytes for open, rename and replacement, and 253 for
+  commit. A valid `0:`–`3:` prefix on an accepted input is separate from
+  the XFS name. Native calls and retained reads recognize TNFS mounts and
+  preserve the existing 255-byte total there. After a file
+  close error, propagate the error and discard the descriptor.
 - Commit new RAM-backed files when they need to survive power-off. A previous
   commit does not identify where a subsequent write lands on layered firmware.
   Use the [storage guide](storage.md) for the version-specific rules.
@@ -229,5 +246,12 @@ Join success means request acceptance; the consumer checks Wi-Fi/IP completion.
 The optional asynchronous engine module runs on channel 1. Submit with
 `spxengine_async()` and poll with `spxengine_result()` from the foreground.
 Link it with the default channel-0 matchmaking configuration. [Engine contract](cart.md#asynchronous-engine-calls).
+
+On `1.6-5fa04408`, pass `SPXENGINE_IMAGE_SCR` to either engine entry point
+to convert PNG/JPEG input into a 6,912-byte Spectrum screen. After async
+completion, open the result on local RAM XFS. `zip list` and
+`zip extract 'member'` use the same entry points. A missing engine returns
+`SPXENGINE_EENGINE`, so an application can load a preconverted resource on
+stable firmware.
 
 The native archive pulls each requested operation and its dependencies.

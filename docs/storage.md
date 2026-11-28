@@ -66,8 +66,8 @@ and leaves the previous ROM diagnostic in place.
 | `UNLINK` | `$3EB4` | `HL` = path | — |
 | `MKDIR` | `$3EB7` | `HL` = path | — |
 | `RMDIR` | `$3EBA` | `HL` = path | — |
-| `SIZE` | `$3EBD` | `A` = mount point | unusable in stable XFS ROM; see below |
-| `FREE` | `$3EC0` | `A` = mount point | unusable in stable XFS ROM; see below |
+| `SIZE` | `$3EBD` | `A` = mount slot on reviewed 1.6 ABI | total KiB in DEHL |
+| `FREE` | `$3EC0` | `A` = mount slot on reviewed 1.6 ABI | free KiB in DEHL |
 | `STAT` | `$3EC3` | `HL` = path, `DE` = result buffer | struct at `(DE)`; fixed fields end at offset 22 and strings follow |
 | `CHMOD` | `$3EC6` | `HL` = path, `DE` = file mode | — |
 | `READ` | `$3EC9` | `A` = fd, **`DE`** = buffer, `BC` = max | `BC` = bytes read |
@@ -76,6 +76,7 @@ and leaves the previous ROM diagnostic in place.
 | `VCLOSE` | `$3ED2` | `A` = fd | — |
 | `VPOLL` | `$3ED5` | **unverified** | — |
 | `READDIR` | `$3ED8` | `A` = dir handle, `DE` = 256-byte buffer | NUL filename at `(DE)` |
+| `READDIR` cursor | `$3ED8` | `A` = dir, `DE` = 0, `HL` = four-byte cookie, `C` = 0 tell / 1 seek | carry clear on success |
 | `CLOSEDIR` | `$3EDB` | `A` = dir handle | — |
 | `CHDIR` | `$3EDE` | `HL` = path | — |
 | `GETCWD` | `$3EE1` | `DE` = buffer | NUL path at `(DE)` |
@@ -100,9 +101,12 @@ present. The portable `spxf_rename()` always uses public `$3EE4`. Stable 0.8 is
 not a supported platform target; the driver never calls its private module
 address.
 
-`SIZE` and `FREE` are likewise unusable in that stable module, and the
-controller XFS command set has no matching operations. The public driver exposes
-neither call. Capacity diagnostics belong to `spxinfo_read()` instead.
+On stable 1.5 both capacity vectors enter the path dispatcher. On the
+1.6 beta they enter the mount dispatcher directly with the slot in A.
+`spxf_space()` checks the live vector and slot-dispatch instructions before
+the call and returns `SPXN_ENOTSUP` for an unknown layout. Local RAM and USB
+provide counters. The provider decides which backing store an overlay reports.
+TNFS on the reviewed beta returns an error. No slot change is required.
 
 `LSEEK` uses `C=0/1/2` for `SEEK_SET`/`SEEK_CUR`/`SEEK_END`. Its
 32-bit signed input is `DEHL`, and platform-minimum firmware `0.9-6fc153a3`
@@ -228,7 +232,13 @@ see `status.md`.
   `%fs n` selects a slot, it does not mount. The dispatcher trims trailing
   spaces backwards without a lower bound (`$0E7C` in `1.4-5217bab9`), and
   `RENAME` does not prefix-parse its destination. Native `spxf_*` paths
-  must contain 1–255 bytes and cannot end in ASCII space. Both `spxf_rename()`
+  require a nonempty name without a trailing ASCII space. The complete input
+  fits in 255 bytes plus NUL. In XFS, OPEN and both RENAME fields accept
+  127 name bytes plus NUL, and CHMOD accepts 253 plus NUL. The ROM removes
+  only an initial `0:`–`3:` from a source path. For a longer field, native
+  OPEN, RENAME and CHMOD and compact retained reads check the owning module.
+  TNFS keeps its 255-byte total. RENAME uses the source slot for both names.
+  Short names require no provider lookup. Both `spxf_rename()`
   and `spxf_replace_atomic()` reject an `N:` destination with `SPXN_EINVAL`.
   Atomic replacement validates both paths before its first ROM call.
 - In the reviewed 1.4 and stable 1.5 images, XFS `UNLINK`, `MKDIR`, `RMDIR`
@@ -287,7 +297,7 @@ the ROM, and `spxf_close_all()` for a clean exit.
 unit over the shared ROM trampoline. An atomic-only consumer links
 that file and `spxn_rom.asm`; it does not pull `spxf.c`, its handle state, or
 any unrelated public `spxf_*` function. The guarded `sdcc_iy` composition adds
-803 bytes CODE and 0 bytes BSS over the same empty ROM-bridge baseline.
+806 bytes CODE and 0 bytes BSS over the same empty ROM-bridge baseline.
 It verifies the committed temp and the visible destination by length and
 contents with a 64-byte stack buffer. If the destination differs after
 successful rename, only an `OPEN` of the temp reporting `ENOENT` permits
@@ -306,8 +316,10 @@ diagnostic operation when attribution matters.
 The compact `esx_*` adapter owns exactly one live compatibility handle. Opening
 another file or directory closes the predecessor; `_esx_fclose()` closes that
 owned handle and does not use a caller-assigned `esx_handle` as a descriptor.
-A failed `VCLOSE` or `CLOSEDIR` retains the owned descriptor and blocks a
-replacement open; the caller can retry `_esx_fclose()` without losing its kind.
+A failed predecessor close stops the current open. XFS releases the file
+descriptor on a backend `VCLOSE` error. Propagate the error and discard
+the descriptor. A failed compact `CLOSEDIR` retains the active directory
+for a close retry. Invalid input paths are rejected before either close.
 Its fixed state and 256-byte `READDIR` scratch are consumer memory-map inputs:
 define `SPXN_XFS_STATE_BASE` and `SPXN_XFS_DIR_SCRATCH` at assembly time. The
 adapter deliberately has no address defaults: omitting either binding is an
@@ -330,21 +342,20 @@ symbols to its documented map. Protecting only its file browser is insufficient:
 
 The adapter is one code section, so a consumer that links it into several
 small overlays pays for every call in each copy. Define any of these when
-assembling it to leave unused calls out. The table gives the measured CODE
-saving for each define. The DIR and CREATE savings assume NO_REPLACE.
+assembling it to leave unused calls out.
 
 | Define | Removes |
 |---|---|
-| `SPXN_XFS_NO_REPLACE` | `esx_freplace()` and its parent scan (405 bytes) |
-| `SPXN_XFS_NO_DIR` | `esx_opendir()`, `esx_readdir()` (150 bytes) |
-| `SPXN_XFS_NO_UPDATE` | `esx_fopen_update()`, `esx_fseek_end()` (66 bytes) |
-| `SPXN_XFS_NO_COMMIT` | `esx_commit()` (21 bytes) |
-| `SPXN_XFS_NO_CREATE` | `esx_fcreate()` (11 bytes) |
+| `SPXN_XFS_NO_REPLACE` | `esx_freplace()` and its parent scan |
+| `SPXN_XFS_NO_DIR` | `esx_opendir()`, `esx_readdir()` |
+| `SPXN_XFS_NO_UPDATE` | `esx_fopen_update()`, `esx_fseek_end()` |
+| `SPXN_XFS_NO_COMMIT` | `esx_commit()` |
+| `SPXN_XFS_NO_CREATE` | `esx_fcreate()` |
 
 `esx_freplace()` scans directories and may create, so `NO_DIR` and
 `NO_CREATE` require `NO_REPLACE`; assembly fails otherwise. With all five the
 adapter keeps read, write-truncate, close, seek, unlink, rename, mkdir and init
-in 518 bytes (1171 in full; both without `SPXN_XFS_KEEP_HANDLES` and with a
+in 674 bytes (1379 in full, both without `SPXN_XFS_KEEP_HANDLES` and with a
 zero preserve size). `make adapter-check` links that smallest surface and
 checks which symbols remain.
 
@@ -369,20 +380,14 @@ borrows one caller-owned encoded handle for ordinary `esx_fread`, absolute
 seek and end seek, returning 1 or zero. The ordinary close and replacement
 open detach a borrow without physically closing it. WRITE rejects a borrow.
 `release_keep` physically closes the supplied descriptor, returning zero or
-`$FF`; only success detaches a matching current borrow. A failed release
-preserves ownership and the active borrow for retry. Encoded zero is invalid.
-`use_keep(0)` closes/detaches its predecessor before
-returning failure; a failed predecessor close still preserves that predecessor.
-ROM fd `$FF` is physically closed and rejected because it cannot be encoded.
-If that rejection CLOSE fails, the public handle stays zero and READ/WRITE are disabled,
-while private ownership remains available for an `esx_fclose()` retry.
-`close_active()` returns zero without a ROM call when no descriptor is active;
-otherwise it delegates to the ordinary close, returning zero or `$FF`. Use it
-for idempotent cleanup even when `esx_handle` is zero: failed predecessor closes
-and rejected fd `$FF` may retain private ownership. A borrowed descriptor only
-detaches; its caller must still release the retained ID.
-A failed predecessor close blocks retained opens/binds and preserves the
-predecessor's private descriptor and mode. Existing path APIs still pin slot 0.
+`$FF`. Discard the token after either result. A matching borrow is detached,
+including on a backend error. Encoded zero is invalid. Passing an owned active
+file's own number to `use_keep` is rejected before close. `use_keep(0)`
+closes or detaches the predecessor and returns failure. ROM fd `$FF` cannot
+be encoded, so the adapter closes it once and reports failure.
+`close_active()` returns zero when idle and otherwise delegates to ordinary
+close. Closing a borrowed descriptor detaches it. The caller still owns its
+retained token until release. Existing local path APIs select slot 0.
 
 Keep the retained IDs separately; assigning `esx_handle` does not bind one.
 Initialize the adapter only before opening handles: init clears private state,
@@ -396,10 +401,11 @@ does not promise that any particular protocol caches files. ROM-held builds
 retain the existing outer DI, paging and buffer contracts.
 
 The executable adapter gate checks retained remote handles across local
-configuration writes, descriptor seeks, detachment, release retry, invalid
+configuration writes, descriptor seeks, detachment, failed release and fd reuse, invalid
 handles and OPEN/LSEEK/predecessor-close failures in both ROM bridge modes.
-The optional extension adds 173 bytes CODE and zero BSS in the isolated
-adapter composition; the option-off artifact and fixed state ABI are unchanged.
+The optional extension adds 248 bytes of adapter code and zero BSS. The full
+adapter with retained handles occupies 1627 bytes of code. Its fixed state
+occupies 20 bytes.
 
 ### Native and compact handle ownership
 
@@ -504,10 +510,26 @@ The ROM reports end-of-directory as carry with `A=$21`
 `spxn_rom_error()` to terminate iteration. On either carry result the filename
 buffer is unspecified and must not be inspected.
 
-The compatibility adapter's `esx_freplace()` accepts at most 255 non-NUL path
-bytes and reports ROM-style `$15` locally for a longer path. Its positive
+The compatibility adapter's `esx_freplace()` accepts at most 127 name bytes
+and reports ROM-style `$15` locally for a longer path. Its positive
 existence scan compares the raw `READDIR` filename; the separate 14-byte name
 cap applies only to the synthesized legacy dirent returned to product browsers.
+Replacement uses slot 0. Its optional `0:` prefix is stripped before both
+the parent scan and OPEN. A different explicit slot or an empty basename
+returns failure before the predecessor is closed.
+
+On XFS 1.5 and 1.6, `spxf_telldir` and `spxf_seekdir` pass an opaque
+four-byte position to READDIR through IXCALL. A saved position belongs to
+the same open directory and assumes its entries have not changed. Other
+providers need the same ABI. Cursor requests propagate ROM errors.
+
+Build `driver/build/cursor-space-proof.tap` with `make -C driver cursor-space-proof`.
+Run it on slot 0 mounted as `xfs://ram/` with `/SPX016` absent. It creates
+two files, saves a cursor, advances and replays the next directory entry.
+On `1.5-540277fd` it also checks fallback for capacity and the image engine.
+On `1.6-5fa04408` it checks total/free KiB, extracts a known PNG from ZIP,
+compares its bytes and asks the controller to generate a 6,912-byte SCR.
+The TAP removes its test directory on success.
 
 Build `driver/build/mount-proof.tap` with `make mount-proof`. Its bounded proof
 mounts the canonical HTTPS test tree in slot 3, reads one remote file, switches

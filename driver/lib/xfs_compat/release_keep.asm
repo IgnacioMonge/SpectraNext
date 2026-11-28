@@ -1,5 +1,5 @@
-; L = encoded fd+1. Returns 0 / $FF; failure leaves caller ownership intact.
-; A successful close detaches this fd if it is currently borrowed.
+; L = encoded fd+1. Returns 0 / $FF; VCLOSE consumes it even on backend error.
+; Detach a matching borrow on either result; the caller must discard its token.
 
 IFNDEF SPXN_AGGREGATE
 defc SPXN_LIB_MEMBER = 1
@@ -20,8 +20,7 @@ PUBLIC _spxn_xfs_release_keep
     ld hl, ROM_VCLOSE
     call _spxn_rom_hlcall
     pop de
-    bit 0, l
-    jp nz, xfs_close_fail
+    push af
     ld a, (active_kind)
 IFNDEF SPXN_XFS_NO_REPLACE
     and $7F
@@ -33,6 +32,9 @@ ENDIF
     cp e
     call z, xfs_clear_state
 xfs_keep_released:
+    pop af
+    bit 0, l
+    jp nz, xfs_close_fail
     ld hl, 0
     ret
 ENDIF

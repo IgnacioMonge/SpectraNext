@@ -6,15 +6,32 @@ EXTERN _esx_fclose
 EXTERN xfs_open_restore_fail
 EXTERN xfs_open_selected
 EXTERN xfs_select_slot0
+EXTERN xfs_validate_open_path
+IFDEF SPXN_XFS_KEEP_HANDLES
+EXTERN xfs_validate_keep_path
+ENDIF
 ENDIF
 xfs_open:
 IFDEF SPXN_LIB_MEMBER
 PUBLIC xfs_open
 ENDIF
+    push af
+IFDEF SPXN_XFS_KEEP_HANDLES
+    cp 3
+    jr nz, xfs_open_validate_local
+    call xfs_validate_keep_path
+    jr xfs_open_validated
+xfs_open_validate_local:
+ENDIF
+    call xfs_validate_open_path
+IFDEF SPXN_XFS_KEEP_HANDLES
+xfs_open_validated:
+ENDIF
+    jr c, xfs_open_path_invalid
+    pop af
     ; A carries the requested mode.  Preserve OPEN arguments while the common
-    ; close path releases any predecessor; do not overwrite active_mode until
-    ; that close succeeds, so a failed close retains the predecessor's I/O
-    ; guard.
+    ; close path releases any predecessor. Preserve active_mode until it
+    ; succeeds because a failed CLOSEDIR retains directory ownership.
     ld (active_path), hl
     push hl
     push de
@@ -46,4 +63,11 @@ ENDIF
     call xfs_select_slot0
 IFDEF SPXN_LIB_MEMBER
     jp xfs_open_selected
+ELSE
+    jr xfs_open_selected
 ENDIF
+xfs_open_path_invalid:
+    pop af
+    xor a
+    ld (_esx_handle), a
+    ret

@@ -7,7 +7,7 @@
    error path, including quoted fragments and the ASCII space separator. */
 static int16_t engine_error_minus_three(const char *operation)
 {
-    char name[4];  /* cp, rm, lz4, zip */
+    char name[6];  /* cp, rm, lz4, zip, image */
     char quote = 0;
     uint8_t n = 0;
 
@@ -27,7 +27,8 @@ static int16_t engine_error_minus_three(const char *operation)
     name[n] = '\0';
     if (strcmp(name, "zip") == 0) return SPXENGINE_EARCHIVE;
     if (strcmp(name, "cp") == 0 || strcmp(name, "rm") == 0 ||
-        strcmp(name, "lz4") == 0) return SPXENGINE_EARGV;
+        strcmp(name, "lz4") == 0 || strcmp(name, "image") == 0)
+        return SPXENGINE_EARGV;
     return SPXENGINE_EJSON;
 }
 

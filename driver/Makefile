@@ -130,7 +130,21 @@ all: check
 
 include library.mk
 
-check: test adapter-check z80-check installer-check rom-dispatch-check engine-async-check mount-slot-check
+check: test adapter-check z80-check installer-check rom-dispatch-check engine-async-check mount-slot-check cursor-space-check
+
+.PHONY: cursor-space-check
+.PHONY: cursor-space-proof
+cursor-space-proof: $(BUILD)/cursor-space-proof.tap
+
+$(BUILD)/cursor-space-proof.tap: cursor_space_proof/main.c console.asm spxf.h spxinfo.h spxmount.h spxengine.h spxengine_async.h $(LIBDIR)/spectranext.lib
+	$(CC) $(CFLAGS) -pragma-define:CRT_ENABLE_EIDI=0x03 cursor_space_proof/main.c console.asm -l$(LIBDIR)/spectranext.lib -o $(BUILD)/cursor-space-proof -create-app
+
+cursor-space-check: $(BUILD)/test_spxf_cursor_space.exe
+	@./$<
+	@$(PYTHON) tests/test_spxf_space_rom.py
+
+$(BUILD)/test_spxf_cursor_space.exe: $(call driver_inputs,spxf.c spxf_space.c tests/test_spxf_cursor_space.c tests/fake_rom.c spxf.h spxn.h spxn_rom.h tests/fake_rom.h) | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) $(filter %.c,$(filter-out lib/%,$^)) -o $@
 
 proof: check $(TAP)
 

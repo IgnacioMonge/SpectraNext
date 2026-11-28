@@ -69,6 +69,17 @@ int main(void)
     next_result = 0x1FD;
     assert(spxengine_result() == SPXENGINE_EARGV);
     next_result = 0;
+    strcpy(operation, "image invalid");
+    assert(spxengine_async("in", "out", operation) == SPXN_OK);
+    strcpy(operation, "json");
+    next_result = 0x1FD;
+    assert(spxengine_result() == SPXENGINE_EARGV);
+    assert(spxn_rom_error() == 0xFDu);
+    next_result = 0;
+    assert(spxengine_async("in", "out", SPXENGINE_IMAGE_SCR) == SPXN_OK);
+    next_result = 0x1FF;
+    assert(spxengine_result() == SPXENGINE_EENGINE);
+    next_result = 0;
     assert(spxengine_async("in", "out", "jsonpath $.x") == SPXN_OK);
     next_result = 0x1F8;
     assert(spxengine_result() == SPXENGINE_ERATELIMIT);

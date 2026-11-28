@@ -77,15 +77,20 @@ ENDIF
     cp ':'                      ; RENAME does not prefix-parse its destination
     jr z,replace_einval
     ex de,hl
-    call replace_path_valid
+    ld a,h
+    or l
+    jr z,replace_einval
+    ld a,(hl)
+    or a
     jr z,replace_einval
     inc hl
     ld a,(hl)
     dec hl
     cp ':'
-    jr nz,replace_same_path
+    jr nz,replace_temp_path
     inc hl
     inc hl                      ; compare the actual names, including aliases with N:
+replace_temp_path:
     call replace_path_valid
     jr z,replace_einval
     inc hl
@@ -512,13 +517,13 @@ replace_seek_zero:
     ld hl,ROM_LSEEK
     jp _spxn_rom_ixcall
 
-; NZ = nonempty, <=255 bytes, no trailing ASCII space; preserve HL and DE.
+; NZ = nonempty, <=127 effective bytes, no trailing space; preserve HL and DE.
 replace_path_valid:
     ld a,h
     or l
     ret z
     push hl
-    ld b,0
+    ld b,128                    ; XFS field is 128 bytes including NUL
     ld c,' '
 replace_path_scan:
     ld a,(hl)
@@ -527,7 +532,7 @@ replace_path_scan:
     jr z,replace_path_end
     ld c,a
     djnz replace_path_scan
-    ld c,' '                    ; no NUL in the first 256 bytes
+    ld c,' '                    ; no NUL in the first 128 bytes
 replace_path_end:
     ld a,c
     cp ' '

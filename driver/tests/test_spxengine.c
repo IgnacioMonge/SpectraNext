@@ -135,6 +135,10 @@ static void test_file_engines_and_vendor_argv(void)
     call_once(input, "z\"ip\" list", 1u, 0xFDu, SPXENGINE_EARCHIVE);
     call_once(input, "  'cp' 0 16", 1u, 0xFDu, SPXENGINE_EARGV);
     call_once(input, "zip list", 1u, 0xFFu, SPXENGINE_EENGINE);
+    call_once(input, SPXENGINE_IMAGE_SCR, 0u, 0u, SPXN_OK);
+    call_once(input, SPXENGINE_IMAGE_SCR, 1u, 0xFFu, SPXENGINE_EENGINE);
+    call_once(input, "im'age' invalid", 1u, 0xFDu, SPXENGINE_EARGV);
+    call_once(input, "images invalid", 1u, 0xFDu, SPXENGINE_EJSON);
 }
 
 int main(void)

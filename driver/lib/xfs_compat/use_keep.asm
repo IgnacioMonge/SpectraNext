@@ -10,6 +10,17 @@ ENDIF
 IFDEF SPXN_XFS_KEEP_HANDLES
 _spxn_xfs_use_keep:
 PUBLIC _spxn_xfs_use_keep
+    ; An owned file cannot also be a caller-owned keep token. Do not close it
+    ; and then borrow the same numeric descriptor after it has been consumed.
+    ld a, (active_kind)
+    and $7F
+    cp KIND_FILE
+    jr nz, xfs_keep_bind_start
+    ld a, (active_fd)
+    inc a
+    cp l
+    jr z, xfs_keep_bind_rejected
+xfs_keep_bind_start:
     push hl
     ld a, (active_kind)
     or a
@@ -40,6 +51,7 @@ xfs_keep_bind_close_fail:
     ret
 xfs_keep_bind_invalid:
     call xfs_clear_state
+xfs_keep_bind_rejected:
     ld hl, 0
     ret
 

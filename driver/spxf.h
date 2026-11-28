@@ -59,8 +59,12 @@ struct spxf_stat {
     uint32_t mtime;
 };
 
-/* All path calls require 1..255 bytes with no trailing ASCII space, otherwise
-   SPXN_EINVAL is returned before any ROM call.
+/* Paths must fit the 255-byte ROM scan and have a nonempty name without a
+   trailing ASCII space. OPEN, RENAME and atomic replace allow 127 name bytes,
+   COMMIT allows 253 on XFS. Native OPEN, RENAME and COMMIT retain the
+   255-byte total on positively identified TNFS mounts. An accepted 0:..3:
+   source prefix is outside the XFS name.
+   Invalid paths return SPXN_EINVAL before filesystem dispatch.
    Returns a file descriptor (0..255) or a negative error. Hardware binds
    the complete POSIX flags word to DE and the mode word to BC. */
 int16_t spxf_open(const char *path, uint16_t flags, uint16_t mode) SPXN_CALLEE;
@@ -79,6 +83,7 @@ int16_t spxf_write(uint8_t fd, const void *buf, uint16_t len) SPXN_CALLEE;
 int16_t spxf_seek(uint8_t fd, int32_t offset, uint8_t whence,
                   uint32_t *position) SPXN_CALLEE;
 
+/* Consumes the file handle even if the backend reports a close error. */
 int16_t spxf_close(uint8_t fd) SPXN_FASTCALL;
 
 /* Through firmware 1.5, XFS UNLINK, MKDIR, RMDIR and RENAME reuse the last
@@ -130,10 +135,25 @@ int16_t spxf_stat(const char *path, struct spxf_stat *out,
    callers must not inspect the buffer. */
 int16_t spxf_opendir(const char *path) SPXN_FASTCALL;
 int16_t spxf_readdir(uint8_t dir, char *name256) SPXN_CALLEE;
+/* An opaque position from this open directory. Restore it on the same
+   handle, while the directory is unchanged. On ROM error discard the cookie
+   supplied to telldir. Keep the four bytes in Spectrum RAM. */
+struct spxf_dirpos { uint8_t bytes[4]; };
+int16_t spxf_telldir(uint8_t dir, struct spxf_dirpos *pos) SPXN_CALLEE;
+int16_t spxf_seekdir(uint8_t dir, const struct spxf_dirpos *pos) SPXN_CALLEE;
 int16_t spxf_closedir(uint8_t dir) SPXN_FASTCALL;
 
 /* Select the mount used by subsequent path lookups; no implicit slot. */
 int16_t spxf_select_slot(uint8_t slot) SPXN_FASTCALL;
+
+#define SPXF_SPACE_TOTAL 0u
+#define SPXF_SPACE_FREE  1u
+/* Read the selected capacity counter for slot 0..3 in KiB. Zero is valid.
+   An unrecognized slot-based ROM ABI returns SPXN_ENOTSUP before dispatch.
+   Provider errors return SPXN_EROM with the raw error in spxn_rom_error().
+   The output is written only on success. Direct builds add spxf_space.c
+   and spxf_space_rom.asm when using this operation. */
+int16_t spxf_space(uint8_t slot, uint8_t counter, uint32_t *kib) SPXN_CALLEE;
 
 /* How many handles this backend currently holds open. */
 uint8_t spxf_open_count(void);
