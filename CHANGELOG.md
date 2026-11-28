@@ -7,6 +7,7 @@
 - The documentation now starts with a buildable 48K example and TNFS
   instructions. The C API guide, hardware references and test records
   have separate entry points.
+  The quick start directs users to the latest stable cartridge firmware.
 - License the project's original code and documentation under MIT and
   document the attribution for the installer font.
 - `mount-persistence-proof` checks that the four bytes `ATOM` in local

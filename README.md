@@ -23,8 +23,9 @@ can also build `spectranext_xfs.lib` with their own memory layout.
 ## Requirements
 
 - A classic ZX Spectrum running in 48K mode with the Spectranext cartridge.
-- Firmware **`0.9-6fc153a3`** or later as the platform minimum. Optional
-  services have their own firmware requirements and hardware coverage.
+- Use the latest stable Spectranext firmware. Follow the
+  [official update guide](https://docs.spectranext.net/tutorials/updating-software)
+  and select the Stable channel.
 - z88dk with the `+zx` target and `sdcc_iy` ABI, GNU Make, a host C compiler
   and Python 3.9 or later. The [toolchain guide](docs/toolchain.md) covers setup
   on Windows, macOS and Linux.
