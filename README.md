@@ -4,7 +4,7 @@ C and Z80 assembly drivers for the **Spectranext network cartridge** on a classi
 ZX Spectrum. Build an application that uses cartridge sockets and XFS, or bring
 an existing 48K program to the cartridge.
 
-[Build and link](#build-and-link) · [Run a TAP on hardware](#run-a-tap-on-hardware) · [Documentation](docs/README.md)
+[Build and link](#build-and-link) · [Run a TAP on hardware](#run-a-tap-on-hardware) · [Applications](#applications-using-spectranext) · [Documentation](docs/README.md)
 
 ## What you can build
 
@@ -100,6 +100,13 @@ LOAD ""
 The TAP prints `Spectranext detected` on supported hardware. The
 [development guide](docs/toolchain.md#tnfs-normal-hardware-transport) covers
 server setup, FuseX, and the network and storage proof TAPs.
+
+## Applications using Spectranext
+
+| [Shatranj](https://github.com/IgnacioMonge/shatranj) | [SpecTalkZX](https://github.com/IgnacioMonge/spectalkzx) | [Mirror Shift](https://github.com/IgnacioMonge/MirrorShift) |
+| --- | --- | --- |
+| ![Chess match in progress on Spectranext](https://raw.githubusercontent.com/IgnacioMonge/shatranj/main/docs/screenshots/shatranj-1.4-spectranext-match-game.png) | ![SpecTalkZX connected to IRC on Spectranext](https://raw.githubusercontent.com/IgnacioMonge/spectalkzx/main/images/snapshot-connected.png) | ![Reversi match over MQTT on Spectranext](https://raw.githubusercontent.com/IgnacioMonge/MirrorShift/main/docs/screenshots/mirrorshift-1.0-spectranext-game.png) |
+| Online chess with cartridge matchmaking. | IRC client with bookmarks stored in local XFS. | Networked Reversi over direct TCP or MQTT. |
 
 ## Hardware evidence
 
