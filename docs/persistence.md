@@ -1,10 +1,45 @@
-# XFS persistence acceptance: Q15
+# XFS persistence tests
+
+Use MOUNTS persistence to reproduce the replacement of `/MTS_B`. Use Q15
+to compare overwrite, deletion, update and rename behavior on a specific
+firmware build. Record the firmware, cartridge revision and power setup
+with the result.
+
+## MOUNTS replacement across two boots
+
+Build the TAP from the repository root and publish it with the
+[TNFS workflow](toolchain.md#tnfs-normal-hardware-transport).
+
+```sh
+make -C driver mount-persistence-proof
+tools/dev deploy driver/build/mount-persistence-proof.tap --name MTSPWR.tap
+```
+
+The TAP uses local XFS slot 0 and reserves `/MTS_B`, `/MTS_PT` and
+`/MTS_PWR` for the test. Start with the last two paths absent. The
+preparation phase accepts an absent `/MTS_B` or an earlier test value
+of `LOCAL` or `ATOM`. It replaces that value as part of the test.
+
+1. Load `MTSPWR.tap` with `%tapein "MTSPWR.tap"` and `LOAD ""`. Press **1**.
+   Require `OK /MTS_B READ 5 LOCAL` followed by `OK /MTS_B READ 4 ATOM`.
+2. When the TAP prints `READY MTS PERSIST 1/2` and `POWER OFF SPECTRUM`,
+   switch off. For an onboard-flash test, use the cartridge without USB
+   storage and switch off any independent cartridge power supply too.
+   Keep the cartridge and cables attached. Follow the
+   [hardware safety instructions](toolchain.md#hardware-safety).
+3. Power on, mount the TNFS source again if needed, and load the same TAP.
+   Press **2**. Require `OK /MTS_B READ 4 ATOM` and
+   `PASS MTS PERSIST 2/2`. This phase only reads the test files.
+
+[Physical result and TAP hash](status.md#mounts-persistence-on-cartridge-2026-11-28)
+
+## Q15 layered storage
 
 Firmware 1.1 changes where writes to an existing committed name go. This proof
 records behavior without choosing a production commit policy from an error byte.
 Earlier hardware acceptance remains scoped to its recorded firmware.
 
-## Build and checks
+### Build and checks
 
 From `driver/`:
 
@@ -36,7 +71,7 @@ XFS did not expose the previous contents on reopening that path. The Windows
 file engine returns success from `fs_chmod()` without saving another copy.
 The runner stops at the failed phase. [FuseX file engine](https://github.com/speccytools/fusex/blob/1.10.1-fusex-0.3/peripherals/fs/xfs_fs.c#L736-L744).
 
-## Physical procedure
+### Physical procedure
 
 Use local XFS in slot 0 with **USB storage ejected** and the normal `xfs://ram/`
 mount. The TAP cannot identify the storage layer or verify that USB is absent.
@@ -67,7 +102,7 @@ Save all three outputs. A repeated final PASS is not a fresh acceptance. No
 result proves behavior during a power cut inside a ROM call; emulator runs do
 not replace physical cycles.
 
-## Cases and interpretation
+### Cases and interpretation
 
 | Case | Phase 2 | Required after the next power cycle |
 | --- | --- | --- |

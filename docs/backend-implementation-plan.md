@@ -1,32 +1,18 @@
-# Plan de implementación del backend Spectranext
+# Pruebas del backend Spectranext
 
-Revisión del 25 de noviembre de 2026, a partir de `86c0597`. El mínimo
-de plataforma sigue siendo `0.9-6fc153a3`. La referencia binaria estable
-es `1.5-540277fd` y la beta revisada es `1.6-5fa04408`.
-[Imágenes y contratos verificados](sources.md#ota-review-2026-11-25).
+Las pruebas de noviembre de 2026 compararon la ROM estable
+`1.5-540277fd` con la beta `1.6-5fa04408` y comprobaron el enlace selectivo,
+los motores asíncronos y XFS en el cartucho.
+[Imágenes y contratos verificados](sources.md#ota-review-2026-11-25)
 
-| Orden | Trabajo | Criterio de aceptación |
-| --- | --- | --- |
-| 1 | Corregir el guardado relativo, los rangos de carga a SRAM y las rutas nativas de VFS. | El arnés Z80 conserva el fichero anterior si falla `GETCWD`. El cargador acepta el último byte de la última página válida. El reemplazo atómico comprueba el contenido visible y sigue enlazándose de forma independiente, con 803 bytes de código y 0 de BSS incremental. |
-| 2 | Traducir los errores ZIP y HTTP 429 y registrar las cuatro diferencias XFS en el comparador de firmware. | Un ZIP inválido y un límite HTTP dan diagnósticos distintos. Un firmware sin ZIP conserva el error de motor desconocido. Las cuatro comprobaciones de montaje dan el mismo resultado en 1.4 y 1.5 y cambian en la beta 1.6. |
-| 3 | Reducir las llamadas a ROM de `esx_freplace` para todos los firmwares soportados. | Un reemplazo selecciona el slot 0 una sola vez. Las entradas públicas independientes siguen seleccionándolo y el arnés comprueba creación, sobrescritura y fallos de cierre. |
-| 4 | Reconocer la identidad de 1.5 en el proceso de entrega y verificar la persistencia física. | Contrastar el identificador exacto en la OTA y en FuseX y probar el validador de manifests e informes. Para aceptar la persistencia, ejecutar Q15 en el cartucho con slot 0 local y sin almacenamiento USB. Registrar tres arranques, dos ciclos de alimentación, firmware y SHA-256 del TAP. [Procedimiento Q15](persistence.md). |
-| 5 | Evaluar la supresión de la apertura auxiliar de directorio en las cuatro operaciones XFS que ya guardan el montaje en 1.6. | Alternar slot local y remoto en el arnés y sobre el firmware candidato. Verificar el destino y contar `OPENDIR`/`CLOSEDIR`. Conservar la preparación del montaje para 1.5, versiones anteriores e imágenes desconocidas. Medir el coste de seleccionar la variante antes de integrarla. |
-| 6 | Añadir un módulo opcional de motores asíncronos cuando un consumidor necesite atender teclado o red durante una copia o extracción. | Verificar primero la ABI de envío y consulta en la versión objetivo. Probar envío, ocupado, resultado y error, exclusión con matchmaking y restauración de página e interrupciones. Medir la latencia entre dos iteraciones de la interfaz y el tamaño enlazado en 48K. Un consumidor síncrono debe poder enlazar sin el módulo nuevo. [API del autor](https://docs.spectranext.net/api/libraries/spectranext#spectranext_enginecall_async--spectranext_enginecall_result). |
+## Pruebas de host y Z80
 
-## Estado del primer lote
-
-Los pasos 1–3 están implementados en la API del driver `0.14.0`. El comparador
-da 0 diferencias entre las 36 comprobaciones de 1.4 y 1.5 y detecta las cuatro
-previstas en 1.6 beta. En ese primer lote, el reemplazo atómico aportaba
-369 bytes de código y 0 de BSS. Su limpieza usaba hasta 17 bytes de pila.
-El adaptador completo crece 30 bytes de código, mantiene sus 20 bytes de
-estado y conserva idéntico el binario mínimo.
-
-La verificación `make -C driver check persistence-proof` pasó en Windows con
-z88dk. La suite de herramientas omitió su caso de enlaces simbólicos en
-Windows. Los arneses Z80 comprobaron el adaptador, el reemplazo atómico y
-las cuatro combinaciones de paginación e interrupciones del puente ROM.
+El comparador encontró 36 comprobaciones sin cambios entre 1.4 y 1.5,
+y cuatro diferencias de montaje en 1.6 beta. `make -C driver check`
+comprueba el guardado relativo, los límites de escritura a SRAM, el enlace
+aislado de la API, el reemplazo atómico y la restauración del estado de
+paginación e interrupciones por el puente ROM. Consulta la
+[composición y el coste del driver](driver.md#direct-source-composition).
 
 El TAP de Q15 del primer lote (`driver/build/persistence-proof.tap`)
 ocupa 11 159 bytes y tiene SHA-256
@@ -60,6 +46,8 @@ asíncrono pasó ambas pruebas. En la primera ejecución, MOUNTS volvió a leer
 `LOCAL` y LAYER confirmó que esa entrada ocultaba `ATOM`. Con el backend
 corregido, la reapertura inmediata de `/MTS_B` en el cartucho mostró
 `OK /MTS_B READ 4 ATOM` y la prueba terminó con `PASS XFS MOUNT SLOT`.
+El TAP de persistencia volvió a leer esos cuatro bytes tras el apagado y
+encendido del Spectrum. [Resultados de persistencia](status.md#mounts-persistence-on-cartridge-2026-11-28)
 [Resultados físicos y TAP](status.md#async-engine-and-xfs-mount-slots-on-cartridge-2026-11-28).
 
 Las pruebas de host cubren los errores de ZIP y HTTP 429 de la beta. El

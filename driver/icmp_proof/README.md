@@ -17,10 +17,10 @@ establish that the controller itself cannot implement ICMP; the selection
 contract is still unproven. The original Spectranet ROM ignores the protocol
 argument, so successful allocation alone was insufficient evidence.
 
-When the mode is confirmed, the probe sends one 16-byte ICMP Echo Request to
-`192.0.2.1`, the current development LAN gateway. That gateway answered an
-ordinary PC ping before this experiment. This address is specific to this
-test network, not a driver default. It polls for 250 ROM frames (normally
+When the mode is confirmed, the probe sends one 16-byte ICMP Echo Request
+to the address in `endpoint` in [main.c](main.c). Set it to the address of
+a test host on your LAN that answers ordinary ICMP echo requests, then rebuild.
+The probe polls for 250 ROM frames (normally
 five seconds), receives only after POLLIN and closes its own descriptor on
 every returned path. Synchronous firmware calls can still block; the screen
 prints the current stage before entering them.
@@ -68,12 +68,10 @@ execution and the no-send path are confirmed; an ICMP echo is not.
 The selected bank advertises mode `03`, but status `13` is the W5100 TCP INIT
 code rather than IPRAW `32`, and protocol remains `00` rather than ICMP `01`.
 The tested `SOCKET(C=3, DE=1)` sequence therefore does not establish ICMP mode
-through this emulated register interface. This prevents promoting this route
-to a Sampleip Ping feature; it does not prove that the controller could never
-implement ICMP. The next prerequisite is a verified ICMP-selection contract,
-not another identical echo attempt or a guessed register write.
+through this emulated register interface. ICMP support requires a verified
+protocol-selection contract and a matching Echo Reply on hardware.
 
-Source commit: `74975ef59c770d6c16c8ff2a01e121f0a39bea4d`.
+Source commit: `1c740b52d6fa8f464f6865f922a6ef37db76dd23`.
 TAP SHA-256:
 `77b59cf8eebdbfdf6fb5d7b1e178f67f2e81e1e18f99df238bc0a255304a0273`.
 User-supplied evidence image SHA-256:

@@ -21,12 +21,12 @@ is called, and no WiFi setting, file, flash or firmware is changed.
 Protocol 1 is an experimental argument: the original Spectranet ROM ignores
 it, and RAW allocation does not prove that ICMP is selected or usable.
 
-Serve `driver/build/raw-proof.tap` as `/diagnostics/RAWPROBE.TAP` on the
-existing development TNFS lease.
-From that mount on the Spectrum:
+Publish `driver/build/raw-proof.tap` as `RAWPROBE.TAP` on your
+[TNFS server](../../docs/toolchain.md#tnfs-normal-hardware-transport).
+Select its mount on the Spectrum and load the TAP.
 
 ```text
-%tapein "/diagnostics/RAWPROBE.TAP"
+%tapein "RAWPROBE.TAP"
 LOAD ""
 ```
 
@@ -53,7 +53,7 @@ FuseX 1.8.0-fusex-0.7 boots the TAP and completes the UDP control, but reports
 `RAWPROBE DONE`. This is an incomplete emulator run, not a RAW capability
 result.
 
-The user's physical cartridge subsequently completed the allocation probe:
+The physical cartridge completed the allocation probe:
 controller `2`, WiFi `3`; UDP open `CF=0 A=16`, close `CF=0 A=00`;
 RAW open `CF=0 A=16`, close `CF=0 A=13`; `RAWPROBE DONE` and return to BASIC.
 This proves allocation and closure for that cartridge session only. ICMP

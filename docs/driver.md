@@ -1,86 +1,39 @@
-# Spectranext platform backend (ours)
+# Driver integration
 
-Not vendor documentation. Device facts stay in the other `docs/` files.
-This is the contract for the reusable Spectranext platform layer: a network
-backend and a separate VFS backend, selected together by a product target.
+The Spectranext driver exposes TCP and XFS as separate APIs. A 48K
+application can use the native library, the compact XFS adapter, or the
+direct C/ASM sources. The [quick start](../README.md#build-and-link)
+builds a minimal TAP. The [C API guide](api.md) covers calls and error codes.
 
-Status: inbound TCP, outbound TCP, and VFS are **hardware-proven**. A clean
-Windows proof recorded listener fd `$16`, accepted fd `$17`, then completed
-`POLLIN` → `RECV 'Q'` → `SEND 'R'`. See "Running the proof".
+The platform minimum is **firmware `0.9-6fc153a3`**. See
+[hardware evidence](status.md) for the tested builds and
+[XFS compatibility](firmware-1.1.md#storage-requires-renewed-acceptance)
+for changes to the write and commit model.
 
-Platform minimum: **firmware `0.9-6fc153a3`**. Stable 0.8 remains useful
-historical evidence but is not a supported target: its public `RENAME` vector
-is broken and its `LSEEK` output contract does not match the current platform.
-
-Hardware-proven behavior is scoped to the builds in [status.md](status.md).
-Firmware 1.1 has passed the controller diagnostic in FuseX; changed XFS layer
-and overwrite rules require renewed persistence acceptance before extending
-these guarantees. [Versioned assessment](firmware-1.1.md).
-
-## What this is
-
-A third network backend beside the two UART ones, plus the XFS storage backend
-required by this cartridge. They keep separate APIs and handle namespaces but
-ship from this repository as one platform package. Consumer build variables
-compose the package into an existing tree.
-
-Not a per-application rewrite. Not a fork. Not a vtable.
+[Selective libraries](#selective-linking-with-z88dk) ·
+[Direct-source builds](#direct-source-composition) ·
+[Calling convention](#c--asm-abi) · [Integration checklist](#integration-per-tree)
 
 ## Where the seam goes
 
-The two UART backends differ at a **byte pipe** (`platform/uart.h`:
-`spectrum_uart_read`, `_ready`, `_send_bytes`). Everything above them,
-including the whole ESP-AT layer, is shared.
+Keep application protocols, sessions and UI above the driver. In an existing
+UART-based program, put the cartridge adapter at the transport interface.
+ROM `SEND` and `RECV` operate on buffers, and a fresh `POLLIN` grant must
+precede each receive.
 
-That seam does not extend to this cart. There is no character port to
-poll: `SEND` and `RECV` are jump-table calls with a length, `RECV`
-**blocks**, and arrival is reported by `POLLFD`. A
-`spectrum_uart_read()` emulated over `RECV` would be a lie that costs a
-buffer and a state machine to maintain.
-
-So the Spectranext seam sits one layer up, at the existing
-`transport/link.h` surface:
-
+```text
+application
+  ├── transport   →  TCP driver  →  Spectranext socket ROM
+  └── file I/O    →  XFS driver  →  Spectranext VFS
 ```
-application / session / protocol / framing      unchanged
-        |
-link.h   spectrum_net_*                          <-- backend seam
-        |
-   +----+--------------------------+
-   |                              |
-esp_at.c + uart.h                spxn (jump table)
-+ asm/uart/<divmmc|next>          + adapter
-NET_BACKEND=esp_at               NET_BACKEND=spectranext
-        |                              |
-UART byte pipe                   ROM jump table
-```
-
-The network component owns detect, DNS, connect, listen, accept, poll, send,
-recv, and close. It does not own MQTT, game wire, chat, reconnection policy,
-`+IPD`, UART, NextRegs, or an RX ring. The platform package also owns the VFS
-mechanism, but VFS remains a separate surface with separate handles
-(`storage.md`).
 
 ## Separate seams, one target composition
 
-A comms backend alone does not boot an application on this cart. The
-existing trees load their overlay atlas, data file, config, and saved games
-through esxDOS `RST 8`, and esxDOS goes away with the edge connector
-(`identity.md`). The firmware's eSXDOS compatibility layer does not change
-this: it is unproven here, and storage goes through VFS by project policy.
-Network and storage therefore remain separate contracts, but the Spectranext
-product target selects both together.
-
-| Internal axis | Variable | Values |
-| --- | --- | --- |
-| Network | `NET_BACKEND` | `esp_at` (default), `spectranext` |
-| UART flavour | `UART_BACKEND` | `divmmc` (default), `next` — only meaningful when `NET_BACKEND=esp_at` |
-| Storage | `FS_BACKEND` | `esxdos` (default), `xfs` |
-
-The product Makefile rejects both invalid half-selections:
-`NET_BACKEND=spectranext` with `FS_BACKEND=esxdos`, and `FS_BACKEND=xfs`
-without `NET_BACKEND=spectranext`. A consumer exposes one public target for the
-valid composition; these axes remain internal build details.
+An application can link either API independently. When porting a program that
+already uses both the network and disk, migrate both seams in the same target.
+A typical Makefile selects `NET_BACKEND=spectranext` and `FS_BACKEND=xfs` for
+that target. Keep existing UART and disk backends available through the
+application's other targets.
 
 ## Build variables and defines
 
@@ -90,9 +43,8 @@ FS_BACKEND  ?= esxdos
 SPXN_DIR    ?=
 ```
 
-`SPXN_DIR` names this repository's `driver/` directory. The reference
-consumer accepts an absolute or relative path and normalizes it with
-`$(abspath ...)` before any recipe changes into its build directory.
+`SPXN_DIR` names this repository's `driver/` directory. Normalize it with
+`$(abspath ...)` before a recipe changes into the build directory.
 
 Backend-selection defines use the consumer's own prefix and are passed to both
 `zcc` and the standalone assembler. SpectraNext does not prescribe or inherit
@@ -878,14 +830,12 @@ again. VFS has separate historical hardware evidence and current host tests.
 Removing dead, unreachable phases from the normal TAP does not invalidate
 either record.
 
-No game, MQTT session, or product `link.h` belongs in these proof TAPs. The
-next useful validation is a real session through one authorized consumer tree,
-not another standalone timing variant.
+Use the application's own integration test to verify its transport and state
+on the physical cartridge.
 
 ## Integration, per tree
 
-Only after the proof TAP passes on hardware, and only with explicit
-authorization for that tree:
+After verifying the platform on your hardware, check these points in your application.
 
 1. Add one public product target that selects the valid Spectranext network and
    XFS composition. Internal backend variables may remain for compatibility.
@@ -906,14 +856,9 @@ authorization for that tree:
    ABI. Link `spxf.c` and `spxf_replace.asm` when the general seam also calls
    `spxf_replace_atomic()`.
 5. Reject both invalid network/storage half-selections at parse time.
-6. Keep `transport/link.h` unchanged. If a symbol cannot be honoured,
-   it returns the existing failure code — the header does not grow a
-   Spectranext branch.
-7. Prove it with that tree's own two-instance session test, on
-   hardware, before the second tree starts.
+6. Preserve the application's transport interface and return codes.
+7. Run the application's own session and storage tests on hardware.
 
 Edits inside an application tree are limited to build variables, source
 lists, storage backend files, and `#ifdef` guards at the seam. Rules,
-UI, session, and protocol code do not change. If a port seems to need
-more than that, the seam is in the wrong place — fix the seam, not the
-tree.
+UI, sessions and protocols stay above those interfaces.

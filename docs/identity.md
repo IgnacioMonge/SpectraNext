@@ -1,17 +1,11 @@
-# Identity
+# The Spectranext cartridge
 
 **Spectranext** is a network **cartridge** for a classic ZX Spectrum
 (edge connector). It is Spectranet-compatible at the ROM jump table.
 
-This folder is named `SpectraNext`. Same device. Official spelling is
-Spectranext.
-
-**Spectranet** is the original cartridge. Our socket ABI is that ROM
-contract.
-
-**ZX Spectrum Next** (TBBlue) is a **different computer**. This
-workspace is not a Next target. Do not use NextRegs, Layer 2, sprites,
-Next UART, or `.nex` delivery.
+The socket ABI follows the original Spectranet ROM contract. The target is
+Classic 48K. ZX Spectrum Next features such as NextRegs and `.nex` files
+belong to a separate platform.
 
 ## What the Z80 sees
 
@@ -22,17 +16,9 @@ The Z80 never sees AT commands, `+IPD`, or `CIPMODE`.
 The Z80 talks to the cart through the **jump table** (`HLCALL` /
 `IXCALL`). Do not program the emulated W5100 registers.
 
-## Not a UART
-
-Other sibling ZX titles reach the network through a UART byte pipe
-and an ESP-AT modem. That stack does not exist here.
-
-There is no `AT+CIPSTART`, no `AT+CIPSEND`, no `+IPD,link,len:`.
-Bytes arrive with `RECV` after `POLLFD` reports `POLLIN`. Wi-Fi is
-`$3EF0` or the cart’s own UI.
-
-A comms layer in this tree sits at the jump table. Application
-session, MQTT grammar, and game wire stay in each application.
+The ROM exposes complete socket operations. Call `RECV` after `POLLFD`
+reports `POLLIN`. Configure Wi-Fi through the cartridge UI or the
+[controller API](wifi.md). Application protocols run above the driver.
 
 ## Host
 
@@ -50,7 +36,7 @@ Wi-Fi is **2.4 GHz** only. IP is via DHCP. The NMI “configure network”
 menu does not apply IP settings.
 
 The large **Magic** button is **NMI** (their menu; long press reboots).
-Do not install our own NMI handler. Treat it as a hard pause.
+Leave NMI handling to the cartridge and treat its menu as a hard pause.
 
 USB-C in device mode exposes one CDC named `spectranext` (console, `spx`, GDB).
 Firmware 1.1 adds USB host storage/controllers on revision C and optional
@@ -66,12 +52,4 @@ then disconnect all power before connecting both devices. The vendor warns
 of a dangerous bus conflict otherwise; follow the official
 [DivMMC guide](https://docs.spectranext.net/device/divmmc-compatibility) before using that setup.
 
-Do not depend on DivMMC or an SD card.
-
-## This workspace
-
-This repository is standalone. It is not a compile target of
-sampleboard or any other tree. Consumer trees stay untouched until the
-standalone proof TAP passes on hardware and that tree is explicitly
-authorized. The permitted integration surface is then only the one in
-`driver.md`; backend source remains here.
+Applications using this driver store writable data through VFS on local XFS.

@@ -163,9 +163,8 @@ not support/physical acceptance for 0.8. [Contract and validation](wifi.md).
    fixes LSEEK on a retained HTTPS descriptor; cartridge acceptance was later
    reported on 2026-10-06 in [status.md](status.md).
 
-   No `0.9-6fc153a3` image is available in this workspace, so the register
-   conventions above are the 0.8 evidence for entries whose names alone are
-   ambiguous. Anything that depends on a 0.9-only behaviour must say so.
+   The register notes above come from the 0.8 image. The `0.9-6fc153a3`
+   build was checked on hardware for the behavior recorded in the ledger.
 
 5. Spectranext ROM sources — the Z80 side of the cartridge firmware:
    https://github.com/spectranext/rom (published 2026-10-18; checked at

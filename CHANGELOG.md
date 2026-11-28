@@ -4,6 +4,11 @@
 
 ### Added
 
+- The documentation now starts with a buildable 48K example and TNFS
+  instructions. The C API guide, hardware references and test records
+  have separate entry points.
+- License the project's original code and documentation under MIT and
+  document the attribution for the installer font.
 - `mount-persistence-proof` checks that the four bytes `ATOM` in local
   `/MTS_B` remain visible after a power cycle. The verification phase only
   reads the test files. The cartridge reported `PASS MTS PERSIST 2/2` after
@@ -117,8 +122,8 @@
   saved page is the live page-A byte at `$3F06`, which a disassembly of
   FuseX 0.4's Spectranet ROM confirms `SETPAGEA` writes (the physical OTA
   beta is not checked). The cartridge must be held mapped
-  (`SPXN_ROM_HELD`). Host contract tests and Sampleport's offscreen two-FuseX
-  integration cover host/guest pairing and transport closure; physical-cartridge
+  (`SPXN_ROM_HELD`). Host contract tests and a two-FuseX integration
+  cover host/guest pairing and transport closure. Physical-cartridge
   acceptance remains pending. (`driver/spxmatch.c`, `docs/firmware-1.2.md`,
   `docs/memory.md`)
 - `spxinfo_string()` reads SPECTRANEXT operation 21 (firmware 1.2, SDK 0.1.4):
@@ -344,8 +349,7 @@
 - `spxmatch` refuses cartridge reads unless `spxn_rom_held` is set and links
   only against a `SPXN_ROM_HELD` bridge; without it, it read the Spectrum ROM.
   A consumer that links `spxmatch.c` into an overlay with an explicit symbol
-  export list must export `_spxn_rom_held` (Sampleport:
-  `tools/gen_overlay_defs.py`).
+  export list must export `_spxn_rom_held`.
 
 - ROM HL/IX and MOUNT bridges restore caller IX/IY before restoring IFF,
   closing the interrupt window that could expose a ROM-clobbered IY to IM1.

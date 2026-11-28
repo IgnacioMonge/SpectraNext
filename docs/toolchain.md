@@ -1,8 +1,10 @@
-# Toolchain and development loop
+# Toolchain and development
 
-The repository supports Windows, Linux, and macOS. Platform detection belongs
-to `tools/dev.py`; paths, IP addresses, executable suffixes, and firewall
-commands do not belong in build instructions.
+Use `tools/dev` on Linux and macOS or `tools\dev.cmd` in Windows PowerShell.
+
+[Set up the SDK](#sdk-and-build-prerequisites) · [Build and deploy](#build-and-deploy) ·
+[TNFS](#tnfs-normal-hardware-transport) · [FuseX](#fusex) ·
+[Run a hardware proof](#hardware-proof)
 
 ## Hardware safety
 
@@ -84,9 +86,7 @@ for a one-off override.
 
 ## SDK and build prerequisites
 
-Official SDK: https://github.com/spectranext/spectranext-sdk
-
-Verified 2026-11-25. The latest released SDK is `0.1.4`.
+The November 2026 review used the [Spectranext SDK](https://github.com/spectranext/spectranext-sdk) `0.1.4`.
 `bootstrap-fusex` pins stable FuseX `1.10.1-fusex-0.3` with the Z80 ROM
 from stable firmware `1.5-540277fd`. It
 downloads the hash-pinned portable Windows x64 ZIP and uses Python's ZIP
@@ -140,9 +140,10 @@ The command detects the current LAN address and compiles it into the proof as
 four numeric octets. If the collector will run on another machine:
 
 ```
-tools/dev build --collector 192.168.1.50
+tools/dev build --collector "$COLLECTOR_IP"
 ```
 
+Set `COLLECTOR_IP` to the address of the machine running the collector.
 For the same-host FuseX diagnostic, keep the collector on TCP 2000 and move
 the emulated listener, for example with `--listen-port 2002`.
 
@@ -241,7 +242,7 @@ gates still recognise it. Loose build folders get their listing regenerated.
 
 ## Optional power-on mount
 
-A committed `boot.zx` can remount the current development host after startup.
+A committed `boot.zx` can remount your TNFS server after startup.
 Its IP is machine/network configuration, so use the address printed by
 `tools/dev tnfs`; do not put a workstation address in this documentation.
 
@@ -591,7 +592,7 @@ mailbox, XFS and engine proof.
 ## `spx` and GDB
 
 `spx` uses USB CDC on hardware and TCP against FuseX. Hardware USB is outside
-this workspace policy; `spx` is useful here only with FuseX.
+the project's hardware procedure. Use `spx` with FuseX.
 
 ```
 z88dk-gdb -h <host> -p 1337 -x program.map

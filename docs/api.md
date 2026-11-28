@@ -1,0 +1,233 @@
+# C API guide
+
+Use the driver from foreground code on a Classic 48K ZX Spectrum. The public headers define the callable interface. The ABI references describe the registers, addresses and storage layout for assembly callers.
+
+[Build and link](../README.md#build-and-link) · [Driver integration](driver.md) · [ROM socket ABI](sockets.md) · [XFS and VFS](storage.md)
+
+## TCP API and state
+
+The public contract is [`spxn.h`](../driver/spxn.h). It exposes API version
+`0.15.0` as `SPXN_API_VERSION` (`0x000F00`) and the following operations:
+
+| Function | Contract |
+| --- | --- |
+| `spxn_detect()` | `1` Spectranext, `0` classic Spectranet, `-1` no cartridge; only `1` is supported |
+| `spxn_status(out)` | Controller state, Wi-Fi state, and cartridge host-order IPv4 |
+| `spxn_resolve(name, ip4be)` | DNS to four big-endian bytes suitable for connect |
+| `spxn_connect(ip4be, port)` | Open one outbound raw TCP stream |
+| `spxn_listen(port)` | Create, bind, and retain one listener |
+| `spxn_accept()` | Blocking accept, only after poll reported `SPXN_POLLCON`; retain the distinct returned connection fd |
+| `spxn_poll()` | `0`, poll flag bits, or a negative driver error |
+| `spxn_send(buf, len)` | Return `0..min(len, SPXN_SEND_MAX)` (1024); a positive short send is success |
+| `spxn_recv(buf, max)` | Receive once only after the latest poll granted `POLLIN` |
+| `spxn_close()` | Close all private socket fds; valid from every state |
+| `spxn_rom_error()` | Read the transient raw ROM error byte left by the latest shared trampoline failure |
+
+The state machine is intentionally small:
+
+```text
+CLOSED --connect------------------------> CONNECTED
+CLOSED --listen-------------------------> LISTENING
+LISTENING --accept----------------------> CONNECTED
+any --close-----------------------------> CLOSED
+```
+
+Illegal calls return `SPXN_EBADSTATE` without changing state. `connect` and
+`listen` are legal only in `CLOSED`; `accept` only in `LISTENING`; `send` and
+`recv` only in `CONNECTED`; `poll` in `LISTENING` or `CONNECTED`.
+
+Important stream rules:
+
+1. `SEND` may make a positive short write. Use `spxn_send_all()` when the
+   caller needs all-or-error behavior.
+2. A zero-byte send is retried, not treated as disconnect; it is not
+   backpressure on firmware `1.4-5217bab9`. The caller supplies the total
+   retry budget and a cooperative `spxn_send_idle()` hook.
+3. ROM `RECV` blocks. Call `spxn_poll()` and require `SPXN_POLLIN` first.
+   Each poll replaces the prior receive grant; one `POLLIN` permits one recv.
+4. For `POLLIN | POLLHUP`, drain the available data before handling hangup.
+5. `POLLCON` reports a listener handshake but does not change driver state.
+   Only successful `spxn_accept()` does.
+6. If socket creation succeeds and bind, listen, or connect fails, the driver
+   closes the fd before returning. `spxn_close()` also forgets an unusable fd
+   even if the ROM close reports an error.
+
+Poll flags are `SPXN_POLLCON=1`, `SPXN_POLLHUP=2`, `SPXN_POLLIN=4`, and
+`SPXN_POLLNVAL=128`. Full jump-table registers, addresses, byte order, and
+reference sequences are in [Socket ABI](sockets.md).
+
+## Driver errors
+
+Fallible public C operations return `int16_t`. Negative values are errors:
+
+| Symbol | Value | Meaning |
+| --- | ---: | --- |
+| `SPXN_EROM` | -1 | ROM returned carry |
+| `SPXN_EBADSTATE` | -2 | Operation is illegal in the current TCP state |
+| `SPXN_EPORT` | -3 | Forbidden raw destination port |
+| `SPXN_ENOTSUP` | -4 | Unsupported hardware or operation |
+| `SPXN_EPOLLIN` | -5 | Receive attempted without a current `POLLIN` grant |
+| `SPXN_EINVAL` | -6 | Invalid pointer, size, or argument |
+| `SPXN_EPROTO` | -7 | ROM returned a value outside its fixed contract |
+| `SPXN_ESENDSTALL` | -8 | Bounded send-all exhausted its zero-progress budget |
+| `SPXF_EMAXOPEN` | -10 | VFS four-handle limit reached locally |
+| `SPXF_EBADF` | -11 | VFS handle is unknown or of the wrong kind |
+| `SPXF_EOF` | -12 | Normal end of directory |
+| `SPXTIME_EINVAL..EPACKET` | -20..-22 | Invalid clock request, timeout, or invalid SNTP packet |
+| `SPXENGINE_*` | -30..-38 | Controller-engine errors, including ZIP archive/member errors and HTTP 429 |
+
+`spxn_rom_error()` is diagnostic shared state across TCP, UDP, VFS, and clock
+calls. Snapshot it immediately after `SPXN_EROM`; a later trampoline call may
+replace it.
+
+## UDP, time, and TLS
+
+[`spxudp.h`](../driver/spxudp.h) exposes caller-owned UDP state. Opening a UDP
+socket adds no persistent state to the TCP backend. `sendto` and `recvfrom`
+use the ROM's exact eight-byte endpoint: four big-endian IPv4 bytes followed by
+host-order remote and local port words. Poll before receive; one `POLLIN`
+permits one datagram.
+
+[`spxtime.h`](../driver/spxtime.h) builds a reusable SNTP service over UDP. The
+caller provides the server hostname, at least 48 bytes of scratch, a timeout,
+an output record, and `spxtime_idle()`. The service resolves the host, sends a
+canonical VN4 request to UDP port 123, validates the VN3/VN4 server response
+plus its echoed request timestamp, rejects broadcast responses to the unicast
+query, converts the era-zero timestamp to UTC and FAT date/time, and closes on
+every opened exit.
+Its supported timestamp interval is 2018 through the 2036-02-07 rollover.
+The caller owns timezone conversion and schedules the query around its network session.
+
+[`spxtls.h`](../driver/spxtls.h) exposes `spxtls_connect(hostname)`. It performs
+DNS immediately before connecting to destination port 443 so the controller's
+TLS 1.2 offload receives the hostname needed for SNI and certificate
+validation. After success, use ordinary `spxn_poll/send/recv/close`; bytes at
+the Z80 boundary are plaintext. Supply the hostname so the controller can use it during the TLS handshake.
+
+`spxtls_connect_port(hostname, port)` does the same on any destination port,
+and [`spxssh.h`](../driver/spxssh.h) exposes `spxssh_connect("user@host", port)`,
+whose stream starts with a text control phase (`TRUST?`, `PASSWORD?`, then
+`CONNECTED` or `ERROR ...`). Both use the backend selector off ports 443 and
+22 and are not yet hardware-proven.
+
+## XFS storage
+
+The native API is [`driver/spxf.h`](../driver/spxf.h). Files, directories, and
+sockets all use 8-bit handles in register `A`, but they are different
+namespaces:
+
+| Resource | Close operation |
+| --- | --- |
+| Socket | `CLOSE` / `spxn_close()` |
+| File | `VCLOSE` / `spxf_close()` |
+| Directory | `CLOSEDIR` / `spxf_closedir()` |
+
+Crossing namespaces is a bug the ROM cannot detect. The physical limit is four
+combined file/directory handles; the native wrapper refuses a fifth locally.
+Returning to BASIC does not close handles, so clean exits call
+`spxf_close_all()` and `spxn_close()`.
+
+The API provides slot selection; open/read/write; signed 32-bit seek with a
+separate unsigned result; close; unlink; mkdir/rmdir; rename; commit; atomic
+replace; and directory iteration. `READDIR` returns one NUL-terminated filename,
+not an esxDOS dirent, and requires a 256-byte destination.
+
+Storage rules that consumers must preserve:
+
+- Select the intended slot before each batch of path operations. Slot 0
+  normally mounts local XFS. HTTP(S) mounts are read-only. Store configuration
+  and saves on local XFS.
+- Commit new RAM-backed files when they need to survive power-off. A previous
+  commit does not identify where a subsequent write lands on layered firmware.
+  Use the [storage guide](storage.md) for the version-specific rules.
+- `spxf_replace_atomic(target, temp, buf, len)` writes and closes a distinct
+  caller-owned temp, commits it, verifies its contents and renames it over the
+  target. Success requires exact readback through the visible destination.
+  If an older XFS entry hides the replacement, the helper confirms the temp
+  is absent, removes the visible entry once and verifies the destination again.
+  A failed rename leaves the committed temp for retry. Power cuts inside a
+  firmware mutation are outside the tested guarantee.
+- `STAT` is disabled by default because the ROM call has no destination
+  capacity and its variable-output bound is not proven. `SPXF_ENABLE_STAT` is
+  reserved for the bounded canary documented in the storage canon.
+- Native and compatibility APIs enforce pointer, count, handle, scratch, and
+  memory-map boundaries before unsafe ROM use.
+
+The compact `xfs_compat.asm` adapter owns one live handle. Successful ROM fds
+are published to legacy code as `fd+1`, because zero means failure; ROM fd
+`$FF` is closed and rejected instead of wrapping. Its state and 256-byte
+directory scratch are consumer-linked symbols. The assembler rejects missing,
+wrapped, or overlapping ranges, including any declared live subrange backup.
+
+Exact VFS flags, modes, ROM calls, slot rules, persistence behavior, adapter
+bindings, and proof procedures are in [Storage](storage.md).
+
+## ROM bridge and C ABI
+
+The ROM jump table, not a BSD-shaped wrapper, binds the assembly ABI. Socket
+and file descriptors are bytes in `A`, never descriptors in `HL`.
+
+`HLCALL` at `$3FFA` and `IXCALL` at `$3FFD` page the cartridge in, invoke the
+selected ROM entry, and page it out. `spxn_rom.asm` is the only normal driver
+file that touches that boundary. Calls requiring a data pointer in `HL` use
+`IXCALL`; the others use `HLCALL`. Optional `MOUNT` needs its descriptor in IX,
+so its separately linked bridge performs explicit page-in/call/page-out.
+
+The target ABI is z88dk `sdcc_iy`:
+
+| C shape | ABI |
+| --- | --- |
+| No arguments | Standard C; `int16_t` result in HL |
+| One word argument | `__z88dk_fastcall`; value or pointer in HL |
+| Two or more arguments | `__z88dk_callee`; callee pops arguments |
+| IX | Preserved; SDCC frame pointer and temporary `IXCALL` register |
+| IY | Preserved; reserved by z88dk for Spectrum ROM/IM1 convention |
+| Interrupt state | Restored to the caller's prior state |
+
+Every default public call returns with the cartridge paged out. A consumer
+that already owns a safe mapped-page burst may compile `spxn_rom.asm` with
+`SPXN_ROM_HELD`, disable interrupts for the complete mapping lifetime, set
+`spxn_rom_held`, use the same bridge calls, then clear it, page out, and restore
+the saved interrupt state. `SPXN_ROM_HELD_EXTERNAL` lets the consumer provide
+the flag without driver BSS. The application still never pages the cartridge
+around individual API calls.
+
+See [Memory and paging](memory.md) and [the complete driver
+contract](driver.md) before modifying the bridge.
+
+## Optional controller services
+
+[`spxwifi`](wifi.md) provides stateless scan, AP metadata, connect and
+disconnect. Results are caller-owned; legacy SSID-only firmware leaves zero
+BSSID/RSSI. Fixed-width credential structs cover the ROM's complete reads.
+Join success means request acceptance; the consumer checks Wi-Fi/IP completion.
+`make wifi-proof` builds a scan-only TAP; joining uses a separate opt-in target.
+
+- `spxmount_mount()` binds an exact caller-owned mount descriptor to slot 0-3;
+  empty optional strings are `""`, not NULL. It does not select the slot.
+  Close a slot's files and directories before `spxmount_unmount()`. An
+  occupied slot returns `SPXMOUNT_EBUSY`. `spxmount_info(slot, uri128)` reads
+  the URI of a slot mounted by the XFS module.
+- `spxload_pages()` loads a local XFS file into caller-reserved cartridge SRAM
+  pages `$C0`–`$DF` through operation 8, with interrupts disabled; it is not
+  yet hardware-proven.
+- `spxinfo_read()` returns operation 7's result byte and opaque 128-byte text
+  with guaranteed termination. Firmware 1.1 uses a message queue; empty text
+  is valid and reading may consume a message. Use `spxinfo_version()` for
+  firmware identity; do not parse the text as capabilities.
+- `spxinfo_string(id, out, capacity)` reads operation 21 (firmware 1.2): the
+  serial, version and matchmaking name, and, while a matchmaking stream is
+  established, the peer serial/name and the initiator serial both ends share.
+  Every failure, including older firmware, returns `SPXN_EROM` with an empty
+  string.
+- `spxengine_call(input, output, operation)` validates the controller mailbox
+  limits and forwards an operation such as `jsonpath $.answer`. Input uses an
+  explicit `N:path` mount prefix or none for the current slot (required by
+  `rm`); output is a path in RAM XFS without a mount prefix and remains
+  temporary until explicitly committed.
+
+The optional asynchronous engine module runs on channel 1. Submit with
+`spxengine_async()` and poll with `spxengine_result()` from the foreground.
+Link it with the default channel-0 matchmaking configuration. [Engine contract](cart.md#asynchronous-engine-calls).
+
+The native archive pulls each requested operation and its dependencies.
