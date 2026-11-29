@@ -1,7 +1,7 @@
-; Dedicated channel-1 engine mailbox. The ROM's channel-0 op 6 binds the
-; payload: input[128], output[128], argv[256], signed error at offset $200.
-; Channel 1 uses $2C00, command $2FFC, status $2FFD (FF busy, 0 success).
-; No controller command is polled in a loop. String copies stop at NUL.
+; Engine mailboxes, with channel 1 selected by the original API. Legacy
+; command 6: input[128], output[128], argv[256], error at $200. Beta 2.0
+; command 22: input[512], output[128], argv[256], error at $380.
+; No controller wait loops. Copies stop at NUL, bounds or RAM address wrap.
 
 INCLUDE "lib/spxengine_async_rom/common.inc"
 

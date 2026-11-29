@@ -1,6 +1,6 @@
 /* Optional Spectranext controller message/version/string surface.
    Compile spxinfo.c with SPXINFO_STRING_ONLY to emit only spxinfo_string();
-   the default emits all three functions. Public declarations stay available. */
+   the default emits the full surface. Public declarations stay available. */
 
 #ifndef SPXINFO_H
 #define SPXINFO_H
@@ -28,6 +28,10 @@ int16_t spxinfo_read(struct spxinfo *out) SPXN_FASTCALL;
    NUL-terminated on success. Firmware older than 1.0 lacks the operation and
    reports carry; that returns SPXN_ENOTSUP with out[0] == '\0'. */
 int16_t spxinfo_version(char *out) SPXN_FASTCALL;
+
+/* True for the reviewed beta 2.0 ABI (build 79607872). Unknown revisions
+   return zero so callers can select their stable fallback safely. */
+uint8_t spxinfo_has_beta2(void);
 
 /* String IDs for SPECTRANEXT operation 21 (firmware 1.2, SDK 0.1.4). Serials
    are up to 64 characters and names up to 23, but an empty name falls back to

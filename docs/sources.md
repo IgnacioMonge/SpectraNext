@@ -4,6 +4,14 @@ Binding provenance for the device canon. Read this file when validating or
 changing device facts; normal implementation work uses the relevant surface
 document instead.
 
+## OTA and SDK review 2026-11-29
+
+The production channel still served `1.5-540277fd`. The beta channel served
+`2.0-79607872`, SHA-256 `630d58ced53a421f3be22b8983fff22f9965001f551fdf9469392ce757fa634e`
+(3,780,068 bytes). The SDK revision was `f62819b160892d6bc02db821fe84814d7e1b33d5`.
+See the application contracts, ROM observations and verification commands in
+the [beta review](firmware-2.0.md). [OTA image](https://ota.spectranext.net/beta-2.0-79607872-SPECTRAN.EXT) · [SDK revision](https://github.com/spectranext/spectranext-sdk/tree/f62819b160892d6bc02db821fe84814d7e1b33d5).
+
 ## OTA review 2026-11-25
 
 | Channel | Firmware | SHA-256 of complete OTA image |

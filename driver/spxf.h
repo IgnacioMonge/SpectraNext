@@ -31,7 +31,7 @@
 /* Optional verified-XFS profile: link spxf_mount_profile.asm and pass the same
    define to C and ASM. Before init, or for every unrecognized identity, retain
    the conservative mount primer. init checks the actual four XFS vectors,
-   slot-saving prologues and page-mapping helper from 1.6-5fa04408, with no
+   slot-saving prologues and page-mapping helper shared by 1.6 and 2.0, with no
    controller-version dependency. Returns OK or ENOTSUP; restores page B,
    cart mapping, IX/IY and IFF. Reinitialize after any firmware change. */
 int16_t spxf_mount_profile_init(void);
@@ -41,6 +41,7 @@ int16_t spxf_mount_profile_init(void);
 #define SPXF_RDONLY  0x0001
 #define SPXF_WRONLY  0x0002
 #define SPXF_RDWR    0x0003
+#define SPXF_ACCMODE 0x0003  /* mask compatible with the SDK's spdos.h */
 #define SPXF_APPEND  0x0008
 #define SPXF_CREAT   0x0100
 #define SPXF_TRUNC   0x0200

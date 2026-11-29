@@ -2,9 +2,20 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
 
 #include "../spxengine.h"
 #include "fake_rom.h"
+
+static uint8_t beta2;
+
+int16_t spxinfo_engine_command(void)
+{
+    return spxn_rom_detect() == 1 ? (beta2 ? 22 : 6) : SPXN_ENOTSUP;
+}
 
 static const char input[] = "0:input.json";
 static const char output[] = "output.bin";
@@ -92,6 +103,51 @@ static void test_error_translation(void)
     assert(fake_rom_drained());
 }
 
+static void test_extended_input(void)
+{
+    char extended[SPXENGINE_INPUT_CAPACITY];
+    struct rom_step s = { 0 };
+
+    memset(extended, 'a', sizeof extended);
+    extended[sizeof extended - 1u] = '\0';
+    fake_rom_reset(1);
+    assert(spxengine_call(extended, output, operation) == SPXN_EINVAL);
+    assert(fake_rom_position() == 0);
+    beta2 = 1u;
+    s.addr = ROM_SPECTRANEXT;
+    s.check_a = 1u;
+    s.want_a = 22u;
+    s.check_hl = 1u;
+    s.want_hl = (uint16_t)(uintptr_t)extended;
+    fake_rom_expect(s);
+    assert(spxengine_call(extended, output, operation) == SPXN_OK);
+    assert(fake_rom_drained());
+    beta2 = 0u;
+}
+
+static void test_legacy_input_boundary(void)
+{
+#ifdef _WIN32
+    SYSTEM_INFO info;
+    DWORD previous;
+    char *pages;
+    char *bounded;
+
+    GetSystemInfo(&info);
+    pages = VirtualAlloc(0, info.dwPageSize * 2u,
+                         MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    assert(pages);
+    assert(VirtualProtect(pages + info.dwPageSize, info.dwPageSize,
+                          PAGE_NOACCESS, &previous));
+    bounded = pages + info.dwPageSize - SPXENGINE_LEGACY_INPUT_CAPACITY;
+    memset(bounded, 'x', SPXENGINE_LEGACY_INPUT_CAPACITY);
+    fake_rom_reset(1);
+    assert(spxengine_call(bounded, output, operation) == SPXN_EINVAL);
+    assert(fake_rom_position() == 0);
+    assert(VirtualFree(pages, 0, MEM_RELEASE));
+#endif
+}
+
 /* A prefix-less input uses the current slot; rm accepts nothing else. The
    file engines report -3 for bad arguments, not JSON. */
 static void call_once(const char *in, const char *op, uint8_t carry,
@@ -147,6 +203,8 @@ int main(void)
     test_file_engines_and_vendor_argv();
     test_local_guards();
     test_error_translation();
+    test_extended_input();
+    test_legacy_input_boundary();
     puts("all controller engine rules hold");
     return 0;
 }

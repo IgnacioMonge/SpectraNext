@@ -37,7 +37,7 @@ def check_channel_ownership() -> None:
             print(f"channel-1 ownership {suffix}: incompatible composition rejected")
 
 
-def run(held: bool, enabled: bool) -> None:
+def run(held: bool, enabled: bool, beta2: bool) -> None:
     assembler = shutil.which("z88dk-z80asm")
     ticks = shutil.which("z88dk-ticks")
     if not assembler or not ticks:
@@ -47,6 +47,8 @@ def run(held: bool, enabled: bool) -> None:
         args = [assembler, "-b", "-m", f"-O{work}", "-oasync"]
         if held:
             args.append("-DSPXN_ROM_HELD")
+        if beta2:
+            args.append("-DSPXN_ASYNC_TEST_BETA2")
         if not enabled:
             args.append("-DSPXN_ASYNC_TEST_DI")
         args += [str(ROOT / "tests/engine_async_fixture.asm"),
@@ -74,13 +76,13 @@ def run(held: bool, enabled: bool) -> None:
         assert memory[table["async_test_pageins"]] == (0 if held else 6)
         assert memory[table["async_test_pageouts"]] == (0 if held else 6)
         assert memory[table["async_detect_calls"]] == (0 if held else 1)
-        print(f"async ROM held={held} IFF={enabled}: PASS ({completed.stdout.strip()})")
+        print(f"async ROM beta2={beta2} held={held} IFF={enabled}: PASS ({completed.stdout.strip()})")
         for mode, cached, name in ((1, 0, "first submit incl fingerprint"),
                                    (1, 1, "cached submit 10 bytes incl NULs"),
                                    (2, 1, "cached pending poll")):
             measured = bytearray(pristine)
             measured[table["async_measure_mode"]] = mode
-            measured[table["spxengine_async_layout"]] = cached
+            measured[table["spxengine_async_layout"]] = (2 if beta2 else 1) if cached else 0
             source.write_bytes(measured)
             timing = subprocess.run(
                 [ticks, "-mz80", "-l", "0x0000", "-pc", f"{table['async_test_boot']:04x}",
@@ -88,7 +90,9 @@ def run(held: bool, enabled: bool) -> None:
                  "-end", f"{table['async_measure_done']:04x}", "-counter", "200000",
                  str(source)], cwd=work, check=True, capture_output=True, text=True)
             print(f"  {name}: {timing.stdout.strip()} T (mock cart/page helpers)")
-        for address in (0x2048, 0x216F, 0x2179, 0x2183, 0x2190, 0x21B1, 0x21B5, 0x21B8):
+        mutations = ((0x2052, 0x21A6, 0x21B0, 0x21BB, 0x21CD, 0x21E4, 0x2207, 0x220B)
+                     if beta2 else (0x2048, 0x216F, 0x2179, 0x2183, 0x2190, 0x21B1, 0x21B5, 0x21B8))
+        for address in mutations:
             mutated = bytearray(pristine)
             mutated[table["async_measure_mode"]] = 3
             mutated[address] ^= 1
@@ -103,9 +107,53 @@ def run(held: bool, enabled: bool) -> None:
             assert rejected[0x2FFC:0x2FFE] == b"\0\0", "unsupported layout touched channel 1"
         print("  decisive ABI mutations: rejected before mailbox write")
 
+        capacity = 512 if beta2 else 128
+        for channel in (0, 1):
+            base, command = ((0x2800, 0x2FFE) if channel == 0 else (0x2C00, 0x2FFC))
+            other = 0x2C00 if channel == 0 else 0x2800
+            for pointer, count, terminated, busy in (
+                    (0xA000, capacity - 1, True, False),
+                    (0xA000, capacity, True, False),
+                    (0xA000, capacity, False, False),
+                    (0xFFF0, 16, False, False),
+                    (0x10000 - capacity, capacity, False, False),
+                    (0x3FFF, 1, True, False),
+                    (0xA000, capacity, False, True)):
+                candidate = bytearray(pristine)
+                candidate[table["async_measure_mode"]] = 1
+                candidate[table["async_test_selector"]] = 1 if channel else 3
+                candidate[table["async_test_input_pointer"]:table["async_test_input_pointer"] + 2] = pointer.to_bytes(2, "little")
+                candidate[other:other + 1020] = b"\x5A" * 1020
+                candidate[base + capacity] = 0xA5
+                candidate[command] = 0xA6
+                candidate[command + 1] = 0xFF if busy else 0
+                candidate[pointer:pointer + count] = b"x" * count
+                if terminated:
+                    candidate[pointer + count] = 0
+                source.write_bytes(candidate)
+                subprocess.run(
+                    [ticks, "-mz80", "-l", "0x0000", "-pc", f"{table['async_test_boot']:04x}",
+                     "-end", f"{table['async_measure_done']:04x}", "-counter", "200000",
+                     "-output", str(output), str(source)],
+                    cwd=work, check=True, capture_output=True, text=True)
+                memory = output.read_bytes()
+                actual = int.from_bytes(memory[0x10004:0x10006], "little", signed=True)
+                valid = pointer >= 0x4000 and count < capacity and terminated
+                expected = -2 if busy else (0 if valid else -6)
+                assert actual == expected, (beta2, channel, pointer, count, terminated, busy, actual)
+                assert memory[other:other + 1020] == b"\x5A" * 1020, "other channel payload changed"
+                if actual == 0:
+                    assert memory[command:command + 2] == bytes((22 if beta2 else 6, 255))
+                    assert memory[base:base + capacity] == b"x" * (capacity - 1) + b"\0"
+                else:
+                    assert memory[command] == 0xA6, "rejected request was submitted"
+                    assert memory[base + capacity] == 0xA5, "copy exceeded input capacity"
+        print("  both channels: max-length, overflow, unterminated, RAM wrap, busy isolation PASS")
+
 
 if __name__ == "__main__":
-    for held in (False, True):
-        for enabled in (False, True):
-            run(held, enabled)
+    for beta2 in (False, True):
+        for held in (False, True):
+            for enabled in (False, True):
+                run(held, enabled, beta2)
     check_channel_ownership()

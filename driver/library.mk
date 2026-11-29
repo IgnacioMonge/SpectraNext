@@ -69,4 +69,5 @@ $(check_profile)/passed: tests/check_library.py $(check_default)/spectranext.lib
 
 # Existing proof and host targets compile the aggregate source. Changes in
 # included members must invalidate those artifacts too.
-driver_inputs = $(1) $(foreach s,$(filter %.asm %.c,$(1)),$(wildcard lib/$(basename $(notdir $(s)))/*))
+engine_profile_inputs := lib/spxinfo/spxinfo_members.h lib/spxinfo/spxinfo_engine_command.c lib/spxinfo/spxinfo_version_present.c
+driver_inputs = $(1) $(foreach s,$(filter %.asm %.c,$(1)),$(wildcard lib/$(basename $(notdir $(s)))/*)) $(if $(filter spxengine.c,$(1)),$(engine_profile_inputs))

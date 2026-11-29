@@ -1,55 +1,51 @@
-# Conditional ICMP echo probe
+# ICMP echo on Spectranext beta 2.0
 
-`make -C driver icmp-proof` runs host checks and builds `build/icmp-proof.tap`.
-This standalone experiment follows a physical RAW allocation/close success
-recorded in `../raw_proof/README.md`; it adds no supported driver API.
+This standalone 48K TAP uses the official SDK's `socket(AF_INET, SOCK_RAW,
+IPPROTO_ICMP)`, `sendto`, `poll_fd`, `recvfrom` and `sockclose`. The
+hardware test targets firmware `2.0-79607872` with SDK
+[`f62819b1`](https://github.com/spectranext/spectranext-sdk/commit/f62819b160892d6bc02db821fe84814d7e1b33d5).
+It uses the paged classic sccz80 libraries supplied in that commit.
 
-Before sending, the probe reads MR, SR and PROTO in each of the four emulated
-W5100 banks, opens RAW with `C=3, DE=1`, then reads the same registers again.
-It sends only if exactly one bank changed, that bank was closed (`SR=00`),
-and it now advertises RAW (`MR & 0F=03, SR=32`) with ICMP (`PROTO=01`).
-The snapshot reuses the canonical register-window paging discipline and
-performs no register writes. No fd-to-bank map is assumed.
+## Run on the cartridge
 
-If the mode is unconfirmed, it reports the before/after register triples,
-closes the allocated descriptor and returns without sending. This does not
-establish that the controller itself cannot implement ICMP; the selection
-contract is still unproven. The original Spectranet ROM ignores the protocol
-argument, so successful allocation alone was insufficient evidence.
+With Wi-Fi connected and the TNFS resource selected, load the TAP from BASIC:
 
-When the mode is confirmed, the probe sends one 16-byte ICMP Echo Request
-to the address in `endpoint` in [main.c](main.c). Set it to the address of
-a test host on your LAN that answers ordinary ICMP echo requests, then rebuild.
-The probe polls for 250 ROM frames (normally
-five seconds), receives only after POLLIN and closes its own descriptor on
-every returned path. Synchronous firmware calls can still block; the screen
-prints the current stage before entering them.
-The probe explicitly enables ROM interrupts through `CRT_ENABLE_EIDI=03`;
-the build checks that setting because the frame counter and HALT need it.
-
-`ICMP ECHO VERIFIED` requires a valid Echo Reply checksum, identifier, sequence
-and payload, plus the correct source address. Accepted framing is either a
-W5100 six-byte source/length header or a validated IPv4 header. Bare ICMP has
-no verifiable source and is not accepted. Unknown input is displayed as length
-and initial bytes, not searched for a plausible reply. No reply or an
-unmatched reply is inconclusive, not proof that ping is impossible.
-
-Serve it as `/diagnostics/ICMPTEST.TAP` beside the existing resource (diagnostic
-files stay in a subdirectory so the generated installer root remains intact).
-From BASIC with that TNFS mount selected:
-
-```text
-%tapein "/diagnostics/ICMPTEST.TAP"
+```basic
+%tapein "/diagnostics/PING20.TAP"
 LOAD ""
 ```
 
-Capture the full screen, including the register table and final close result.
-`ICMPPROBE DONE` means execution returned; only `ICMP ECHO VERIFIED` proves an
-echo exchange. Host mocks and checksums do not prove cartridge behavior.
-FuseX cannot execute the RAW path (unsupported socket mode `03`); no successful
-emulator echo is claimed.
+The screen prints the firmware build. Enter the IPv4 address of a LAN machine
+that answers ping, or press ENTER to use the displayed gateway. The TAP sends
+one 16-byte Echo Request and polls for up to 250 frames (about five seconds
+at 50 Hz). A synchronous firmware call can extend that time.
 
-## Observed cartridge result — 2026-10-02
+**`ICMP ECHO VERIFIED`** means the socket closed successfully after a matching
+Echo Reply. The TAP checks the source reported by `recvfrom`, ICMP checksum,
+identifier, sequence and payload. If an IPv4 header is present it also checks
+its bounds, checksum, protocol and addresses. Other packets are skipped
+until timeout. The screen gives the reply address, length and round-trip time
+in Spectrum frames. Keep the complete screen for the hardware report. A
+timeout is inconclusive. Older firmware exits before opening a socket.
+
+## Rebuild and check
+
+From the repository root, with z88dk and the host C compiler available:
+
+```sh
+git clone https://github.com/spectranext/spectranext-sdk.git driver/build/icmp-sdk
+git -C driver/build/icmp-sdk checkout f62819b160892d6bc02db821fe84814d7e1b33d5
+make -C driver icmp-proof
+```
+
+The target runs the packet and probe host checks and generates
+`driver/build/icmp-proof.tap`. To use another checkout of the same SDK,
+set `ICMP_SDK` to its path; the default also honors `SPECTRANEXT_SDK_PATH`.
+Host tests exercise the SDK success and error contracts and the 16-bit
+frame-counter wrap. On 2026-11-29 the physical cartridge reported
+`ICMP ECHO VERIFIED` against the LAN router. [Hardware record](../../docs/status.md#icmp-echo-to-the-lan-router-2026-11-29).
+
+## Earlier register-based probe on the cartridge — 2026-10-02
 
 The physical probe opened descriptor `15` with `CF=0` and recorded these
 hexadecimal register values:
@@ -62,14 +58,12 @@ hexadecimal register values:
 | 3 | `00 00 00` | `00 00 00` |
 
 It printed `ICMP MODE NOT CONFIRMED`, `NO PACKET SENT`, closed with
-`CF=0 A=13`, printed `ICMPPROBE DONE` and returned to BASIC. Thus physical
-execution and the no-send path are confirmed; an ICMP echo is not.
+`CF=0 A=13`, printed `ICMPPROBE DONE` and returned to BASIC. That run
+confirmed the older probe's no-send path.
 
 The selected bank advertises mode `03`, but status `13` is the W5100 TCP INIT
 code rather than IPRAW `32`, and protocol remains `00` rather than ICMP `01`.
-The tested `SOCKET(C=3, DE=1)` sequence therefore does not establish ICMP mode
-through this emulated register interface. ICMP support requires a verified
-protocol-selection contract and a matching Echo Reply on hardware.
+These registers did not establish ICMP mode on the firmware used in October.
 
 Source commit: `1c740b52d6fa8f464f6865f922a6ef37db76dd23`.
 TAP SHA-256:

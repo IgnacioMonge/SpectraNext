@@ -182,6 +182,19 @@ use for a comms layer.
 Do not pass `$3EF0` IPv4 buffers to `CONNECT` without converting to
 big-endian. `GETHOSTBYNAME` already matches `CONNECT`.
 
+## ICMP Echo on beta 2.0
+
+In beta 2.0 the normal UDP path still reads queued bytes after its eight-byte
+header (`$088D`). Use the UDP buffering rules above. Only RAW mode branches
+to the length-aware receiver at `$04FA`.
+
+The RAW socket takes C=3 and DE=1 at SOCKET. SENDTO and RECVFROM use an
+eight-byte endpoint at HL, data at DE and count at BC. The raw receive path
+in `2.0-79607872` consumes the four-byte peer and the big-endian datagram
+length, zeros the port fields, copies up to BC bytes and drains excess data.
+`spxicmp_ping()` checks the source, checksum and echoed data before closing
+the descriptor. [SDK and firmware details](firmware-2.0.md).
+
 ## Not sockets
 
 VFS `OPEN` (`$3EB1`) returns a file fd in **A**, and `OPENDIR`

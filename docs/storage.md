@@ -66,8 +66,8 @@ and leaves the previous ROM diagnostic in place.
 | `UNLINK` | `$3EB4` | `HL` = path | — |
 | `MKDIR` | `$3EB7` | `HL` = path | — |
 | `RMDIR` | `$3EBA` | `HL` = path | — |
-| `SIZE` | `$3EBD` | `A` = mount slot on reviewed 1.6 ABI | total KiB in DEHL |
-| `FREE` | `$3EC0` | `A` = mount slot on reviewed 1.6 ABI | free KiB in DEHL |
+| `SIZE` | `$3EBD` | `A` = mount slot on reviewed 1.6 and 2.0 ABIs | total KiB in DEHL |
+| `FREE` | `$3EC0` | `A` = mount slot on reviewed 1.6 and 2.0 ABIs | free KiB in DEHL |
 | `STAT` | `$3EC3` | `HL` = path, `DE` = result buffer | struct at `(DE)`; fixed fields end at offset 22 and strings follow |
 | `CHMOD` | `$3EC6` | `HL` = path, `DE` = file mode | — |
 | `READ` | `$3EC9` | `A` = fd, **`DE`** = buffer, `BC` = max | `BC` = bytes read |
@@ -102,7 +102,8 @@ not a supported platform target; the driver never calls its private module
 address.
 
 On stable 1.5 both capacity vectors enter the path dispatcher. On the
-1.6 beta they enter the mount dispatcher directly with the slot in A.
+1.6 and 2.0 betas they enter the mount dispatcher directly with the slot in A
+at `$0D68` and `$0D8A`, respectively.
 `spxf_space()` checks the live vector and slot-dispatch instructions before
 the call and returns `SPXN_ENOTSUP` for an unknown layout. Local RAM and USB
 provide counters. The provider decides which backing store an overlay reports.
@@ -518,7 +519,7 @@ Replacement uses slot 0. Its optional `0:` prefix is stripped before both
 the parent scan and OPEN. A different explicit slot or an empty basename
 returns failure before the predecessor is closed.
 
-On XFS 1.5 and 1.6, `spxf_telldir` and `spxf_seekdir` pass an opaque
+On XFS 1.5, 1.6 and 2.0, `spxf_telldir` and `spxf_seekdir` pass an opaque
 four-byte position to READDIR through IXCALL. A saved position belongs to
 the same open directory and assumes its entries have not changed. Other
 providers need the same ABI. Cursor requests propagate ROM errors.
@@ -527,7 +528,7 @@ Build `driver/build/cursor-space-proof.tap` with `make -C driver cursor-space-pr
 Run it on slot 0 mounted as `xfs://ram/` with `/SPX016` absent. It creates
 two files, saves a cursor, advances and replays the next directory entry.
 On `1.5-540277fd` it also checks fallback for capacity and the image engine.
-On `1.6-5fa04408` it checks total/free KiB, extracts a known PNG from ZIP,
+On `1.6-5fa04408` and `2.0-79607872` it checks total/free KiB, extracts a known PNG from ZIP,
 compares its bytes and asks the controller to generate a 6,912-byte SCR.
 The TAP removes its test directory on success.
 

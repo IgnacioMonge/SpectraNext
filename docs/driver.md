@@ -619,6 +619,7 @@ driver/
   spxresolve.c    DNS without TCP state or code
   spxn_stream.c   bounded TCP send completion
   spxudp.c        caller-owned UDP transport
+  spxicmp.c       optional beta 2.0 Echo, uses spxinfo and caller clock hooks
   spxtime.c       reusable SNTP-to-UTC service
   spxf.h spxf.c   general storage backend (docs/storage.md)
   spxf_space.c spxf_space_rom.asm  optional guarded capacity query
@@ -631,7 +632,9 @@ driver/
   spxtls.c        optional hostname-safe TLS 1.2 client API, any port
   spxssh.c        optional SSH client API, any port
   spxengine.c     optional controller engine-call API
-  spxengine_async.c, spxengine_async_rom.asm  optional nonblocking channel-1 engine API
+  spxengine_async.c, spxengine_async_rom.asm  optional nonblocking engine on channels 0/1
+  spxinput.c, spxinput_kempston.asm  USB status, expander control and raw joystick input
+  spxcfg.c, spxcfg_rom.asm  configuration transactions and bounded string reads
   spxload.c       optional operation-8 loader into reserved SRAM pages
   spxmatch.c      optional stateless matchmaking-host mailbox API
   adapters/       compact compatibility seams owned by this driver

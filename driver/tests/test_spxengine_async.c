@@ -8,6 +8,12 @@
 
 static int16_t next_result;
 static unsigned sends, polls;
+static uint8_t last_selector;
+
+int16_t spxinfo_engine_command(void)
+{
+    return spxn_rom_detect() == 1 ? 6 : SPXN_ENOTSUP;
+}
 
 int16_t spxengine_async_detect(void)
 {
@@ -16,7 +22,8 @@ int16_t spxengine_async_detect(void)
 
 int16_t spxengine_async_rom(uint8_t submit)
 {
-    if (submit) ++sends;
+    last_selector = submit;
+    if (submit & 1u) ++sends;
     else ++polls;
     return next_result;
 }
@@ -90,6 +97,27 @@ int main(void)
     assert(spxengine_result() == SPXENGINE_DONE);
     before = polls;
     assert(spxengine_result() == SPXENGINE_DONE);
+    assert(polls == before);
+
+    assert(spxengine_result_on(2u) == SPXN_EINVAL);
+    assert(spxengine_async_on(2u, "in", "out", "cp") == SPXN_EINVAL);
+    assert(spxengine_result_on(0u) == SPXN_EBADSTATE);
+    next_result = SPXN_OK;
+    assert(spxengine_async_on(0u, "in", "out", "zip list") == SPXN_OK);
+    assert(last_selector == 3u);
+    assert(spxengine_async("in", "out", "cp") == SPXN_OK);
+    assert(last_selector == 1u);
+    assert(spxengine_async_on(0u, "in", "out", "cp") == SPXN_EBADSTATE);
+    assert(spxengine_result_on(0u) == SPXENGINE_PENDING);
+    assert(last_selector == 2u);
+    next_result = 0x1FD;
+    assert(spxengine_result() == SPXENGINE_EARGV);
+    assert(last_selector == 0u);
+    assert(spxengine_result_on(0u) == SPXENGINE_EARCHIVE);
+    assert(last_selector == 2u);
+    before = polls;
+    assert(spxengine_result() == SPXENGINE_EARGV);
+    assert(spxengine_result_on(0u) == SPXENGINE_EARCHIVE);
     assert(polls == before);
     puts("async engine state, cached replies and error ownership: PASS");
     return 0;

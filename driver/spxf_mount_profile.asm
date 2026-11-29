@@ -1,4 +1,4 @@
-; Optional XFS mount-saving profile. Only the reviewed 1.6 layout is accepted.
+; Optional XFS mount-saving profile. The reviewed 1.6 and 2.0 layouts match.
 ; Compare executable prerequisites, never a controller version string. Unknown
 ; layouts retain the conservative primer. No vendor firmware blob is embedded.
 INCLUDE "lib/spxf_mount_profile/common.inc"

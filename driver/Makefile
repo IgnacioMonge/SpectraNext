@@ -132,6 +132,41 @@ include library.mk
 
 check: test adapter-check z80-check installer-check rom-dispatch-check engine-async-check mount-slot-check cursor-space-check
 
+.PHONY: beta2-check beta2-proof
+check: beta2-check
+beta2-check: $(BUILD)/test_icmp_native.exe $(BUILD)/test_spxinput.exe $(BUILD)/test_spxcfg.exe $(BUILD)/test_beta2_proof.exe
+	@./$(BUILD)/test_beta2_proof.exe
+	@./$(BUILD)/test_icmp_native.exe
+	@./$(BUILD)/test_spxinput.exe
+	@./$(BUILD)/test_spxcfg.exe
+	@$(PYTHON) tests/test_spxcfg_rom.py
+
+beta2-check: $(BUILD)/z80-cfg-direct_CODE.bin $(BUILD)/z80-icmp-direct_CODE.bin
+CFG_DIRECT := spxcfg.c spxcfg_rom.asm spxinfo.c spxn_rom.asm tests/spxcfg_link.c
+ICMP_DIRECT := spxicmp.c spxinfo.c spxn_rom.asm tests/icmp_native_link.c
+$(BUILD)/z80-cfg-direct_CODE.bin: $(call driver_inputs,$(CFG_DIRECT) spxcfg.h spxinfo.h spxn_rom.h) | $(BUILD)
+	$(CC) $(CFLAGS) $(CFG_DIRECT) -o $(BUILD)/z80-cfg-direct
+
+$(BUILD)/z80-icmp-direct_CODE.bin: $(call driver_inputs,$(ICMP_DIRECT) spxicmp.h spxicmp_packet.h spxinfo.h spxn_rom.h) | $(BUILD)
+	$(CC) $(CFLAGS) $(ICMP_DIRECT) -o $(BUILD)/z80-icmp-direct
+
+$(BUILD)/test_spxcfg.exe: $(call driver_inputs,spxcfg.c tests/test_spxcfg.c spxcfg.h spxinfo.h spxn_rom.h) | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) -DSPXN_ROM_HELD tests/test_spxcfg.c -o $@
+
+$(BUILD)/test_icmp_native.exe: $(call driver_inputs,spxicmp.c tests/test_icmp_native.c spxicmp.h spxicmp_packet.h spxinfo.h spxn_rom.h spxudp.h) | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) tests/test_icmp_native.c -o $@
+
+INPUT_PROFILE := lib/spxinfo/spxinfo_has_beta2.c lib/spxinfo/spxinfo_engine_command.c
+$(BUILD)/test_spxinput.exe: $(call driver_inputs,spxinput.c tests/test_spxinput.c tests/fake_rom.c spxinput.h spxinfo.h $(INPUT_PROFILE) lib/spxinfo/spxinfo_members.h) | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) spxinput.c $(INPUT_PROFILE) tests/test_spxinput.c tests/fake_rom.c -o $@
+
+$(BUILD)/test_beta2_proof.exe: tests/test_beta2_proof.c beta2_proof/main.c icmp_proof/target.h spxinput.h spxicmp.h spxinfo.h spxn_rom.h spxn.h | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) -I. $< -o $@
+
+beta2-proof: beta2-check $(BUILD)/beta2-proof.tap
+$(BUILD)/beta2-proof.tap: Makefile beta2_proof/main.c icmp_proof/target.h console.asm spxinput.h spxicmp.h spxinfo.h spxn_rom.h spxn.h $(LIBDIR)/spectranext.lib
+	$(CC) $(CFLAGS) -pragma-define:CRT_ENABLE_EIDI=0x03 beta2_proof/main.c console.asm -l$(LIBDIR)/spectranext.lib -o $(BUILD)/beta2-proof -create-app
+
 .PHONY: cursor-space-check
 .PHONY: cursor-space-proof
 cursor-space-proof: $(BUILD)/cursor-space-proof.tap
@@ -226,21 +261,24 @@ raw-check: $(TEST_RAW)
 	@./$(TEST_RAW)
 
 .PHONY: icmp-proof icmp-check
+ICMP_SDK ?= $(if $(SPECTRANEXT_SDK_PATH),$(SPECTRANEXT_SDK_PATH),$(BUILD)/icmp-sdk)
+ICMP_HEADERS := $(addprefix $(ICMP_SDK)/include/,sys/socket.h sockpoll.h spectranet.h spectranext.h spectranext_strings.h match_layout.h)
+ICMP_LIBS := $(addprefix $(ICMP_SDK)/clibs/,libsocket.lib libspectranet.lib)
 icmp-proof: icmp-check $(BUILD)/icmp-proof.tap
 
 icmp-check: $(BUILD)/test_icmp_packet.exe $(BUILD)/test_icmp_proof.exe
 	@./$(BUILD)/test_icmp_packet.exe
 	@./$(BUILD)/test_icmp_proof.exe
 
-$(BUILD)/test_icmp_packet.exe: tests/test_icmp_packet.c icmp_proof/icmp_packet.h | $(BUILD)
+$(BUILD)/test_icmp_packet.exe: tests/test_icmp_packet.c icmp_proof/icmp_packet.h spxicmp_packet.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) -I. tests/test_icmp_packet.c -o $@
 
-$(BUILD)/test_icmp_proof.exe: tests/test_icmp_proof.c icmp_proof/main.c icmp_proof/icmp_packet.h spxn_rom.h | $(BUILD)
-	$(HOSTCC) $(HOSTFLAGS) -I. tests/test_icmp_proof.c -o $@
+$(BUILD)/test_icmp_proof.exe: tests/test_icmp_proof.c icmp_proof/main.c icmp_proof/target.h icmp_proof/icmp_packet.h spxicmp_packet.h $(ICMP_HEADERS) | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) -I$(ICMP_SDK)/include tests/test_icmp_proof.c -o $@
 
-$(BUILD)/icmp-proof.tap: $(call driver_inputs,Makefile icmp_proof/main.c icmp_proof/icmp_packet.h icmp_proof/probe.asm spxn_rom.asm console.asm spxn_rom.h) | $(BUILD)
-	$(CC) $(CFLAGS) -pragma-define:CRT_ENABLE_EIDI=0x03 icmp_proof/main.c icmp_proof/probe.asm spxn_rom.asm console.asm -o $(BUILD)/icmp-proof -create-app
-	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/icmp-proof.map').read_text(); v=next(x for x in t.splitlines() if x.startswith('__crt_enable_eidi ')); assert int(v.split('=')[1].split(';')[0].strip()[1:],16) & 2, 'ICMP frame timeout requires interrupts enabled'"
+# The official SDK archives expose the classic sccz80 left-to-right callee ABI.
+$(BUILD)/icmp-proof.tap: Makefile icmp_proof/main.c icmp_proof/target.h icmp_proof/icmp_packet.h spxicmp_packet.h icmp_proof/probe.asm console.asm $(ICMP_HEADERS) $(ICMP_LIBS) | $(BUILD)
+	$(CC) $(TARGET) -vn -compiler=sccz80 -O2 -pragma-define:CRT_ORG_CODE=$(ORG) -m -I$(ICMP_SDK)/include icmp_proof/main.c icmp_proof/probe.asm console.asm $(addprefix -l,$(ICMP_LIBS)) -lndos -o $(BUILD)/icmp-proof -create-app
 
 $(TEST_RAW): tests/test_raw_proof.c raw_proof/main.c spxn_rom.h | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) -I. tests/test_raw_proof.c -o $@
@@ -380,7 +418,7 @@ $(TLS_TAP): $(call driver_inputs,spxn.c spxn_status.c spxresolve.c spxn_stream.c
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/tls-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxtls_connect' in t and '_spxn_internal_connect_offload' in t and '_spxn_resolve' in t, 'TLS proof composition is incomplete'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(TLS_TAP)'); print(p, p.stat().st_size, 'bytes')"
 
-$(ENGINE_TAP): $(call driver_inputs,spxengine.c spxf.c engine_proof/main.c spxn_rom.asm spxengine.h spxengine_internal.h spxf.h spxn.h spxn_rom.h) | $(BUILD)
+$(ENGINE_TAP): $(call driver_inputs,spxengine.c spxf.c engine_proof/main.c spxn_rom.asm spxengine.h spxinfo.h spxengine_internal.h spxf.h spxn.h spxn_rom.h) | $(BUILD)
 	$(CC) $(CFLAGS) spxengine.c spxf.c engine_proof/main.c spxn_rom.asm -o $(BUILD)/engine-proof -create-app
 	@$(PYTHON) -c "from pathlib import Path; t=Path('$(BUILD)/engine-proof.map').read_text(encoding='utf-8', errors='replace'); assert '_spxengine_call' in t and '_spxn_connect' not in t, 'engine proof composition is not standalone'"
 	@$(PYTHON) -c "from pathlib import Path; p=Path('$(ENGINE_TAP)'); print(p, p.stat().st_size, 'bytes')"

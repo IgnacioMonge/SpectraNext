@@ -7,10 +7,20 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-HOOKS = {"spxn_send_idle", "spxtime_idle"}
+HOOKS = {"spxn_send_idle", "spxtime_idle", "spxicmp_ticks", "spxicmp_idle"}
 # These public calls genuinely use another high-level operation. All other
 # calls may bring in private implementation and ROM primitives only.
 USES = {
+    "spxicmp_ping": {
+        "spxicmp_ticks",
+        "spxicmp_idle",
+        "spxinfo_has_beta2",
+        "spxn_rom_error",
+    },
+    "spxinput_expander": {"spxinfo_has_beta2"},
+    "spxcfg_copy": {"spxinfo_version"},
+    "spxengine_async": {"spxengine_async_on"},
+    "spxengine_result": {"spxengine_result_on"},
     "spxn_connect": {"spxn_detect"},
     "spxn_listen": {"spxn_detect"},
     "spxn_status": {"spxn_detect"},
@@ -86,7 +96,7 @@ def public_calls():
             r"/\*.*?\*/", "", header.read_text(encoding="utf-8"), flags=re.S
         )
         calls.update(
-            re.findall(r"^(?:int16_t|uint8_t|void)\s+(spx\w+)\(", source, re.M)
+            re.findall(r"^(?:int16_t|uint16_t|uint8_t|void)\s+(spx\w+)\(", source, re.M)
         )
     return calls
 

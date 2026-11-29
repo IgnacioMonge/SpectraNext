@@ -94,7 +94,8 @@ int main(void)
     int16_t fd;
     if (spxinfo_version(name) != SPXN_OK) goto fail;
     line(name);
-    beta = !strcmp(name, "1.6-5fa04408");
+    /* The 1.6 OTA embeds the earlier controller identity in operation 15. */
+    beta = !strcmp(name, "1.5-64bb0624") || !strcmp(name, "2.0-79607872");
     if (!beta && strcmp(name, "1.5-540277fd")) goto fail;
     if (spxf_select_slot(0) || spxmount_info(0, name) || strcmp(name, "xfs://ram/"))
         goto fail;

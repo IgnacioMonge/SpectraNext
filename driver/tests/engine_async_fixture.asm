@@ -7,6 +7,7 @@ PUBLIC async_test_boot, async_test_done, async_test_fault
 PUBLIC async_test_page_b, async_test_mapped, async_test_irq_fault
 PUBLIC async_test_irq_checks, async_test_pageins, async_test_pageouts
 PUBLIC async_measure_mode, async_measure_done
+PUBLIC async_test_input_pointer, async_test_selector
 PUBLIC async_detect_calls
 EXTERN _spxengine_async_rom
 EXTERN _spxengine_async_detect
@@ -26,7 +27,20 @@ mock_pageout:
     ret
 
     defs $2046 - ASMPC
+IFDEF SPXN_ASYNC_TEST_BETA2
+    defs $2050 - ASMPC
+    defb $FE,$16,$CA,$A0,$21
+    defc TEST_COMMAND=22
+    defc TEST_OUTPUT=$2E00
+    defc TEST_OPERATION=$2E80
+    defc TEST_ERROR=$2F80
+ELSE
     defb $FE,$06,$CA,$6B,$21
+    defc TEST_COMMAND=6
+    defc TEST_OUTPUT=$2C80
+    defc TEST_OPERATION=$2D00
+    defc TEST_ERROR=$2E00
+ENDIF
     defs $2100 - ASMPC
 mock_pushpageb:
     ld   (saved_hl), hl
@@ -45,11 +59,21 @@ mock_poppageb:
     ld   hl, (saved_hl)
     ret
 
+IFDEF SPXN_ASYNC_TEST_BETA2
+    defs $21A0 - ASMPC
+    defb $C5,$D5,$11,$00,$28,$01,$00,$02,$CD,$DB,$21,$38,$27,$E1,$11,$00
+    defb $2A,$01,$80,$00,$CD,$DB,$21,$38,$1C,$E1,$11,$80,$2A,$01,$00,$01
+    defb $CD,$DB,$21,$38,$11,$3E,$16,$CD,$03,$22,$28,$06,$3A,$80,$2B,$C3
+    defb $2F,$22,$AF,$C9,$E1,$E1,$3E,$FD,$C3,$2F,$22,$7E,$12,$B7,$C8,$23
+    defb $13,$0B,$78,$B1,$28,$04,$7C,$B5,$20,$F1,$37,$C9
+    defs $2203 - ASMPC
+ELSE
     defs $216B - ASMPC
     defb $C5,$D5,$11,$00,$28,$01,$80,$00,$ED,$B0,$E1,$11,$80,$28,$01,$80
     defb $00,$ED,$B0,$E1,$11,$00,$29,$01,$00,$01,$ED,$B0,$3E,$06,$CD,$AD
     defb $21,$28,$06,$3A,$00,$2A,$C3,$D9,$21,$AF,$C9
     defs $21AD - ASMPC
+ENDIF
     defb $F5,$3E,$FF,$32,$FF,$2F,$F1,$32,$FE,$2F,$3A,$FF,$2F,$FE,$FF,$28
     defb $F9,$B7,$C9
 
@@ -68,14 +92,13 @@ async_test_boot:
     ld   a, $C5
     ld   (async_test_page_b), a
     xor  a
-    ld   ($2FFD), a
 IFDEF SPXN_ROM_HELD
     inc  a
     ld   (_spxn_rom_held), a
     ld   (async_test_mapped), a
 ENDIF
     call _spxengine_async_detect
-    ld   hl, test_input
+    ld   hl, (async_test_input_pointer)
     ld   (_spxn_regs + 5), hl
     ld   hl, test_output
     ld   (_spxn_regs + 3), hl
@@ -84,8 +107,10 @@ ENDIF
     ld   a, (async_measure_mode)
     or   a
     jr   z, async_normal_test
+    ld   a, (async_test_selector)
+    ld   l, a
+    ld   a, (async_measure_mode)
     dec  a
-    ld   l, 1
     jr   z, async_measure_call
     dec  a
     jr   nz, async_measure_call
@@ -102,15 +127,15 @@ async_measure_done:
 async_normal_test:
     ld   a, $A5
     ld   ($2C03), a
-    ld   ($2C84), a
-    ld   ($2D03), a
+    ld   (TEST_OUTPUT+4), a
+    ld   (TEST_OPERATION+3), a
     ld   l, 1
     call checked_call
     ld   a, h
     or   l
     jp   nz, test_fail
     ld   a, ($2FFC)
-    cp   6
+    cp   TEST_COMMAND
     jp   nz, test_fail
     ld   a, ($2FFD)
     cp   $FF
@@ -124,10 +149,10 @@ async_normal_test:
     ld   a, ($2C03)
     cp   $A5
     jp   nz, test_fail
-    ld   a, ($2C84)
+    ld   a, (TEST_OUTPUT+4)
     cp   $A5
     jp   nz, test_fail
-    ld   a, ($2D03)
+    ld   a, (TEST_OPERATION+3)
     cp   $A5
     jp   nz, test_fail
 
@@ -159,7 +184,7 @@ async_normal_test:
     or   l
     jp   nz, test_fail
     ld   a, $FD
-    ld   ($2E00), a
+    ld   (TEST_ERROR), a
     ld   a, 1
     ld   ($2FFD), a
     ld   l, 0
@@ -171,7 +196,11 @@ async_normal_test:
 
     ; Unknown layouts cannot touch channel registers or a previous response.
     xor  a
+IFDEF SPXN_ASYNC_TEST_BETA2
+    ld   ($21A0), a
+ELSE
     ld   ($216B), a
+ENDIF
     ld   (spxengine_async_layout), a
     ld   l, 1
     call checked_call
@@ -319,6 +348,8 @@ async_test_irq_checks: defb 0
 async_test_pageins: defb 0
 async_test_pageouts: defb 0
 async_measure_mode: defb 0
+async_test_selector: defb 1
+async_test_input_pointer: defw test_input
 async_detect_calls: defb 0
 IFDEF SPXN_ROM_HELD
 _spxn_rom_held: defb 0

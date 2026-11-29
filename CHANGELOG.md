@@ -4,6 +4,20 @@
 
 ### Added
 
+- Driver API 0.17.0 adds one-shot ICMP Echo with a caller-owned 512-byte
+  buffer, foreground clock hooks and reply validation on beta 2.0. The
+  `beta2-proof` TAP reads accessory status and pings the configured gateway.
+  If the cartridge cannot supply a usable gateway, enter a target IPv4 address
+  on the Spectrum keyboard. The native driver verified a reply from the LAN
+  router on a physical cartridge. [Hardware result](docs/status.md#icmp-echo-to-the-lan-router-2026-11-29).
+- Engines accept 511 input bytes on beta 2.0 and 127 on legacy firmware.
+  Applications can select either asynchronous channel and collect its
+  result independently. The original calls still select channel 1.
+- Input APIs expose extended Kempston buttons, USB gamepad status and
+  the beta's separate expander status and update requests.
+- Applications can keep settings in a product-specific configuration section
+  on stable 1.5 and beta 2.0, with bounded string reads and explicit commit or
+  abandon.
 - Driver API 0.16.0 adds directory tell/seek and a 32-bit KiB query for
   total or free space. The query recognizes the 1.6 beta's slot ABI and
   returns `SPXN_ENOTSUP` on stable 1.5. The `cursor-space-proof` TAP
@@ -11,8 +25,22 @@
 - `SPXENGINE_IMAGE_SCR` requests a 256×192 SCR from PNG/JPEG on the
   1.6 beta. Image argument errors are decoded on both engine interfaces.
 
+### Changed
+
+- Installer manifests accept the reviewed 1.6 and 2.0 OTA identifiers.
+- The firmware guide compares stable and beta APIs and gives commands for
+  checking the Z80 code in the OTA images and running the cartridge tests.
+  [Firmware 2.0 guide](docs/firmware-2.0.md).
+- The standalone ping TAP now tests the official SDK's RAW ICMP socket on
+  firmware 2.0. Choose a LAN IPv4 address at the keyboard or use the gateway.
+  A physical cartridge verified an Echo Reply from the LAN router. The
+  screen reports the responding peer and round-trip time in frames.
+
 ### Fixed
 
+- The XFS capacity guard recognizes the relocated 2.0 slot dispatcher.
+  The cursor proof also recognizes the controller identity embedded in the
+  earlier 1.6 OTA.
 - XFS validates paths before closing an active file or changing storage.
   Open, rename and replace enforce 127-byte name fields, and commit enforces
   the 253-byte field before its mode word. A valid input mount prefix does

@@ -60,6 +60,11 @@ def run(work, base, sym, vector, mounted, expected, value):
         )
 
 
+def setpageb(flash):
+    assert flash[0x3F36] == 0xC3
+    return int.from_bytes(flash[0x3F37:0x3F39], "little")
+
+
 def ota(base, sym, path):
     flash = path.read_bytes()
     image = base.copy()
@@ -69,7 +74,7 @@ def ota(base, sym, path):
     image[0x3FB1:0x3FB4] = bytes.fromhex("c3 00 20")  # writable module JP
     # The ticks CPU has no cartridge paging/companion. The flash retains its
     # real mount selection, command number, error path and DEHL decoding.
-    for address in (0x0F43, 0x20AC, 0x20BE):
+    for address in (setpageb(flash), 0x20AC, 0x20BE):
         image[address] = 0xC9
     image[0x208E:0x2091] = b"\xc3" + sym["record_command"].to_bytes(2, "little")
     image[0x2098:0x209A] = bytes.fromhex("af c9")  # completed mailbox
@@ -82,7 +87,10 @@ def check_provider(work, base, sym, flash_path=None):
         base = base.copy()
         base[:4096] = flash[:4096]
         base[0x3E00:0x3EF8] = flash[0x3F00:0x3FF8]
-        base[0x0F43:0x0F46] = b"\xc3" + sym["provider_set_page"].to_bytes(2, "little")
+        target = setpageb(flash)
+        base[target : target + 3] = b"\xc3" + sym["provider_set_page"].to_bytes(
+            2, "little"
+        )
         for field, page in (("provider_tnfs_header", 3), ("provider_xfs_header", 11)):
             at = sym[field]
             base[at : at + 2] = flash[page * 4096 : page * 4096 + 2]
@@ -112,6 +120,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--stable-flash", type=Path)
     parser.add_argument("--beta-flash", type=Path)
+    parser.add_argument("--beta2-flash", type=Path)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
@@ -134,17 +143,28 @@ def main():
         base = bytearray(65536)
         base[: len(code)] = code
         check_provider(work, base, sym)
-        for flash_path in (args.stable_flash, args.beta_flash):
+        for flash_path in (args.stable_flash, args.beta_flash, args.beta2_flash):
             if flash_path:
                 check_provider(work, base, sym, flash_path)
         for vector in (0x3EBD, 0x3EC0):
-            for address in (*range(vector, vector + 3), *range(0x0D68, 0x0D74)):
-                bad = base.copy()
-                bad[address] ^= 1
-                run(work, bad, sym, vector, True, "unsupported", 0)
-            for image in (
-                [base, ota(base, sym, args.beta_flash)] if args.beta_flash else [base]
-            ):
+            relocated = base.copy()
+            relocated[0x0D8A:0x0DDA] = base[0x0D68:0x0DB8]
+            relocated[vector + 1 : vector + 3] = (0x0D8A).to_bytes(2, "little")
+            for fixture, target in ((base, 0x0D68), (relocated, 0x0D8A)):
+                for address in (
+                    *range(vector, vector + 3),
+                    *range(target, target + 12),
+                ):
+                    bad = fixture.copy()
+                    bad[address] ^= 1
+                    run(work, bad, sym, vector, True, "unsupported", 0)
+            images = [base, relocated]
+            images.extend(
+                ota(base, sym, path)
+                for path in (args.beta_flash, args.beta2_flash)
+                if path
+            )
+            for image in images:
                 run(work, image, sym, vector, False, "unmounted", 0)
                 for value in (0, 0x12345678):
                     run(work, image, sym, vector, True, "ok", value)

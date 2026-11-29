@@ -83,9 +83,9 @@ unknown engine, `-2` I/O, `-3` JSON parse, `-4` JSONPath, `-5`
 non-scalar match, `-6` bad argv. For the `cp`, `rm` and `lz4` engines of
 `1.4-5217bab9`, `-3` means bad arguments, not a JSON parse error.
 
-The ROM copies the three arguments into the controller mailbox before
-issuing the command, which caps them: 128 bytes from `HL`, 128 from
-`DE`, 256 from `BC`.
+The legacy operation copies at most 128 bytes from `HL`, 128 from `DE` and
+256 from `BC`, including terminators. Operation 22 in the 2.0 beta extends
+the input field at `HL` to 512 bytes.
 
 `driver/spxengine.c` exposes this as the optional zero-copy
 `spxengine_call(input, output, operation)` API. It accepts a mount-prefixed
@@ -120,22 +120,35 @@ Subsequent polls return that result until another request is accepted.
 The module reserves channel 1. It can be linked with default channel-0
 matchmaking. Linking with `SPXMATCH_CHANNEL1` is rejected. Use the same
 ROM-held assembler settings as the bridge in both units. Ordinary
-`spxengine_call()` users link only the synchronous module.
+`spxengine_call()` direct-source users link the synchronous module and
+the ROM bridge. The selective library shares the firmware classifier.
 [Author's API](https://docs.spectranext.net/api/libraries/spectranext#spectranext_enginecall_async--spectranext_enginecall_result).
 
 The Z80 module checks the operation-6 vector, argument copier and command
 submission code in controller page `$48` on first use. The reviewed 1.4, 1.5
-and 1.6 images have CRC16 `$E466` across those 67 bytes. A mismatch returns
+and 1.6 images have CRC16 `$E466` across those 67 bytes. Beta 2.0 uses
+operation 22 and CRC16 `$FEC8` over its vector, copier and submission helper.
+An unrecognized layout returns
 `SPXN_ENOTSUP` before any mailbox write. The stable 1.5 RP2350 task sets up
 channel 1 at `0x10047398` and channel 0 at `0x10047F12`. The shared engine
 path stores its signed error at payload offset `$200` (`0x100476DE`).
 
-In the `sdcc_iy` test composition, adding async to a synchronous caller costs
+The `spxengine_async_on(channel, ...)` and `spxengine_result_on(channel)`
+entry points retain one pending/completed result per channel. Reserve channel
+0 exclusively when using it. Both beta 2.0 channels accept the extended
+input and store the signed result at payload offset `$380`. [Firmware review](firmware-2.0.md).
+
+In the original API 0.15 `sdcc_iy` test composition, adding async to a synchronous caller cost
 409 linked bytes including 7 bytes of state. With emulated paging helpers,
 a cached pending poll took 1,134 Z80 T-states (0.32 ms at 3.5 MHz). The
 first short submission including detection took 33,282 T-states (9.51 ms).
 These timings cover the assembly entry point and its test paging helpers.
 Caller-side validation and controller processing are outside the measurement.
+
+The 0.17 async module uses 12 bytes of state across both channels. On the 2.0
+layout with ordinary paging and IFF enabled, the same CPU harness measured
+49,022 T-states for the first short submission, 2,306 for a subsequent
+submission and 1,190 for a pending poll.
 
 The Classic 48K FuseX proof requested a JSON file from a loopback HTTP server
 that delayed its response by one second. The foreground loop ran 51 times

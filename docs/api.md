@@ -7,7 +7,7 @@ Use the driver from foreground code on a Classic 48K ZX Spectrum. The public hea
 ## TCP API and state
 
 The public contract is [`spxn.h`](../driver/spxn.h). It exposes API version
-`0.16.0` as `SPXN_API_VERSION` (`0x001000`) and the following operations:
+`0.17.0` as `SPXN_API_VERSION` (`0x001100`).
 
 | Function | Contract |
 | --- | --- |
@@ -74,6 +74,8 @@ Fallible public C operations return `int16_t`. Negative values are errors:
 | `SPXF_EBADF` | -11 | VFS handle is unknown or of the wrong kind |
 | `SPXF_EOF` | -12 | Normal end of directory |
 | `SPXTIME_EINVAL..EPACKET` | -20..-22 | Invalid clock request, timeout, or invalid SNTP packet |
+| `SPXICMP_ETIMEOUT` | -23 | No matching Echo Reply before the caller's deadline |
+| `SPXCFG_ENOITEM` | -24 | The selected configuration section has no such string |
 | `SPXENGINE_*` | -30..-38 | Controller-engine errors, including ZIP archive/member errors and HTTP 429 |
 
 `spxn_rom_error()` is diagnostic shared state across TCP, UDP, VFS, and clock
@@ -243,11 +245,14 @@ Join success means request acceptance; the consumer checks Wi-Fi/IP completion.
   `rm`); output is a path in RAM XFS without a mount prefix and remains
   temporary until explicitly committed.
 
-The optional asynchronous engine module runs on channel 1. Submit with
-`spxengine_async()` and poll with `spxengine_result()` from the foreground.
-Link it with the default channel-0 matchmaking configuration. [Engine contract](cart.md#asynchronous-engine-calls).
+The asynchronous engine defaults to channel 1. Submit with `spxengine_async()`
+and poll with `spxengine_result()` from the foreground. The `_on` variants
+take channel 0 or 1 as their first argument. Reserve a selected channel until
+its result has been collected. Channel 0 is shared with normal controller
+calls. Beta 2.0 accepts 511 input bytes excluding NUL, stable accepts 127.
+Both accept 127 output-path bytes and 255 operation bytes. [Engine contract](cart.md#asynchronous-engine-calls).
 
-On `1.6-5fa04408`, pass `SPXENGINE_IMAGE_SCR` to either engine entry point
+On the reviewed 1.6 and 2.0 betas, pass `SPXENGINE_IMAGE_SCR` to either engine entry point
 to convert PNG/JPEG input into a 6,912-byte Spectrum screen. After async
 completion, open the result on local RAM XFS. `zip list` and
 `zip extract 'member'` use the same entry points. A missing engine returns
@@ -255,3 +260,33 @@ completion, open the result on local RAM XFS. `zip list` and
 stable firmware.
 
 The native archive pulls each requested operation and its dependencies.
+
+## Ping and input on firmware 2.0
+
+- `spxicmp_ping(&request)` sends one Echo Request. Supply a unicast IPv4
+  address in network order, a 512-byte scratch buffer, an identifier/sequence
+  pair, a deadline of 1–32767 ticks and result storage. Implement
+  `spxicmp_ticks()` and `spxicmp_idle()` for your event loop. Success requires
+  a matching peer, identifier, sequence, payload and checksum, followed by
+  a successful socket close. [Complete 48K example](../driver/beta2_proof/main.c).
+- `spxinput_gamepad(&pad)` reads HID state, Kempston input and USB vendor and
+  product IDs on stable and beta. For a game loop, `spxinput_kempston()`
+  reads the port directly. On beta 2.0 bits 5, 6 and 7 mean Fire 2, Fire 3
+  and Start. On stable use bits 0–4. USB keyboards and controller buttons
+  mapped to keys use the ordinary Spectrum keyboard interface.
+- `spxinput_expander(SPXINPUT_EXPANDER_POLL, &status)` reads accessory
+  update state and progress. Only `SPXINPUT_EXPANDER_START` requests
+  installation. While state is `SPXINPUT_EXPANDER_UPDATING`, use POLL.
+  Ping and expander control return `SPXN_ENOTSUP` on older or unknown builds.
+  `spxinfo_has_beta2()` identifies the reviewed build. [Firmware review](firmware-2.0.md).
+
+## Persistent program settings
+
+Use `spxcfg_copy()` to open a RAM transaction, then
+`spxcfg_find_section()` or `spxcfg_create_section()` with a product-specific
+section ID. Read strings using `spxcfg_get_string(item, out, sizeof out)`
+with at least `SPXCFG_STRING_SIZE` (255) writable bytes. Writes accept
+1–254 data bytes and string IDs 0–63. `spxcfg_commit()` saves edits to
+flash. Use `spxcfg_abandon()` to discard edits or release the transaction
+after a failed commit. The module admits stable 1.5 and beta 2.0 by their
+reviewed identities. [Configuration API](../driver/spxcfg.h).

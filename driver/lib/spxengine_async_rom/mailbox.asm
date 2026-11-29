@@ -1,4 +1,4 @@
-; int16_t spxengine_async_rom(uint8_t submit) __z88dk_fastcall
+; Selector bit 0 submits; bit 1 selects channel 0 (otherwise channel 1).
 
 IFNDEF SPXN_AGGREGATE
 defc SPXN_LIB_MEMBER = 1
@@ -28,6 +28,9 @@ async_mapped:
     ld   a, (spxengine_async_layout)
     or   a
     jr   nz, async_layout_ready
+    ld   a, ($2051)         ; op-22 vector: try its fingerprint first
+    cp   22
+    jr   z, async_beta2_probe
     ld   de, $FFFF
     ld   hl, $2046
     ld   c, 5
@@ -40,11 +43,33 @@ async_mapped:
     call async_crc
     ld   a, d
     cp   $E4
-    jr   nz, async_unsupported
+    jr   nz, async_beta2_probe
     ld   a, e
     cp   $66
-    jr   nz, async_unsupported
+    jr   nz, async_beta2_probe
     ld   a, 1
+    jr   async_save_layout
+async_beta2_probe:
+    ; 2.0-79607872: op-22 vector, full marshaller/bounded string copier,
+    ; and command/status helper. The 100 bytes have CRC16-CCITT $FEC8.
+    ld   de, $FFFF
+    ld   hl, $2050
+    ld   c, 5
+    call async_crc
+    ld   hl, $21A0
+    ld   c, $4C
+    call async_crc
+    ld   hl, $2203
+    ld   c, $13
+    call async_crc
+    ld   a, d
+    cp   $FE
+    jp   nz, async_unsupported
+    ld   a, e
+    cp   $C8
+    jp   nz, async_unsupported
+    ld   a, 2
+async_save_layout:
     ld   (spxengine_async_layout), a
 async_layout_ready:
     ; Saved AF lies below PUSHPAGEB's displaced-page word. Read through IX
@@ -52,40 +77,95 @@ async_layout_ready:
     ld   ix, 0
     add  ix, sp
     ld   a, (ix+3)
-    or   a
-    jr   z, async_poll
-    ld   a, ($2FFD)
+    ld   iy, $2C00
+    ld   ix, $2FFC
+    bit  1, a
+    jr   z, async_channel_selected
+    ld   iy, $2800
+    ld   ix, $2FFE
+async_channel_selected:
+    bit  0, a
+    jp   z, async_poll
+    ld   a, (ix+1)
     cp   $FF
-    jr   z, async_busy
+    jp   z, async_busy
     ld   hl, (_spxn_regs + 5)
-    ld   de, $2C00
+    push iy
+    pop  de
+    ld   bc, 128
+    ld   a, (spxengine_async_layout)
+    cp   2
+    jr   nz, async_input_bound
+    ld   bc, 512
+async_input_bound:
     call async_copy
+    jp   c, async_invalid
     ld   hl, (_spxn_regs + 3)
-    ld   de, $2C80
+    push iy
+    pop  de
+    ld   a, (spxengine_async_layout)
+    cp   2
+    jr   z, async_extended_output
+    set  7, e
+    jr   async_output_ready
+async_extended_output:
+    inc  d
+    inc  d
+async_output_ready:
+    ld   bc, 128
     call async_copy
+    jp   c, async_invalid
     ld   hl, (_spxn_regs + 1)
-    ld   de, $2D00
+    push iy
+    pop  de
+    inc  d
+    ld   a, (spxengine_async_layout)
+    cp   2
+    jr   nz, async_operation_ready
+    inc  d
+    set  7, e
+async_operation_ready:
+    ld   bc, 256
     call async_copy
+    jr   c, async_invalid
     ld   a, $FF
-    ld   ($2FFD), a         ; status before command (immediate replies safe)
+    ld   (ix+1), a          ; status before command (immediate replies safe)
     ld   a, 6
-    ld   ($2FFC), a
+    ld   hl, spxengine_async_layout
+    bit  1, (hl)
+    jr   z, async_command_ready
+    ld   a, 22
+async_command_ready:
+    ld   (ix+0), a
     ld   hl, 0
     jr   async_return
 async_poll:
-    ld   a, ($2FFD)
+    ld   a, (ix+1)
     cp   $FF
     ld   hl, 0
     jr   z, async_return
     or   a
     inc  hl
     jr   z, async_return
-    ld   a, ($2E00)
+    push iy
+    pop  de
+    inc  d
+    inc  d
+    ld   a, (spxengine_async_layout)
+    cp   2
+    jr   nz, async_error_ready
+    inc  d
+    set  7, e
+async_error_ready:
+    ld   a, (de)
     ld   l, a
     ld   h, 1
     jr   async_return
 async_busy:
     ld   hl, -2            ; SPXN_EBADSTATE
+    jr   async_return
+async_invalid:
+    ld   hl, -6            ; SPXN_EINVAL
     jr   async_return
 async_unsupported:
     ld   hl, -4            ; SPXN_ENOTSUP
@@ -104,12 +184,25 @@ async_still_mapped:
     call asm_z80_pop_ei
     ret
 async_copy:
+    ld   a, h
+    cp   $40
+    ret  c
+async_copy_loop:
     ld   a, (hl)
     ld   (de), a
+    or   a
+    ret  z
     inc  hl
     inc  de
-    or   a
-    jr   nz, async_copy
+    dec  bc
+    ld   a, b
+    or   c
+    jr   z, async_copy_invalid
+    ld   a, h
+    or   l
+    jr   nz, async_copy_loop
+async_copy_invalid:
+    scf
     ret
 
 ; DE accumulates CRC, HL reads exactly C bytes; no controller wait.

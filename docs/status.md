@@ -6,12 +6,41 @@ scope of the corresponding emulator and host checks. Use the
 
 | Capability | Physical result |
 | --- | --- |
+| [ICMP echo to the LAN router](#icmp-echo-to-the-lan-router-2026-11-29) | The native driver and the SDK each verified an Echo Reply on beta 2.0. The native TAP reported one frame. |
 | [TCP and VFS basics](#driver-proof-evidence-2026-08-18) | Outbound TCP, inbound accept and data transfer, file I/O |
 | [Selective linking](#selective-backend-link-on-cartridge-2026-11-27) | Native and compact XFS libraries exercised in one TAP |
 | [Asynchronous engines and mount slots](#async-engine-and-xfs-mount-slots-on-cartridge-2026-11-28) | HTTP work and foreground polling completed. Mount alternation reached the intended file |
 | [Replacement after restart](#mounts-persistence-on-cartridge-2026-11-28) | Exactly four bytes survived the reported Spectrum power cycle |
 | [Q15 layered-storage cases](#q15-persistence-on-cartridge-2026-11-27) | Phases 2 and 3 passed. See the test record for missing firmware and setup details |
 | [Pending hardware coverage](#pending-physical-validation) | Optional Wi-Fi, USB storage and version-specific XFS cases |
+
+## ICMP echo to the LAN router (2026-11-29)
+
+On cartridge firmware `2.0-79607872`, the revised `NATIVE20.TAP` displayed
+`Gateway unavailable`. The operator entered `192.168.0.1`, the LAN router,
+at the `Target IPv4:` prompt. The screen showed `ICMP ECHO VERIFIED`, an
+elapsed time of one Spectrum frame and **`PASS BETA2 NATIVE ICMP`**.
+The native `spxicmp_ping()` validated the reply source, ICMP checksum,
+identifier, sequence and payload, then successfully closed its RAW socket.
+The same run reported expander state 0, progress 0, gamepad state 4 and
+Kempston 0.
+
+The native TAP read back from TNFS was 9,340 bytes, SHA-256
+`fe27b7f5feb16fb9bd12e299a88770a03e5a397761bc7777b8af0b172232288d`.
+The earlier native TAP had passed `255.255.255.255` to the driver, which
+returned `SPXN_EINVAL` (`-6`) before opening a socket.
+
+The operator ran `PING20.TAP` on the cartridge against the LAN router
+(`192.168.0.1`) and reported **`ICMP ECHO VERIFIED`**. This verdict requires
+the expected source IPv4, a valid ICMP checksum, matching identifier, sequence
+and payload, and a successful socket close. The TAP accepts firmware builds
+whose banner starts with `2.0-`. The operator did not report the full banner
+or the round-trip time.
+
+The served TAP was 7,532 bytes, SHA-256
+`448708efc7402d6211f56d6f0c9f21805d84ab9addb709908edb6ad08acdff9c`,
+linked with the [official SDK at f62819b1](https://github.com/spectranext/spectranext-sdk/commit/f62819b160892d6bc02db821fe84814d7e1b33d5).
+See the [probe and loading instructions](../driver/icmp_proof/README.md).
 
 ## Async engine and XFS mount slots on cartridge (2026-11-28)
 

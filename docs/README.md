@@ -29,6 +29,7 @@ driver, existing applications, and the hardware contracts behind both.
 ## Check evidence and compatibility
 
 - [Hardware evidence](status.md) records physical results and their test scope.
+- [Firmware 2.0 beta](firmware-2.0.md) covers new application APIs, peripherals and compatibility with stable 1.5.
 - [Persistence tests](persistence.md) explain MOUNTS replacement and the
   three-boot Q15 procedure.
 - [Firmware reviews](firmware-1.1.md) and [the 1.2 follow-up](firmware-1.2.md)

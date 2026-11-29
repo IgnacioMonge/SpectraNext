@@ -8,7 +8,8 @@
 #include "spxn.h"
 
 /* Controller mailbox capacities, including the terminating NUL. */
-#define SPXENGINE_INPUT_CAPACITY     128u
+#define SPXENGINE_INPUT_CAPACITY     512u
+#define SPXENGINE_LEGACY_INPUT_CAPACITY 128u
 #define SPXENGINE_OUTPUT_CAPACITY    128u
 #define SPXENGINE_OPERATION_CAPACITY 256u
 
@@ -40,7 +41,9 @@
  * "zip extract 'member'" and the image engine (see SPXENGINE_IMAGE_SCR).
  * Raw -3 maps to SPXENGINE_EARCHIVE for zip, SPXENGINE_EARGV for
  * cp/rm/lz4/image, and SPXENGINE_EJSON for the parsers.
- * Raw -8 maps to SPXENGINE_ERATELIMIT. All three strings are
+ * Input may contain up to 511 bytes on reviewed 2.0 firmware, or 127 on
+ * earlier firmware. Longer legacy input returns EINVAL without an engine
+ * command. Raw -8 maps to SPXENGINE_ERATELIMIT. All three strings are
  * copied by the ROM into fixed controller mailboxes, so this wrapper rejects
  * unterminated or overlong values before touching the ROM.
  *

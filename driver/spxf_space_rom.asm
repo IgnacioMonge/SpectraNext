@@ -1,6 +1,6 @@
 ; HLCALL runs this Spectrum-RAM routine with the cartridge mapped and DI.
 ; BC = SIZE or FREE, A = mount slot. 1.5 enters the path parser at $0D62;
-; 1.6-5fa04408 calls the A-indexed mount dispatcher at $0D68 directly.
+; 1.6 and 2.0 call the A-indexed dispatcher at $0D68 and $0D8A.
 SECTION code_user
 PUBLIC _spxf_space_dispatch
 _spxf_space_dispatch:
@@ -8,11 +8,24 @@ _spxf_space_dispatch:
     push bc
     ld h,b
     ld l,c
-    ld de,space_signature
-    ld b,3
-    call space_match
+    ld a,(hl)
+    cp $CD              ; CALL nn, as opposed to a jump or inline code
     jr nz,space_unknown
-    ld hl,$0D68
+    inc hl
+    ld a,(hl)
+    cp $68
+    jr z,space_address
+    cp $8A
+    jr nz,space_unknown
+space_address:
+    ld e,a
+    inc hl
+    ld a,(hl)
+    cp $0D
+    jr nz,space_unknown
+    ld d,a
+    ex de,hl
+    ld de,space_slot_entry
     ld b,space_signature_end-space_slot_entry
     call space_match
     jr nz,space_unknown
@@ -38,8 +51,6 @@ space_match:
     inc hl
     djnz space_match
     ret
-space_signature:
-    call $0D68
 space_slot_entry:       ; slot in A indexes the mounted-module table
     ex (sp),hl
     push de
@@ -49,5 +60,5 @@ space_slot_entry:       ; slot in A indexes the mounted-module table
     ld e,a
     ld a,(de)
     and a
-    defb $20,$21        ; JR NZ,$0D95
+    defb $20,$21        ; skip the unmounted-slot path
 space_signature_end:

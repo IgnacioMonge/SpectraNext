@@ -18,10 +18,10 @@
    MINOR for backward-compatible surface additions, PATCH for fixes that
    restore the documented semantics without changing declarations. */
 #define SPXN_API_VERSION_MAJOR 0u
-#define SPXN_API_VERSION_MINOR 16u
+#define SPXN_API_VERSION_MINOR 17u
 #define SPXN_API_VERSION_PATCH 0u
 /* Packed as 0xMMmmpp: major, minor, patch. */
-#define SPXN_API_VERSION 0x001000UL
+#define SPXN_API_VERSION 0x001100UL
 
 #ifdef SPXN_HOST
 #define SPXN_CALLEE
