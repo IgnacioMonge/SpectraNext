@@ -28,8 +28,9 @@
 ### Changed
 
 - Installer manifests accept the reviewed 1.6 and 2.0 OTA identifiers.
-- The firmware guide compares stable and beta APIs and gives commands for
-  checking the Z80 code in the OTA images and running the cartridge tests.
+- The main README summarizes beta 2.0 support and links to the firmware guide,
+  which compares stable and beta APIs and gives commands for checking the Z80
+  code in the OTA images and running the cartridge tests.
   [Firmware 2.0 guide](docs/firmware-2.0.md).
 - The standalone ping TAP now tests the official SDK's RAW ICMP socket on
   firmware 2.0. Choose a LAN IPv4 address at the keyboard or use the gateway.

@@ -20,10 +20,19 @@ an existing 48K program to the cartridge.
 dependencies. Existing applications that need the compact `esx_*` interface
 can also build `spectranext_xfs.lib` with their own memory layout.
 
+## Firmware 2.0 beta
+
+On a physical cartridge, the native IPv4 ping test verified an ICMP Echo Reply
+from a LAN router. Applications can submit up to 511 input bytes on either
+asynchronous engine channel and query total and free space on XFS mounts.
+They can also read the extra Kempston buttons and USB gamepad status, and
+start or monitor I/O expander firmware updates. Per-app settings work on both
+beta 2.0 and stable 1.5. [Firmware 2.0 beta guide](docs/firmware-2.0.md).
+
 ## Requirements
 
 - A classic ZX Spectrum running in 48K mode with the Spectranext cartridge.
-- Use the latest stable Spectranext firmware. Follow the
+- For normal use, install the latest stable Spectranext firmware. Follow the
   [official update guide](https://docs.spectranext.net/tutorials/updating-software)
   and select the Stable channel.
 - z88dk with the `+zx` target and `sdcc_iy` ABI, GNU Make, a host C compiler
