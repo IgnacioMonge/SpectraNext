@@ -2,7 +2,7 @@
 
 Use the driver from foreground code on a Classic 48K ZX Spectrum. The public headers define the callable interface. The ABI references describe the registers, addresses and storage layout for assembly callers.
 
-[Build and link](../README.md#build-and-link) · [Driver integration](driver.md) · [ROM socket ABI](sockets.md) · [XFS and VFS](storage.md)
+[Build and link](driver.md#build-your-first-tap) · [Driver integration](driver.md) · [ROM socket ABI](sockets.md) · [XFS and VFS](storage.md)
 
 ## TCP API and state
 

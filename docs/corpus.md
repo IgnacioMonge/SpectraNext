@@ -5,7 +5,7 @@ Spectranext ofrece red y almacenamiento XFS a un ZX Spectrum clásico en modo
 de llamadas del cartucho. La interfaz de red y la de archivos se pueden enlazar
 por separado.
 
-[Inicio rápido](../README.md#build-and-link) · [Guía de API](api.md) ·
+[Inicio rápido](driver.md#build-your-first-tap) · [Guía de API](api.md) ·
 [Pruebas del backend](backend-implementation-plan.md)
 
 ## Red y archivos

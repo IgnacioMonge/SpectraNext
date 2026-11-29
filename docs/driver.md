@@ -2,8 +2,8 @@
 
 The Spectranext driver exposes TCP and XFS as separate APIs. A 48K
 application can use the native library, the compact XFS adapter, or the
-direct C/ASM sources. The [quick start](../README.md#build-and-link)
-builds a minimal TAP. The [C API guide](api.md) covers calls and error codes.
+direct C/ASM sources. The first example builds a minimal TAP.
+[Build your first TAP](#build-your-first-tap) · [C API and error codes](api.md).
 
 The platform minimum is **firmware `0.9-6fc153a3`**. See
 [hardware evidence](status.md) for the tested builds and
@@ -13,6 +13,73 @@ for changes to the write and commit model.
 [Selective libraries](#selective-linking-with-z88dk) ·
 [Direct-source builds](#direct-source-composition) ·
 [Calling convention](#c--asm-abi) · [Integration checklist](#integration-per-tree)
+
+## Build your first TAP
+
+This example builds a 48K program that detects a Spectranext cartridge. From
+the repository root, use z88dk with the `+zx` target and `sdcc_iy` ABI, GNU
+Make, a host C compiler and Python 3.9 or newer. In Windows PowerShell, use
+`tools\dev.cmd` wherever these examples use `tools/dev`.
+[Toolchain setup](toolchain.md#sdk-and-build-prerequisites).
+
+```sh
+tools/dev doctor
+make -C driver library
+```
+
+The archive is written to `driver/build/lib/spectranext.lib`. Save the
+following as `detect.c` in the checkout root.
+
+```c
+#include <stdio.h>
+#include "spxn.h"
+
+int main(void)
+{
+    if (spxn_detect() == 1) {
+        puts("Spectranext detected");
+        return 0;
+    }
+    puts("Spectranext cartridge required");
+    return 1;
+}
+```
+
+Link the program to produce `detect.tap`.
+
+```sh
+zcc +zx -clib=sdcc_iy -Idriver detect.c -Ldriver/build/lib -lspectranext -o detect -create-app
+```
+
+Run `make -C driver check` for the full driver tests, including the host
+suites, Z80 ABI and link checks, and the installer harness. In your own
+program, call the driver from foreground code and keep its buffers in Spectrum
+RAM at `$4000` or above. [Memory and paging](memory.md).
+
+### Load the example on hardware
+
+Power off the Spectrum before inserting or removing the cartridge or
+connecting its USB-C cable. With the cartridge connected to Wi-Fi, run
+these commands on the host.
+
+```sh
+tools/dev bootstrap-tnfs
+tools/dev deploy detect.tap --name detect.tap
+tools/dev tnfs
+```
+
+In Spectrum BASIC, replace `<host-ip>` with the address printed by
+`tools/dev tnfs`.
+
+```basic
+%mount 3,"tnfs://<host-ip>/"
+%fs 3
+%tapein "detect.tap"
+LOAD ""
+```
+
+The program prints `Spectranext detected` on a supported cartridge.
+[TNFS setup and server checks](toolchain.md#tnfs-normal-hardware-transport).
 
 ## Where the seam goes
 

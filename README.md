@@ -1,144 +1,80 @@
 # SpectraNext
 
-C and Z80 assembly drivers for the **Spectranext network cartridge** on a classic
-ZX Spectrum. Build an application that uses cartridge sockets and XFS, or bring
-an existing 48K program to the cartridge.
+Spectranext is a Wi-Fi cartridge for the classic ZX Spectrum. A Spectrum in
+48K mode can load software from a web server, join an IRC channel or play a
+game with another Spectrum. Settings and saved games can live in the
+cartridge's own flash filesystem (XFS).
 
-[Build and link](#build-and-link) · [Run a TAP on hardware](#run-a-tap-on-hardware) · [Applications](#applications-using-spectranext) · [Documentation](docs/README.md)
+This repository contains the C and Z80 assembly drivers behind the applications
+below, programming guides, firmware compatibility notes and results from tests
+on physical hardware.
 
-## What you can build
+[Official cartridge manual](https://docs.spectranext.net/) · [Project documentation](docs/README.md) · [Arquitectura en español](docs/corpus.md)
 
-| Capability | Use it for | Read more |
-| --- | --- | --- |
-| TCP and DNS | Connect to a server or accept an incoming connection | [TCP API](docs/api.md#tcp-api-and-state) |
-| XFS storage | Open, seek, commit and replace local files. Mount HTTP(S) resources for read-only access | [XFS and VFS](docs/storage.md) |
-| UDP, SNTP and TLS | Send datagrams, get UTC time or open a hostname-based TLS session | [UDP, time and TLS](docs/api.md#udp-time-and-tls) |
-| Controller services | Read firmware information, manage Wi-Fi or submit an engine request | [Controller calls](docs/cart.md) |
-| Application delivery | Launch directly from HTTP(S) or install a package into local XFS | [Application delivery](docs/delivery.md) |
+## Find the right guide
 
-`spectranext.lib` pulls in the operations your program calls and their
-dependencies. Existing applications that need the compact `esx_*` interface
-can also build `spectranext_xfs.lib` with their own memory layout.
-
-## Firmware 2.0 beta
-
-On a physical cartridge, the native IPv4 ping test verified an ICMP Echo Reply
-from a LAN router. Applications can submit up to 511 input bytes on either
-asynchronous engine channel and query total and free space on XFS mounts.
-They can also read the extra Kempston buttons and USB gamepad status, and
-start or monitor I/O expander firmware updates. Per-app settings work on both
-beta 2.0 and stable 1.5. [Firmware 2.0 beta guide](docs/firmware-2.0.md).
-
-## Requirements
-
-- A classic ZX Spectrum running in 48K mode with the Spectranext cartridge.
-- For normal use, install the latest stable Spectranext firmware. Follow the
-  [official update guide](https://docs.spectranext.net/tutorials/updating-software)
-  and select the Stable channel.
-- z88dk with the `+zx` target and `sdcc_iy` ABI, GNU Make, a host C compiler
-  and Python 3.9 or later. The [toolchain guide](docs/toolchain.md) covers setup
-  on Windows, macOS and Linux.
-
-Call the driver from foreground code and keep its buffers in Spectrum RAM
-at `$4000` or above. See [hardware and memory](docs/identity.md) and
-[the paging contract](docs/memory.md) before writing assembly or placing
-overlays.
-
-## Build and link
-
-From the repository root, check the host tools and build the native archive.
-
-```sh
-tools/dev doctor
-make -C driver library
-```
-
-In PowerShell, invoke the launcher as `tools\dev.cmd doctor`. The archive
-is written to `driver/build/lib/spectranext.lib`.
-
-Save this example as `detect.c` in the checkout root.
-
-```c
-#include <stdio.h>
-#include "spxn.h"
-
-int main(void)
-{
-    if (spxn_detect() == 1) {
-        puts("Spectranext detected");
-        return 0;
-    }
-    puts("Spectranext cartridge required");
-    return 1;
-}
-```
-
-Compile it to a TAP.
-
-```sh
-zcc +zx -clib=sdcc_iy -Idriver detect.c -Ldriver/build/lib -lspectranext -o detect -create-app
-```
-
-For a complete driver check, run `make -C driver check`. It runs offline host
-tests, Z80 ABI and link checks, and the installer harness. For an existing
-application, follow the [porting guide](docs/porting.md) for backend selection,
-the compact adapter, and release packaging.
-
-## Run a TAP on hardware
-
-Power off the Spectrum before inserting or removing the cartridge or connecting
-its USB-C cable. With the cartridge on your Wi-Fi network, prepare the file and
-start the TNFS server on the host.
-
-```sh
-tools/dev bootstrap-tnfs
-tools/dev deploy detect.tap --name detect.tap
-tools/dev tnfs
-```
-
-Use the address printed by the TNFS server. On the Spectrum, mount the server
-and select its slot before loading the tape.
-
-```basic
-%mount 3,"tnfs://<host-ip>/"
-%fs 3
-%tapein "detect.tap"
-LOAD ""
-```
-
-The TAP prints `Spectranext detected` on supported hardware. The
-[development guide](docs/toolchain.md#tnfs-normal-hardware-transport) covers
-server setup, FuseX, and the network and storage proof TAPs.
+| What would you like to do? | Where to start |
+| --- | --- |
+| Set up a cartridge | [Supported Spectrum models](docs/identity.md#host) · [First boot](https://docs.spectranext.net/tutorials/getting-started) · [Connect to Wi-Fi](https://docs.spectranext.net/tutorials/connecting-wifi) |
+| Find software to run | [Games and an IRC client](#applications-using-spectranext) · [Browse the Resource Index](https://docs.spectranext.net/tutorials/navigating-resources) |
+| Load or save files | [Mount a computer or web server](https://docs.spectranext.net/tutorials/setting-up-mounts) · [How XFS stores files](docs/storage.md) |
+| Check a firmware feature | [Firmware 2.0 beta](#firmware-20-beta) · [Cartridge test results](docs/status.md) · [Changelog](CHANGELOG.md) |
+| Write or port a program | [Build your first TAP](docs/driver.md#build-your-first-tap) · [C API](docs/api.md) · [Port an existing application](docs/porting.md) |
 
 ## Applications using Spectranext
+
+Open **Resource Index** in the cartridge launcher to browse published software
+on the Spectrum. The project pages below describe how to run each application.
 
 | [Shatranj](https://github.com/IgnacioMonge/shatranj) | [SpecTalkZX](https://github.com/IgnacioMonge/spectalkzx) | [Mirror Shift](https://github.com/IgnacioMonge/MirrorShift) |
 | --- | --- | --- |
 | ![Chess match in progress on Spectranext](https://raw.githubusercontent.com/IgnacioMonge/shatranj/main/docs/screenshots/shatranj-1.4-spectranext-match-game.png) | ![SpecTalkZX connected to IRC on Spectranext](https://raw.githubusercontent.com/IgnacioMonge/spectalkzx/main/images/snapshot-connected.png) | ![Reversi match over MQTT on Spectranext](https://raw.githubusercontent.com/IgnacioMonge/MirrorShift/main/docs/screenshots/mirrorshift-1.0-spectranext-game.png) |
 | Online chess with cartridge matchmaking. | IRC client with bookmarks stored in local XFS. | Networked Reversi over direct TCP or MQTT. |
 
-## Hardware evidence
+## Requirements
 
-The cartridge tests cover inbound and outbound TCP, XFS file operations,
-non-blocking controller requests and mount-slot selection. In the MOUNTS
-regression, reopening a replaced file returned the new bytes immediately
-and after cycling the Spectrum's power. The
-[hardware evidence](docs/status.md) lists what was tested on each known build
-and which cases still need hardware verification.
+These drivers target 48K mode on the ZX Spectrum 48K, 128K, +2 and +3.
+Check the cartridge switch position for your model. Power off the Spectrum
+before inserting or removing the cartridge or connecting its USB-C cable.
+Use a 2.4 GHz Wi-Fi network and the Stable firmware channel for everyday use.
+[Switch positions](docs/identity.md#host) · [Firmware updates](https://docs.spectranext.net/tutorials/updating-software).
 
-## Find the right guide
+### Firmware 2.0 beta
 
-| If you want to… | Start here |
-| --- | --- |
-| Call the driver from C | [C API guide](docs/api.md) |
-| Choose modules, build flags or an overlay layout | [Driver integration](docs/driver.md) |
-| Bring an existing application to the cartridge | [Porting](docs/porting.md) |
-| Run diagnostics or serve a build over the network | [Toolchain and development](docs/toolchain.md) |
-| Check ROM registers, paging or firmware differences | [Documentation index](docs/README.md) |
+With the 2.0 beta, programs can ping an IPv4 host, submit up to 511 input
+bytes on either asynchronous engine channel, and query total and free space
+on an XFS mount. The beta also exposes extra Kempston buttons and I/O
+expander firmware updates. USB gamepad status and per-app settings work on
+stable 1.5 as well. [Firmware 2.0 beta guide](docs/firmware-2.0.md).
 
-Source for the driver, installer and proof TAPs lives in [`driver/`](driver/).
-Host commands and packaging utilities live in [`tools/`](tools/). See the
-[changelog](CHANGELOG.md) for changes.
+### Hardware evidence
+
+The hardware log covers TCP connections in both directions, files reopened
+after a Spectrum power cycle, and asynchronous controller requests. On beta
+2.0 the native ping test verified an ICMP Echo Reply from a LAN router. The
+log records the test conditions and the cases still awaiting a cartridge run.
+[Hardware test log](docs/status.md) · [Firmware and SDK sources](docs/sources.md).
+
+## What you can build
+
+Programs can use TCP, UDP, DNS, network time and TLS. They can read assets
+from an HTTPS mount and keep writable files in local XFS. The driver links
+only the operations a program calls and their dependencies.
+[Network connections](docs/sockets.md) · [Files and mounts](docs/storage.md) · [Controller services](docs/cart.md).
+
+### Build and link
+
+The first C example detects the cartridge and builds a Spectrum tape image,
+`detect.tap`. The walkthrough includes the source and z88dk commands for a
+classic 48K target. [Build your first TAP](docs/driver.md#build-your-first-tap)
+· [Toolchain setup](docs/toolchain.md#sdk-and-build-prerequisites) · [Official Spectranext SDK](https://github.com/spectranext/spectranext-sdk).
+
+### Run a TAP on hardware
+
+Serve the TAP from your computer over Wi-Fi using TNFS, mount the server on
+the Spectrum and load the tape from BASIC. For distribution, an application
+can launch from an HTTPS resource or install to local XFS.
+[Load the example on hardware](docs/driver.md#load-the-example-on-hardware) · [Test a build in FuseX](docs/toolchain.md#fusex) · [Package an application](docs/delivery.md).
 
 ## License
 

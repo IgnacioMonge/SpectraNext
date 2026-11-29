@@ -1,6 +1,6 @@
 # SpectraNext documentation
 
-Use the [quick start](../README.md#build-and-link) to build a TAP for a Classic
+Use the [quick start](driver.md#build-your-first-tap) to build a TAP for a Classic
 48K ZX Spectrum with the Spectranext cartridge. The guides below cover the
 driver, existing applications, and the hardware contracts behind both.
 
