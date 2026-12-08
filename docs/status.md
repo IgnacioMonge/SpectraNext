@@ -12,7 +12,7 @@ scope of the corresponding emulator and host checks. Use the
 | [Asynchronous engines and mount slots](#async-engine-and-xfs-mount-slots-on-cartridge-2026-11-28) | HTTP work and foreground polling completed. Mount alternation reached the intended file |
 | [Replacement after restart](#mounts-persistence-on-cartridge-2026-11-28) | Exactly four bytes survived the reported Spectrum power cycle |
 | [Q15 layered-storage cases](#q15-persistence-on-cartridge-2026-11-27) | Phases 2 and 3 passed. See the test record for missing firmware and setup details |
-| [Pending hardware coverage](#pending-physical-validation) | Optional Wi-Fi, USB storage and version-specific XFS cases |
+| [Pending hardware coverage](#pending-physical-validation) | Vault on beta 2.1, optional Wi-Fi, USB storage and version-specific XFS cases |
 
 ## ICMP echo to the LAN router (2026-11-29)
 
@@ -159,6 +159,27 @@ power cycles each require a separate test.
 Host, target-link and FuseX results below do not close these physical cases.
 Record board, exact firmware build and artifact hashes with each acceptance;
 earlier hardware evidence remains valid only for its recorded configuration.
+
+### Vault on beta 2.1
+
+**Pending on physical hardware.** Use a Vault-capable test program on
+`2.1-9ba5a90d`. Use a fresh key name and the disposable value
+`vault-ok` (8 ASCII bytes). The first approved save on a new cartridge
+provisions its device key in one-time programmable memory.
+[Firmware review](firmware-2.1.md).
+
+1. Request an import, scan the QR code from a phone on the same LAN and enter
+   the test value. Check the key name on the Spectrum, approve **Save and use**
+   and verify that the program receives the expected eight bytes.
+2. Switch off all power to the Spectrum and cartridge. Power up, relaunch
+   the program and request the saved key by name without importing it again.
+3. Decline the first read. Verify that the program reports cancellation and
+   receives no value. Request it again, approve the new prompt and verify
+   the exact length and bytes. Delete only the test entry after the check.
+
+Record the board revision, displayed firmware build, test program and SHA-256,
+power-cycle confirmation and both read results. A pass requires cancellation
+on the declined read and an exact match on the approved read after power loss.
 
 ## XFS persistence Q15 preparation (2026-10-15)
 

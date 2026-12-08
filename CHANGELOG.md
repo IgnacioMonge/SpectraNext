@@ -14,6 +14,9 @@
   when a public function is missing from the guide, when the quick start
   differs from `examples/detect` or when an example is not built.
   [Function reference](docs/api.md#function-reference).
+- Document [Spectranext Vault in firmware 2.1 beta](docs/firmware-2.1.md)
+  against stable 2.0, with a [pending cartridge test](docs/status.md#vault-on-beta-21)
+  for read approval and persistence after power loss.
 - Driver API 0.17.0 adds one-shot ICMP Echo with a caller-owned 512-byte
   buffer, foreground clock hooks and reply validation on beta 2.0. The
   `beta2-proof` TAP reads accessory status and pings the configured gateway.

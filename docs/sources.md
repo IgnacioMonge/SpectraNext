@@ -4,6 +4,17 @@ Binding provenance for the device canon. Read this file when validating or
 changing device facts; normal implementation work uses the relevant surface
 document instead.
 
+## OTA review 2026-12-08
+
+| Channel | Firmware | SHA-256 of complete OTA image |
+| --- | --- | --- |
+| [Stable](https://ota.spectranext.net/2.0-cba36a12-SPECTRAN.EXT) | `2.0-cba36a12` | `7d4b2a7fc58e1d14e5b53614fc7b26e5f2940b963bb6e5a53b3827a74560156a` |
+| [Beta](https://ota.spectranext.net/beta-2.1-9ba5a90d-SPECTRAN.EXT) | `2.1-9ba5a90d` | `33a9abc05ec3eefe52e61911b915ff508f24e0256ecf8c12f4a5d4a7b946e25e` |
+
+Both images passed the MXNS header length and payload digest checks.
+The [2.1 review](firmware-2.1.md) records the Vault ROM module, SDK coverage
+and the comparison with stable 2.0.
+
 ## OTA and SDK review 2026-11-29
 
 The production channel still served `1.5-540277fd`. The beta channel served
