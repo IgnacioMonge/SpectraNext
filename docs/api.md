@@ -2,12 +2,16 @@
 
 Use the driver from foreground code on a Classic 48K ZX Spectrum. The public headers define the callable interface. The ABI references describe the registers, addresses and storage layout for assembly callers.
 
-[Build and link](driver.md#build-your-first-tap) · [Driver integration](driver.md) · [ROM socket ABI](sockets.md) · [XFS and VFS](storage.md)
+[Build and link](driver.md#build-your-first-tap) · [Examples](../examples/README.md) · [Function reference](#function-reference) · [Driver integration](driver.md) · [ROM socket ABI](sockets.md) · [XFS and VFS](storage.md)
+
+The [examples](../examples/README.md) are complete programs for the common
+tasks: cartridge status, an HTTPS request, a saved file and network time.
+`make -C driver check` builds them against the current API.
 
 ## TCP API and state
 
 The public contract is [`spxn.h`](../driver/spxn.h). It exposes API version
-`0.17.0` as `SPXN_API_VERSION` (`0x001100`).
+`0.18.0` as `SPXN_API_VERSION` (`0x001200`).
 
 | Function | Contract |
 | --- | --- |
@@ -17,11 +21,13 @@ The public contract is [`spxn.h`](../driver/spxn.h). It exposes API version
 | `spxn_connect(ip4be, port)` | Open one outbound raw TCP stream |
 | `spxn_listen(port)` | Create, bind, and retain one listener |
 | `spxn_accept()` | Blocking accept, only after poll reported `SPXN_POLLCON`; retain the distinct returned connection fd |
+| `spxn_accept_single()` | One-client alternative after a fresh `SPXN_POLLCON`: the listener becomes the connected stream, without ROM `ACCEPT` |
 | `spxn_poll()` | `0`, poll flag bits, or a negative driver error |
 | `spxn_send(buf, len)` | Return `0..min(len, SPXN_SEND_MAX)` (1024); a positive short send is success |
 | `spxn_recv(buf, max)` | Receive once only after the latest poll granted `POLLIN` |
 | `spxn_close()` | Close all private socket fds; valid from every state |
 | `spxn_rom_error()` | Read the transient raw ROM error byte left by the latest shared trampoline failure |
+| `spxn_rom_error_clear()` | Clear that byte before one call whose own error must be attributed |
 
 The state machine is intentionally small:
 
@@ -81,6 +87,13 @@ Fallible public C operations return `int16_t`. Negative values are errors:
 `spxn_rom_error()` is diagnostic shared state across TCP, UDP, VFS, and clock
 calls. Snapshot it immediately after `SPXN_EROM`; a later trampoline call may
 replace it.
+
+`spxn.h` names the documented ROM bytes: `SPXN_ROM_ENOENT` (`$02`),
+`SPXN_ROM_EIO` (`$03`), `SPXN_ROM_EEXIST` (`$0B`), `SPXN_ROM_ENAMETOOLONG`
+(`$15`) and `SPXN_ROM_ECONNREFUSED` (`$FA`). For example, `spxf_open()`
+returning `SPXN_EROM` with `SPXN_ROM_ENOENT` means the file does not exist.
+`UNLINK`, `MKDIR`, `RMDIR` and `RENAME` leave no errno, so decide those by
+their return value alone ([storage](storage.md#calls)).
 
 ## UDP, time, and TLS
 
@@ -290,3 +303,158 @@ with at least `SPXCFG_STRING_SIZE` (255) writable bytes. Writes accept
 flash. Use `spxcfg_abandon()` to discard edits or release the transaction
 after a failed commit. The module admits stable 1.5 and beta 2.0 by their
 reviewed identities. [Configuration API](../driver/spxcfg.h).
+
+## Function reference
+
+Every public function, grouped by header. The archive links only the
+functions a program calls. The sections above and the header comments give
+the complete contracts. TCP calls are in the [TCP table](#tcp-api-and-state).
+Rows marked **you provide** are hooks the program defines. A hook that
+waits with `HALT` needs interrupts enabled. With the z88dk Spectrum startup,
+add `#pragma output CRT_ENABLE_EIDI = 0x03` ([examples](../examples/README.md)).
+
+### Stream helper: `spxn_stream.h`
+
+| Function | Contract |
+| --- | --- |
+| `spxn_send_all(buf, len, zero_budget)` | Send the whole buffer. Returns `SPXN_OK`, a negative `spxn_send()` error, or `SPXN_ESENDSTALL` after `zero_budget` zero-byte sends |
+| `spxn_send_idle()` | **You provide.** Called after each zero-byte send, normally to wait one frame |
+
+### UDP: `spxudp.h`
+
+| Function | Contract |
+| --- | --- |
+| `spxudp_open(sock)` | Open a datagram socket in a caller-owned record |
+| `spxudp_sendto(sock, buf, len, dest)` | Send one datagram of at most 2047 bytes to an eight-byte endpoint |
+| `spxudp_poll(sock)` | `0` or `SPXN_POLL*` bits; each call replaces the receive grant |
+| `spxudp_recvfrom(sock, buf, max, src)` | Receive one datagram after `SPXN_POLLIN`; pass the full buffer capacity |
+| `spxudp_close(sock)` | Close the socket; a ROM close error still forgets the fd |
+
+### Network time: `spxtime.h`
+
+| Function | Contract |
+| --- | --- |
+| `spxtime_sntp(&request)` | Resolve, query and validate one SNTP server; writes UTC time and FAT date/time |
+| `spxtime_parse_sntp(packet, len, out)` | Decode a received NTP response without a socket |
+| `spxtime_idle()` | **You provide.** Called between polls; `timeout_ticks` counts these calls |
+
+### TLS and SSH: `spxtls.h`, `spxssh.h`
+
+| Function | Contract |
+| --- | --- |
+| `spxtls_connect(host)` | TLS 1.2 stream to port 443; then use `spxn_poll/send/recv/close` |
+| `spxtls_connect_port(host, port)` | TLS on any port; `SPXN_POLLHUP` before data means the handshake or certificate check failed |
+| `spxssh_connect("user@host", port)` | SSH client offload; a text control phase precedes shell bytes |
+
+### Files: `spxf.h`
+
+| Function | Contract |
+| --- | --- |
+| `spxf_select_slot(slot)` | Choose mount slot 0–3 for the following path calls |
+| `spxf_open(path, flags, mode)` | Open a file with `SPXF_RDONLY` … `SPXF_EXCL`; returns handle 0–255 or a negative error |
+| `spxf_read(fd, buf, max)` | Byte count, possibly short; `0` at end of file |
+| `spxf_write(fd, buf, len)` | Byte count, possibly short |
+| `spxf_seek(fd, offset, whence, &pos)` | Signed 32-bit seek from `SPXF_SEEK_SET`, `_CUR` or `_END` |
+| `spxf_close(fd)` | Close a file; the handle is released even when the ROM reports an error |
+| `spxf_unlink(path)` | Remove a file |
+| `spxf_mkdir(path)` | Create a directory |
+| `spxf_rmdir(path)` | Remove a directory |
+| `spxf_rename(src, dst)` | Rename on the current slot; the destination takes no `N:` prefix |
+| `spxf_commit(path)` | Move a RAM-layer file or directory into flash so it survives power-off |
+| `spxf_replace_atomic(target, temp, buf, len)` | Write, commit, verify and rename; the old file remains until the new one is durable |
+| `spxf_opendir(path)` | Open a directory; returns a handle or a negative error |
+| `spxf_readdir(dir, name256)` | Next name into a 256-byte buffer; `SPXF_EOF` at the end |
+| `spxf_telldir(dir, &pos)` | Save a position in an open, unchanged directory |
+| `spxf_seekdir(dir, &pos)` | Resume after a saved position |
+| `spxf_closedir(dir)` | Close a directory |
+| `spxf_space(slot, counter, &kib)` | Total or free KiB on the 1.6 and 2.0 betas; `SPXN_ENOTSUP` on stable 1.5 |
+| `spxf_open_count()` | Number of file and directory handles this driver holds |
+| `spxf_close_all()` | Close every file and directory handle before returning to BASIC |
+| `spxf_open_raw(path, de)` | Diagnostic open with a raw flags word; not for applications |
+| `spxf_stat(path, out, raw)` | Declared only with `SPXF_ENABLE_STAT`; disabled for production |
+| `spxf_mount_profile_init()` | Declared only with `SPXF_MOUNT_PROFILE_1_6`; verifies the 1.6 and 2.0 XFS slot vectors |
+
+### Mounts: `spxmount.h`
+
+| Function | Contract |
+| --- | --- |
+| `spxmount_mount(slot, &spec)` | Bind `protocol://host/path` to a slot; `SPXMOUNT_EBUSY` when occupied |
+| `spxmount_unmount(slot)` | Remove a binding after its files and directories are closed |
+| `spxmount_info(slot, uri128)` | URI of a slot mounted by the XFS module, such as `xfs://ram/` |
+
+### Wi-Fi: `spxwifi.h`
+
+| Function | Contract |
+| --- | --- |
+| `spxwifi_scan()` | Scan and return the number of networks found |
+| `spxwifi_get_ap(index, &ap)` | SSID, BSSID and RSSI of one scan result |
+| `spxwifi_connect(&credentials)` | Submit a join request; check `spxn_status()` for association and IP |
+| `spxwifi_disconnect()` | Request disconnection after closing sockets |
+
+### Controller information: `spxinfo.h`
+
+| Function | Contract |
+| --- | --- |
+| `spxinfo_version(out32)` | Firmware build string such as `1.5-540277fd`; `SPXN_ENOTSUP` before 1.0 |
+| `spxinfo_string(id, out, capacity)` | Serial, version, matchmaking name and peer strings (operation 21) |
+| `spxinfo_read(&info)` | Operation 7 text; reading may consume a queued message |
+| `spxinfo_has_beta2()` | Nonzero only on the reviewed beta 2.0 build |
+
+### Engines: `spxengine.h`, `spxengine_async.h`
+
+| Function | Contract |
+| --- | --- |
+| `spxengine_call(input, output, operation)` | Run one controller engine, such as `jsonpath`, `cp`, `zip` or `image`, and wait |
+| `spxengine_async(input, output, operation)` | Submit on channel 1 without waiting |
+| `spxengine_result()` | `SPXENGINE_PENDING`, `SPXENGINE_DONE` or an error for channel 1 |
+| `spxengine_async_on(channel, input, output, operation)` | Submit on channel 0 or 1 |
+| `spxengine_result_on(channel)` | Poll channel 0 or 1 |
+
+### Input: `spxinput.h`
+
+| Function | Contract |
+| --- | --- |
+| `spxinput_kempston()` | Read Kempston port `$1F`; mask with `0x1F` on stable firmware |
+| `spxinput_gamepad(&pad)` | USB gamepad state and vendor and product IDs (operation 14) |
+| `spxinput_expander(action, &status)` | Poll or start an accessory update on beta 2.0 |
+
+### Ping: `spxicmp.h`
+
+| Function | Contract |
+| --- | --- |
+| `spxicmp_ping(&request)` | One ICMP Echo on beta 2.0; `SPXICMP_ETIMEOUT` without a matching reply |
+| `spxicmp_ticks()` | **You provide.** A monotonic 16-bit tick counter, normally frames |
+| `spxicmp_idle()` | **You provide.** Let the tick counter advance, normally one frame |
+
+### Bulk load: `spxload.h`
+
+| Function | Contract |
+| --- | --- |
+| `spxload_pages(path, offset, page, page_offset, length, &loaded)` | Load a local XFS file into reserved cartridge SRAM pages `$C0`–`$DF` |
+
+### Settings: `spxcfg.h`
+
+| Function | Contract |
+| --- | --- |
+| `spxcfg_copy()` | Start a transaction by copying configuration flash to cartridge RAM |
+| `spxcfg_find_section(section)` | Select an existing section |
+| `spxcfg_create_section(section)` | Select or create your product's section |
+| `spxcfg_get_string(item, out, capacity)` | Read item 0–63 into at least 255 bytes; `SPXCFG_ENOITEM` when absent |
+| `spxcfg_set_string(item, value)` | Store 1–254 bytes in the RAM copy |
+| `spxcfg_commit()` | Write the changes to flash and end the transaction |
+| `spxcfg_abandon()` | Discard the changes without writing flash |
+
+### Matchmaking: `spxmatch.h`
+
+Every matchmaking call needs a `SPXN_ROM_HELD` build and a held cartridge
+mapping with interrupts disabled. The header states the mailbox exclusion
+rules.
+
+| Function | Contract |
+| --- | --- |
+| `spxmatch_open(service_host, ip4be)` | Register a stream socket in the firmware lobby; returns its hardware index |
+| `spxmatch_send(socket, command, action, text)` | Issue one mailbox command, such as MATCH, SET_NAME or CODE |
+| `spxmatch_status()` | `SPXMATCH_BUSY`, or the stage once the command completes |
+| `spxmatch_select(socket, command, index, revision, code)` | GET_PEER or CONNECT for one lobby slot |
+| `spxmatch_read(&snapshot)` | Copy the completed lobby snapshot |
+| `spxmatch_socket_index()` | Hardware index 0–3 of the driver's current stream |

@@ -2,7 +2,8 @@
  *
  * Products link spxn_stream.c when they want the driver to finish short TCP
  * sends. They provide spxn_send_idle(), normally one frame of cooperative
- * foreground work. A zero-byte SEND is backpressure, not disconnect.
+ * foreground work. A zero-byte SEND is retried, not a disconnect; on
+ * firmware 1.4-5217bab9 it is not backpressure either (docs/driver.md).
  */
 
 #ifndef SPXN_STREAM_H

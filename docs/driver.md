@@ -28,7 +28,9 @@ make -C driver library
 ```
 
 The archive is written to `driver/build/lib/spectranext.lib`. Save the
-following as `detect.c` in the checkout root.
+following as `detect.c` in the checkout root. The same program is
+[`examples/detect/detect.c`](../examples/detect/detect.c), and
+`make -C examples` builds it with four more [examples](../examples/README.md).
 
 ```c
 #include <stdio.h>
@@ -52,7 +54,7 @@ zcc +zx -clib=sdcc_iy -Idriver detect.c -Ldriver/build/lib -lspectranext -o dete
 ```
 
 Run `make -C driver check` for the full driver tests, including the host
-suites, Z80 ABI and link checks, and the installer harness. In your own
+suites, Z80 ABI and link checks, the installer harness and the examples. In your own
 program, call the driver from foreground code and keep its buffers in Spectrum
 RAM at `$4000` or above. [Memory and paging](memory.md).
 

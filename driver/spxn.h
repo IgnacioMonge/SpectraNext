@@ -1,8 +1,8 @@
 /* Spectranext comms backend — public API.
  *
- * Contract, state machine and rules: docs/driver.md.
- * ROM jump table: docs/sockets.md. Files are a separate surface
- * (docs/storage.md) and are not part of this driver.
+ * Function reference: docs/api.md. State machine and rules: docs/driver.md.
+ * ROM jump table: docs/sockets.md. Files use the separate spxf.h surface
+ * (docs/storage.md).
  *
  * Every public call returns with the cart paged out. Foreground only:
  * not from an ISR, not from NMI, not reentrant. Buffers must live in
@@ -18,10 +18,10 @@
    MINOR for backward-compatible surface additions, PATCH for fixes that
    restore the documented semantics without changing declarations. */
 #define SPXN_API_VERSION_MAJOR 0u
-#define SPXN_API_VERSION_MINOR 17u
+#define SPXN_API_VERSION_MINOR 18u
 #define SPXN_API_VERSION_PATCH 0u
 /* Packed as 0xMMmmpp: major, minor, patch. */
-#define SPXN_API_VERSION 0x001100UL
+#define SPXN_API_VERSION 0x001200UL
 
 #ifdef SPXN_HOST
 #define SPXN_CALLEE
@@ -35,7 +35,7 @@
 #define SPXN_EROM       -1  /* jump table returned carry */
 #define SPXN_EBADSTATE  -2  /* wrong state for this call */
 #define SPXN_EPORT      -3  /* forbidden destination port */
-#define SPXN_ENOTSUP    -4  /* not a Spectranext, or not in v0 */
+#define SPXN_ENOTSUP    -4  /* not a Spectranext, or unsupported here */
 #define SPXN_EPOLLIN    -5  /* recv without POLLIN */
 #define SPXN_EINVAL     -6  /* invalid pointer, size, or argument */
 #define SPXN_EPROTO     -7  /* ROM returned a result outside its contract */
@@ -51,7 +51,7 @@
 #define SPXN_POLLNVAL  128  /* poll error */
 
 /* 1 = Spectranext, 0 = classic Spectranet, -1 = no cartridge.
-   Not the SPXN_* table. Only 1 is supported in v0. */
+   Not the SPXN_* table. Only 1 is supported. */
 int16_t spxn_detect(void);
 
 struct spxn_status {
@@ -129,6 +129,16 @@ void spxn_close(void);
    it immediately: a later failing call through any shared ROM trampoline
    replaces it. */
 uint8_t spxn_rom_error(void);
+
+/* Documented spxn_rom_error() values (Spectranet include/errno.inc). These
+   are ROM bytes, not SPXN_* results or host C errno numbers. File calls
+   OPEN, READ, WRITE, STAT and MOUNT translate a real errno; UNLINK, MKDIR,
+   RMDIR, RENAME, CHMOD, CHDIR and GETCWD do not (docs/storage.md). */
+#define SPXN_ROM_ENOENT       0x02u  /* no such file or directory */
+#define SPXN_ROM_EIO          0x03u  /* I/O error */
+#define SPXN_ROM_EEXIST       0x0Bu  /* file exists */
+#define SPXN_ROM_ENAMETOOLONG 0x15u  /* name too long */
+#define SPXN_ROM_ECONNREFUSED 0xFAu  /* connection refused */
 
 /* Clear the shared diagnostic byte before one ROM call whose own error must
    be attributed precisely. This does not alter the ROM or VFS state. */

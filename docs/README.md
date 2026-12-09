@@ -8,7 +8,8 @@ driver, existing applications, and the hardware contracts behind both.
 
 | Guide | What it covers |
 | --- | --- |
-| [C API guide](api.md) | TCP, UDP, time, TLS, XFS, controller services and error codes |
+| [Examples](../examples/README.md) | Complete programs for status, HTTPS, saved files and network time |
+| [C API guide](api.md) | Every public function, plus TCP, UDP, time, TLS, XFS, controller services and error codes |
 | [Driver integration](driver.md) | Selective libraries, direct-source builds, memory layout and the C/ASM boundary |
 | [Porting](porting.md) | Adapt an existing application's network and storage interfaces |
 | [Application delivery](delivery.md) | Build an SPXI package, host an HTTPS resource or prepare USB installation |

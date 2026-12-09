@@ -4,6 +4,16 @@
 
 ### Added
 
+- Five example programs show the cartridge status, an HTTPS request, a run
+  counter saved in local XFS and network time. `make -C examples` builds
+  their TAPs, and `make -C driver check` builds them against the current API.
+  Three ran in FuseX; none has run on a cartridge yet. [Examples](examples/README.md).
+- Driver API 0.18.0 names the documented ROM error bytes, such as
+  `SPXN_ROM_ENOENT`, so a program can tell a missing file from an I/O error.
+- The C API guide lists every public function by header. A host test fails
+  when a public function is missing from the guide, when the quick start
+  differs from `examples/detect` or when an example is not built.
+  [Function reference](docs/api.md#function-reference).
 - Driver API 0.17.0 adds one-shot ICMP Echo with a caller-owned 512-byte
   buffer, foreground clock hooks and reply validation on beta 2.0. The
   `beta2-proof` TAP reads accessory status and pings the configured gateway.
@@ -40,6 +50,9 @@
 
 ### Fixed
 
+- The `spxn_stream.h` comment no longer calls a zero-byte send
+  backpressure, which contradicted the driver guide. `spxn.h` points to
+  the current API guide and no longer refers to a version 0 limit.
 - The XFS capacity guard recognizes the relocated 2.0 slot dispatcher.
   The cursor proof also recognizes the controller identity embedded in the
   earlier 1.6 OTA.

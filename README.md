@@ -19,7 +19,7 @@ on physical hardware.
 | Find software to run | [Games and an IRC client](#applications-using-spectranext) · [Browse the Resource Index](https://docs.spectranext.net/tutorials/navigating-resources) |
 | Load or save files | [Mount a computer or web server](https://docs.spectranext.net/tutorials/setting-up-mounts) · [How XFS stores files](docs/storage.md) |
 | Check a firmware feature | [Firmware 2.0 beta](#firmware-20-beta) · [Cartridge test results](docs/status.md) · [Changelog](CHANGELOG.md) |
-| Write or port a program | [Build your first TAP](docs/driver.md#build-your-first-tap) · [C API](docs/api.md) · [Port an existing application](docs/porting.md) |
+| Write or port a program | [Build your first TAP](docs/driver.md#build-your-first-tap) · [Examples](examples/README.md) · [C API](docs/api.md) · [Port an existing application](docs/porting.md) |
 
 ## Applications using Spectranext
 
@@ -66,7 +66,9 @@ only the operations a program calls and their dependencies.
 
 The first C example detects the cartridge and builds a Spectrum tape image,
 `detect.tap`. The walkthrough includes the source and z88dk commands for a
-classic 48K target. [Build your first TAP](docs/driver.md#build-your-first-tap)
+classic 48K target. Further examples read the cartridge status, make an
+HTTPS request, keep a file in flash and fetch network time.
+[Build your first TAP](docs/driver.md#build-your-first-tap) · [Examples](examples/README.md)
 · [Toolchain setup](docs/toolchain.md#sdk-and-build-prerequisites) · [Official Spectranext SDK](https://github.com/spectranext/spectranext-sdk).
 
 ### Run a TAP on hardware

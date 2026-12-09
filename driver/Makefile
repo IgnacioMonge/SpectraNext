@@ -1,6 +1,7 @@
 # Spectranext comms backend and its proof TAP.
 #
 #   make            deterministic host and target gates
+#   make examples   build the example TAPs in ../examples/build/
 #   make proof      gates plus build/proof.tap
 #   make mount-proof gates plus the live mount proof TAP
 #   make info-proof gates plus the controller-info proof TAP
@@ -131,6 +132,12 @@ all: check
 include library.mk
 
 check: test adapter-check z80-check installer-check rom-dispatch-check engine-async-check mount-slot-check cursor-space-check
+
+# The public examples link the native archive as an application would.
+.PHONY: examples
+check: examples
+examples:
+	$(MAKE) -C ../examples LIBDIR="$(abspath $(LIBDIR))"
 
 .PHONY: beta2-check beta2-proof
 check: beta2-check
