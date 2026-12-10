@@ -145,6 +145,7 @@ int main(void)
     reset(); detection = -1; check(0); assert(!opens);
     reset(); version_ok = 0; check(0); assert(!opens);
     reset(); build = "1.6-5fa04408"; check(0); assert(!opens);
+    reset(); build = "2.1-981cb29b"; check(1);
     reset(); online = 0; check(0); assert(!opens);
     reset(); with_ip = 0; check(0); assert(!opens);
     for (i = 0; i < sizeof invalid / sizeof invalid[0]; ++i) {

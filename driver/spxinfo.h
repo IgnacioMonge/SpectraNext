@@ -29,8 +29,8 @@ int16_t spxinfo_read(struct spxinfo *out) SPXN_FASTCALL;
    reports carry; that returns SPXN_ENOTSUP with out[0] == '\0'. */
 int16_t spxinfo_version(char *out) SPXN_FASTCALL;
 
-/* True for the reviewed beta 2.0 ABI (build 79607872). Unknown revisions
-   return zero so callers can select their stable fallback safely. */
+/* True for the 2.0 ABI on reviewed 2.0 and 2.1 builds (docs/sources.md).
+   Unknown revisions return zero. */
 uint8_t spxinfo_has_beta2(void);
 
 /* String IDs for SPECTRANEXT operation 21 (firmware 1.2, SDK 0.1.4). Serials

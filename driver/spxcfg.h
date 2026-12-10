@@ -11,9 +11,9 @@
 #define SPXCFG_STRING_MAX 254u
 #define SPXCFG_ENOITEM -24
 
-/* One module-wide transaction. copy() requires idle and reviewed firmware
-   identity 1.5-540277fd or 2.0-79607872. It copies flash to cartridge RAM; it writes no
-   flash. Close every copied transaction with commit() or abandon(). */
+/* One module-wide transaction. copy() requires idle and a reviewed 1.5,
+   2.0 or 2.1 build. It copies flash to cartridge RAM. Close the transaction
+   with commit() or abandon(). */
 int16_t spxcfg_copy(void);
 
 /* Select an existing section, or select/create one in the RAM copy. $FFFF

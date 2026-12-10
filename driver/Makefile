@@ -133,6 +133,11 @@ include library.mk
 
 check: test adapter-check z80-check installer-check rom-dispatch-check engine-async-check mount-slot-check cursor-space-check
 
+.PHONY: vault-check
+check: vault-check
+vault-check:
+	$(PYTHON) tests/test_spxvault_rom.py
+
 # The public examples link the native archive as an application would.
 .PHONY: examples
 check: examples
@@ -157,13 +162,13 @@ $(BUILD)/z80-cfg-direct_CODE.bin: $(call driver_inputs,$(CFG_DIRECT) spxcfg.h sp
 $(BUILD)/z80-icmp-direct_CODE.bin: $(call driver_inputs,$(ICMP_DIRECT) spxicmp.h spxicmp_packet.h spxinfo.h spxn_rom.h) | $(BUILD)
 	$(CC) $(CFLAGS) $(ICMP_DIRECT) -o $(BUILD)/z80-icmp-direct
 
-$(BUILD)/test_spxcfg.exe: $(call driver_inputs,spxcfg.c tests/test_spxcfg.c spxcfg.h spxinfo.h spxn_rom.h) | $(BUILD)
-	$(HOSTCC) $(HOSTFLAGS) -DSPXN_ROM_HELD tests/test_spxcfg.c -o $@
+$(BUILD)/test_spxcfg.exe: $(call driver_inputs,spxcfg.c tests/test_spxcfg.c spxcfg.h spxinfo.h spxn_rom.h lib/spxinfo/spxinfo_reviewed_2x.c lib/spxinfo/spxinfo_members.h) | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) -DSPXN_ROM_HELD tests/test_spxcfg.c lib/spxinfo/spxinfo_reviewed_2x.c -o $@
 
 $(BUILD)/test_icmp_native.exe: $(call driver_inputs,spxicmp.c tests/test_icmp_native.c spxicmp.h spxicmp_packet.h spxinfo.h spxn_rom.h spxudp.h) | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) tests/test_icmp_native.c -o $@
 
-INPUT_PROFILE := lib/spxinfo/spxinfo_has_beta2.c lib/spxinfo/spxinfo_engine_command.c
+INPUT_PROFILE := lib/spxinfo/spxinfo_has_beta2.c lib/spxinfo/spxinfo_engine_command.c lib/spxinfo/spxinfo_reviewed_2x.c
 $(BUILD)/test_spxinput.exe: $(call driver_inputs,spxinput.c tests/test_spxinput.c tests/fake_rom.c spxinput.h spxinfo.h $(INPUT_PROFILE) lib/spxinfo/spxinfo_members.h) | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxinput.c $(INPUT_PROFILE) tests/test_spxinput.c tests/fake_rom.c -o $@
 

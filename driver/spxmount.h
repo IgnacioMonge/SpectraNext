@@ -14,7 +14,10 @@
 #include "spxn.h"
 
 /* Exact ten-byte VFS MOUNT structure: five little-endian Z80 pointers. Empty
-   optional fields use an empty NUL-terminated string, never NULL. */
+   optional fields use an empty NUL-terminated string, never NULL.
+   On HTTPS with firmware 2.1, user is the HTTP Authorization scheme
+   (1..63 token characters), password the ready-to-send credential
+   (1..255 printable ASCII bytes). Leave both empty for anonymous mounts. */
 struct spxmount_spec {
     const char *protocol;
     const char *host;

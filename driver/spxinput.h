@@ -14,7 +14,7 @@
 #define SPXINPUT_FIRE3 0x40u
 #define SPXINPUT_START 0x80u
 
-/* Raw port $001F. Use after enabling/detecting Kempston. On stable firmware
+/* Raw port $001F. Use after enabling/detecting Kempston. On firmware 1.5
    mask with 0x1f. All connected controllers share this logical input. */
 uint8_t spxinput_kempston(void);
 
@@ -32,7 +32,7 @@ int16_t spxinput_gamepad(struct spxinput_gamepad *out) SPXN_FASTCALL;
 #define SPXINPUT_EXPANDER_UPDATING 3u
 struct spxinput_expander { uint8_t state, progress; };
 
-/* Operation 23 on the reviewed beta 2.0. POLL only reads status. START
+/* Operation 23 on reviewed 2.0 and 2.1 builds. POLL only reads status. START
    explicitly asks the firmware to install the accessory update. Poll while
    state is UPDATING. A successful call reports the firmware's actual state.
    Output is valid on success only. Older/unknown firmware returns ENOTSUP. */

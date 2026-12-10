@@ -86,7 +86,7 @@ for a one-off override.
 
 ## SDK and build prerequisites
 
-The November 2026 review used the [Spectranext SDK](https://github.com/spectranext/spectranext-sdk) `0.1.4`.
+The December 2026 review used the [official SDK 2.1](https://github.com/spectranext/spectranext-sdk/releases/tag/2.1).
 `bootstrap-fusex` pins stable FuseX `1.10.1-fusex-0.3` with the Z80 ROM
 from stable firmware `1.5-540277fd`. It
 downloads the hash-pinned portable Windows x64 ZIP and uses Python's ZIP
@@ -110,7 +110,11 @@ source "$(brew --prefix spectranext-sdk)/libexec/source.sh"
 The loaded environment supplies `SPECTRANEXT_SDK_PATH`, `ZCCTARGET=zx`,
 z88dk, the headers/libraries, CMake integration, and `spx`. This repository's
 Makefile currently needs z88dk but not the rest of the SDK. `spx` is therefore
-optional unless using its FuseX file/GDB channel.
+optional unless using its FuseX file/GDB channel. The SDK's `spx keyboard`
+and `spx screen` commands provide key replay and screen capture on compatible
+devices. The 1.5 ROM in the pinned emulator passed the Vault-unavailable
+check. End-to-end Vault and authenticated HTTPS acceptance uses the physical
+2.1 cartridge. [Test procedure](status.md#vault-on-firmware-21).
 
 For SDK CMake projects, `spectranext_sdk_init()` must run before `project()`.
 `spectranext_add_extra_outputs(name)` adds upload and autoboot targets.

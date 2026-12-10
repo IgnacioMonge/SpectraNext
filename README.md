@@ -18,7 +18,7 @@ on physical hardware.
 | Set up a cartridge | [Supported Spectrum models](docs/identity.md#host) · [First boot](https://docs.spectranext.net/tutorials/getting-started) · [Connect to Wi-Fi](https://docs.spectranext.net/tutorials/connecting-wifi) |
 | Find software to run | [Games and an IRC client](#applications-using-spectranext) · [Browse the Resource Index](https://docs.spectranext.net/tutorials/navigating-resources) |
 | Load or save files | [Mount a computer or web server](https://docs.spectranext.net/tutorials/setting-up-mounts) · [How XFS stores files](docs/storage.md) |
-| Check a firmware feature | [Firmware 2.1 beta versus stable 2.0](docs/firmware-2.1.md) · [Cartridge test results](docs/status.md) · [Changelog](CHANGELOG.md) |
+| Check a firmware feature | [SDK and firmware 2.1](docs/firmware-2.1.md) · [Cartridge test results](docs/status.md) · [Changelog](CHANGELOG.md) |
 | Write or port a program | [Build your first TAP](docs/driver.md#build-your-first-tap) · [Examples](examples/README.md) · [C API](docs/api.md) · [Port an existing application](docs/porting.md) |
 
 ## Applications using Spectranext
@@ -39,17 +39,18 @@ before inserting or removing the cartridge or connecting its USB-C cable.
 Use a 2.4 GHz Wi-Fi network and the Stable firmware channel for everyday use.
 [Switch positions](docs/identity.md#host) · [Firmware updates](https://docs.spectranext.net/tutorials/updating-software).
 
-### Firmware 2.1 beta
+### SDK and firmware 2.1
 
 Spectranext Vault lets a program save an access token and ask for approval
 when it needs to read it again. A QR code lets you enter the token on a phone.
-[Firmware 2.1 beta compared with stable 2.0](docs/firmware-2.1.md).
+An HTTPS mount can use the approved token to read private files. Driver API
+0.19.0 exposes all five Vault operations. [SDK 2.1 review](docs/firmware-2.1.md) · [Buildable Vault example](examples/vault/vault.c).
 
-### Firmware 2.0 beta
+### Features introduced in firmware 2.0
 
-With the 2.0 beta, programs can ping an IPv4 host, submit up to 511 input
+Starting with the reviewed 2.0 builds, programs can ping an IPv4 host, submit up to 511 input
 bytes on either asynchronous engine channel, and query total and free space
-on an XFS mount. The beta also exposes extra Kempston buttons and I/O
+on an XFS mount. Firmware 2.0 also exposes extra Kempston buttons and I/O
 expander firmware updates. USB gamepad status and per-app settings work on
 stable 1.5 as well. [Firmware 2.0 beta guide](docs/firmware-2.0.md).
 

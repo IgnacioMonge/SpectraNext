@@ -31,8 +31,9 @@
 /* Run one controller engine operation.
  *
  * input is "N:path" for mount slot N=0..3, or a path without a prefix, which
- * uses the current slot (rm accepts only that form). output is a path on the
- * controller RAM XFS and must not carry a mount prefix. operation is an
+ * uses the current slot (rm accepts only that form). output is an unprefixed
+ * path on the local XFS overlay. New files go to USB when available, else RAM.
+ * operation is an
  * argv-shaped command of at most 32 arguments; single quotes group an
  * argument. Engines: "jsonpath" (alias "json"), "xpath" (each expression is
  * one output column), "cp" / "cp OFFSET LENGTH" (deletes the output first,
@@ -41,7 +42,7 @@
  * "zip extract 'member'" and the image engine (see SPXENGINE_IMAGE_SCR).
  * Raw -3 maps to SPXENGINE_EARCHIVE for zip, SPXENGINE_EARGV for
  * cp/rm/lz4/image, and SPXENGINE_EJSON for the parsers.
- * Input may contain up to 511 bytes on reviewed 2.0 firmware, or 127 on
+ * Input may contain up to 511 bytes on reviewed 2.0/2.1 firmware, or 127 on
  * earlier firmware. Longer legacy input returns EINVAL without an engine
  * command. Raw -8 maps to SPXENGINE_ERATELIMIT. All three strings are
  * copied by the ROM into fixed controller mailboxes, so this wrapper rejects

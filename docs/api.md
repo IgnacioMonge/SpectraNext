@@ -11,7 +11,7 @@ tasks: cartridge status, an HTTPS request, a saved file and network time.
 ## TCP API and state
 
 The public contract is [`spxn.h`](../driver/spxn.h). It exposes API version
-`0.18.0` as `SPXN_API_VERSION` (`0x001200`).
+`0.19.0` as `SPXN_API_VERSION` (`0x001300`).
 
 | Function | Contract |
 | --- | --- |
@@ -239,7 +239,9 @@ Join success means request acceptance; the consumer checks Wi-Fi/IP completion.
   empty optional strings are `""`, not NULL. It does not select the slot.
   Close a slot's files and directories before `spxmount_unmount()`. An
   occupied slot returns `SPXMOUNT_EBUSY`. `spxmount_info(slot, uri128)` reads
-  the URI of a slot mounted by the XFS module.
+  the URI of a slot mounted by the XFS module. For an authenticated HTTPS mount,
+  supply the scheme and credential in the final two fields.
+  [Mounting with a Vault token](firmware-2.1.md#authenticated-https).
 - `spxload_pages()` loads a local XFS file into caller-reserved cartridge SRAM
   pages `$C0`–`$DF` through operation 8, with interrupts disabled; it is not
   yet hardware-proven.
@@ -255,19 +257,20 @@ Join success means request acceptance; the consumer checks Wi-Fi/IP completion.
 - `spxengine_call(input, output, operation)` validates the controller mailbox
   limits and forwards an operation such as `jsonpath $.answer`. Input uses an
   explicit `N:path` mount prefix or none for the current slot (required by
-  `rm`); output is a path in RAM XFS without a mount prefix and remains
-  temporary until explicitly committed.
+  `rm`). Output uses an unprefixed local XFS path. On firmware 2.1, new files
+  go to USB when available, otherwise to temporary RAM.
 
 The asynchronous engine defaults to channel 1. Submit with `spxengine_async()`
 and poll with `spxengine_result()` from the foreground. The `_on` variants
 take channel 0 or 1 as their first argument. Reserve a selected channel until
 its result has been collected. Channel 0 is shared with normal controller
-calls. Beta 2.0 accepts 511 input bytes excluding NUL, stable accepts 127.
+calls. Reviewed 2.0 and 2.1 builds accept 511 input bytes excluding NUL.
+The legacy layout accepts 127.
 Both accept 127 output-path bytes and 255 operation bytes. [Engine contract](cart.md#asynchronous-engine-calls).
 
 On the reviewed 1.6 and 2.0 betas, pass `SPXENGINE_IMAGE_SCR` to either engine entry point
 to convert PNG/JPEG input into a 6,912-byte Spectrum screen. After async
-completion, open the result on local RAM XFS. `zip list` and
+completion, open the result on local XFS. `zip list` and
 `zip extract 'member'` use the same entry points. A missing engine returns
 `SPXENGINE_EENGINE`, so an application can load a preconverted resource on
 stable firmware.
@@ -284,14 +287,14 @@ The native archive pulls each requested operation and its dependencies.
   a successful socket close. [Complete 48K example](../driver/beta2_proof/main.c).
 - `spxinput_gamepad(&pad)` reads HID state, Kempston input and USB vendor and
   product IDs on stable and beta. For a game loop, `spxinput_kempston()`
-  reads the port directly. On beta 2.0 bits 5, 6 and 7 mean Fire 2, Fire 3
-  and Start. On stable use bits 0–4. USB keyboards and controller buttons
+  reads the port directly. On 2.0 and 2.1 bits 5, 6 and 7 mean Fire 2, Fire 3
+  and Start. On 1.5 use bits 0–4. USB keyboards and controller buttons
   mapped to keys use the ordinary Spectrum keyboard interface.
 - `spxinput_expander(SPXINPUT_EXPANDER_POLL, &status)` reads accessory
   update state and progress. Only `SPXINPUT_EXPANDER_START` requests
   installation. While state is `SPXINPUT_EXPANDER_UPDATING`, use POLL.
   Ping and expander control return `SPXN_ENOTSUP` on older or unknown builds.
-  `spxinfo_has_beta2()` identifies the reviewed build. [Firmware review](firmware-2.0.md).
+  `spxinfo_has_beta2()` recognizes the reviewed 2.0 and 2.1 builds. [Reviewed identities](sources.md#sdk-and-ota-review-2026-12-10).
 
 ## Persistent program settings
 
@@ -301,7 +304,7 @@ section ID. Read strings using `spxcfg_get_string(item, out, sizeof out)`
 with at least `SPXCFG_STRING_SIZE` (255) writable bytes. Writes accept
 1–254 data bytes and string IDs 0–63. `spxcfg_commit()` saves edits to
 flash. Use `spxcfg_abandon()` to discard edits or release the transaction
-after a failed commit. The module admits stable 1.5 and beta 2.0 by their
+after a failed commit. The module admits stable 1.5 and the reviewed 2.0 and 2.1 builds by their
 reviewed identities. [Configuration API](../driver/spxcfg.h).
 
 ## Function reference
@@ -398,7 +401,7 @@ add `#pragma output CRT_ENABLE_EIDI = 0x03` ([examples](../examples/README.md)).
 | `spxinfo_version(out32)` | Firmware build string such as `1.5-540277fd`; `SPXN_ENOTSUP` before 1.0 |
 | `spxinfo_string(id, out, capacity)` | Serial, version, matchmaking name and peer strings (operation 21) |
 | `spxinfo_read(&info)` | Operation 7 text; reading may consume a queued message |
-| `spxinfo_has_beta2()` | Nonzero only on the reviewed beta 2.0 build |
+| `spxinfo_has_beta2()` | Nonzero on reviewed builds with the 2.0 ABI, including stable 2.1 |
 
 ### Engines: `spxengine.h`, `spxengine_async.h`
 
@@ -416,13 +419,13 @@ add `#pragma output CRT_ENABLE_EIDI = 0x03` ([examples](../examples/README.md)).
 | --- | --- |
 | `spxinput_kempston()` | Read Kempston port `$1F`; mask with `0x1F` on stable firmware |
 | `spxinput_gamepad(&pad)` | USB gamepad state and vendor and product IDs (operation 14) |
-| `spxinput_expander(action, &status)` | Poll or start an accessory update on beta 2.0 |
+| `spxinput_expander(action, &status)` | Poll or start an accessory update on reviewed 2.0 and 2.1 builds |
 
 ### Ping: `spxicmp.h`
 
 | Function | Contract |
 | --- | --- |
-| `spxicmp_ping(&request)` | One ICMP Echo on beta 2.0; `SPXICMP_ETIMEOUT` without a matching reply |
+| `spxicmp_ping(&request)` | Send one ICMP Echo on reviewed 2.0 and 2.1 builds. Returns `SPXICMP_ETIMEOUT` without a matching reply |
 | `spxicmp_ticks()` | **You provide.** A monotonic 16-bit tick counter, normally frames |
 | `spxicmp_idle()` | **You provide.** Let the tick counter advance, normally one frame |
 
@@ -431,6 +434,26 @@ add `#pragma output CRT_ENABLE_EIDI = 0x03` ([examples](../examples/README.md)).
 | Function | Contract |
 | --- | --- |
 | `spxload_pages(path, offset, page, page_offset, length, &loaded)` | Load a local XFS file into reserved cartridge SRAM pages `$C0`–`$DF` |
+
+### Vault (`spxvault.h`)
+
+| Function | Successful result |
+| --- | --- |
+| `spxvault_exists(name)` | 1 if present, 0 if absent. Runs without prompting |
+| `spxvault_request(name, description, out, capacity)` | Prompt for import, save on approval and return the byte count |
+| `spxvault_read(name, out, capacity)` | Prompt for read approval and return the byte count |
+| `spxvault_write(name, source, length)` | Prompt to store the supplied bytes and return 0 |
+| `spxvault_delete(name)` | Prompt to delete the entry and return 0 |
+
+Use product-specific names of 1–31 printable ASCII bytes and import instructions
+of 1–79 printable ASCII bytes. Values are binary. A zero-byte read can succeed.
+Only consume the output after success. Reserve a separate byte if the value
+will be used as a C string. The largest value is 3,778 bytes and available
+space is shared. These foreground calls use the signed ROM module and require
+ordinary Spectrum RAM for their strings, buffers and stack. Call outside a
+held-ROM burst. A missing module returns `SPXVAULT_UNAVAILABLE`. Handle
+cancellation separately from missing keys and storage failures using the
+`SPXVAULT_*` codes. [Header](../driver/spxvault.h) · [Runnable example](../examples/vault/vault.c).
 
 ### Settings: `spxcfg.h`
 

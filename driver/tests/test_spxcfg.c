@@ -73,6 +73,8 @@ int main(void)
     }
     reset(); version = "1.5-540277fd"; expected_function = 0xfe01;
     assert(spxcfg_copy() == SPXN_OK);
+    reset(); version = "2.1-981cb29b"; expected_function = 0xfe01;
+    assert(spxcfg_copy() == SPXN_OK);
     reset(); fail = 1; expected_function = 0xfe01;
     assert(spxcfg_copy() == SPXN_EROM && spxcfg_private_state == 0);
     reset(); copy_select();

@@ -48,9 +48,7 @@ int16_t spxengine_validate(const char *input, const char *output,
             return SPXN_EINVAL;
     }
 
-    /* The controller always creates output on RAM XFS, never on a selected
-       mount. Reject an accidental N:path prefix instead of silently changing
-       the caller's destination. */
+    /* The output path belongs to the local XFS overlay. */
     if (output[0] >= '0' && output[0] <= '9' && output[1] == ':')
         return SPXN_EINVAL;
 

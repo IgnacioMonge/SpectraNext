@@ -1,4 +1,4 @@
-/* One IPv4 echo exchange through the beta SDK's paged socket library. */
+/* One IPv4 echo exchange through the official SDK's paged socket library. */
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -111,15 +111,15 @@ int main(void)
     int8_t wifi;
     uint32_t status_ip;
 
-    stage("SPX PING / SDK f62819b1");
+    stage("SPX PING / SDK");
     if (spectranext_detect() != 1 || spectranext_get_version(version) < 0) {
         stage("CANNOT READ SPECTRANEXT BUILD");
         return 1;
     }
     version[sizeof version - 1] = 0;
     printf("Firmware %s\n", version);
-    if (strncmp(version, "2.0-", 4)) {
-        stage("REQUIRES BETA 2.0");
+    if (strncmp(version, "2.0-", 4) && strncmp(version, "2.1-", 4)) {
+        stage("REQUIRES FIRMWARE 2.0 OR 2.1");
         return 1;
     }
     if (spectranext_get_controller_status(&wifi, &status_ip) != WIFI_CONTROLLER_STATUS_OPERATIONAL ||

@@ -26,7 +26,8 @@ PUBLIC spxn_ctrlreg_probe_locked
 ENDIF
     ld   bc, CTRLREG
     in   a, (c)
-    ld   d, a               ; original
+    and  $F8                ; low three readback bits report the border
+    ld   d, a               ; writable control state for the fallback
 
     and  $08                ; preserve only control bit 3
     out  (c), a

@@ -11,7 +11,7 @@
  * Submit returns SPXN_OK when accepted, SPXN_EBADSTATE while this or another
  * request owns channel 1, EINVAL for invalid strings, or ENOTSUP for unknown
  * controller layouts. Strings are copied before return and may then change.
- * Firmware with the reviewed 1.4--1.6 or 2.0 controller bridge is supported; older
+ * Firmware with the reviewed 1.4--1.6 or 2.0/2.1 controller bridge is supported; older
  * or changed bridges are rejected by a non-mutating code-signature check.
  * The successful layout check is cached for this program's lifetime; restart
  * the program after any controller firmware replacement.
@@ -43,7 +43,7 @@ int16_t spxengine_result(void);
  * engines, matchmaking, or other controller services on channel 0. Channel 1
  * retains the link-time exclusion of SPXMATCH_CHANNEL1. The caller must also
  * prevent external/raw users from replacing either channel's request.
- * Input capacity is 512 bytes on the reviewed 2.0 bridge and 128 on legacy
+ * Input capacity is 512 bytes on the reviewed 2.0/2.1 bridge and 128 on legacy
  * bridges; output and operation retain their existing capacities.
  */
 int16_t spxengine_async_on(uint8_t channel, const char *input,

@@ -4,32 +4,33 @@
 
 ### Added
 
-- Five example programs show the cartridge status, an HTTPS request, a run
-  counter saved in local XFS and network time. `make -C examples` builds
+- Six example programs cover detection, cartridge status, an HTTPS request, a run
+  counter saved in local XFS, network time and approved Vault access. `make -C examples` builds
   their TAPs, and `make -C driver check` builds them against the current API.
-  Three ran in FuseX; none has run on a cartridge yet. [Examples](examples/README.md).
+  [Examples and test coverage](examples/README.md).
 - Driver API 0.18.0 names the documented ROM error bytes, such as
   `SPXN_ROM_ENOENT`, so a program can tell a missing file from an I/O error.
 - The C API guide lists every public function by header. A host test fails
   when a public function is missing from the guide, when the quick start
   differs from `examples/detect` or when an example is not built.
   [Function reference](docs/api.md#function-reference).
-- Document [Spectranext Vault in firmware 2.1 beta](docs/firmware-2.1.md)
-  against stable 2.0, with a [pending cartridge test](docs/status.md#vault-on-beta-21)
-  for read approval and persistence after power loss.
+- Driver API 0.19.0 exposes presence, assisted import, read, write and deletion
+  through the signed Vault module in firmware 2.1. The SDK review documents
+  authenticated HTTPS mounts and the USB or RAM destination of engine output.
+  [SDK 2.1](docs/firmware-2.1.md) · [Pending cartridge tests](docs/status.md#vault-on-firmware-21).
 - Driver API 0.17.0 adds one-shot ICMP Echo with a caller-owned 512-byte
-  buffer, foreground clock hooks and reply validation on beta 2.0. The
+  buffer, foreground clock hooks and reply validation on reviewed 2.0 and 2.1 builds. The
   `beta2-proof` TAP reads accessory status and pings the configured gateway.
   If the cartridge cannot supply a usable gateway, enter a target IPv4 address
   on the Spectrum keyboard. The native driver verified a reply from the LAN
   router on a physical cartridge. [Hardware result](docs/status.md#icmp-echo-to-the-lan-router-2026-11-29).
-- Engines accept 511 input bytes on beta 2.0 and 127 on legacy firmware.
+- Engines accept 511 input bytes on reviewed 2.0 and 2.1 builds and 127 on legacy firmware.
   Applications can select either asynchronous channel and collect its
   result independently. The original calls still select channel 1.
 - Input APIs expose extended Kempston buttons, USB gamepad status and
-  the beta's separate expander status and update requests.
+  separate expander status and update requests on reviewed 2.0 and 2.1 builds.
 - Applications can keep settings in a product-specific configuration section
-  on stable 1.5 and beta 2.0, with bounded string reads and explicit commit or
+  on stable 1.5 and reviewed 2.0 and 2.1 builds, with bounded string reads and explicit commit or
   abandon.
 - Driver API 0.16.0 adds directory tell/seek and a 32-bit KiB query for
   total or free space. The query recognizes the 1.6 beta's slot ABI and
@@ -40,19 +41,24 @@
 
 ### Changed
 
-- Installer manifests accept the reviewed 1.6 and 2.0 OTA identifiers.
+- Installer manifests accept the reviewed 1.6, 2.0 and 2.1 OTA identifiers
+  and distinguish the 2.1 beta from stable 2.1.
 - The main README guides cartridge owners to setup, software, firmware support
   and hardware test results. The driver guide now hosts the complete example
   for building a TAP and loading it over Wi-Fi. The firmware guide compares
   stable and beta APIs and gives commands for the OTA and cartridge tests.
   [First TAP](docs/driver.md#build-your-first-tap) · [Firmware 2.0 guide](docs/firmware-2.0.md).
-- The standalone ping TAP now tests the official SDK's RAW ICMP socket on
-  firmware 2.0. Choose a LAN IPv4 address at the keyboard or use the gateway.
-  A physical cartridge verified an Echo Reply from the LAN router. The
+- The standalone ping TAP builds against SDK 2.1 and accepts firmware
+  2.0 and 2.1. Choose a LAN IPv4 address at the keyboard or use the gateway.
+  A physical cartridge verified an Echo Reply from the LAN router on 2.0. The
   screen reports the responding peer and round-trip time in frames.
 
 ### Fixed
 
+- Synchronous engines, ICMP, expander control and configuration transactions
+  recognize the reviewed stable 2.0 and beta/stable 2.1 builds.
+- Cartridge detection now masks the three border readback bits when restoring
+  CTRLREG on the classic or absent-cartridge path, matching the SDK.
 - The `spxn_stream.h` comment no longer calls a zero-byte send
   backpressure, which contradicted the driver guide. `spxn.h` points to
   the current API guide and no longer refers to a version 0 limit.

@@ -4,6 +4,42 @@ Binding provenance for the device canon. Read this file when validating or
 changing device facts; normal implementation work uses the relevant surface
 document instead.
 
+## SDK and OTA review 2026-12-10
+
+The official SDK release `2.1` points to commit
+`1c8b07482c41a8ec585b1bda7966e7c08f033c93`. Compared with our November
+reference `f62819b1`, it adds the Vault wrappers and documents authenticated
+HTTPS mounts, the engine output overlay and controller workspace destinations.
+The controller command definitions now share a header across C and assembly.
+[Release](https://github.com/spectranext/spectranext-sdk/releases/tag/2.1) · [Delta from November](https://github.com/spectranext/spectranext-sdk/compare/f62819b160892d6bc02db821fe84814d7e1b33d5...1c8b07482c41a8ec585b1bda7966e7c08f033c93).
+
+Both OTA channels served `2.1-981cb29b`. The 3,855,312-byte MXNS image
+passed length and payload digest checks. Its complete SHA-256 is
+`0e9a6dec10e92ffb3809b81f47273e0fa476efb337ff6702e2a5e1c044d146dd`.
+[Official stable image](https://ota.spectranext.net/2.1-981cb29b-SPECTRAN.EXT).
+
+- Replayed operation 15 on `2.0-cba36a12`, `2.1-9ba5a90d` and
+  `2.1-981cb29b`. Each returns its OTA identifier. Operations 14 and 23
+  retain their input/status contracts. These three and `2.0-79607872`
+  share the operation-22 mailbox signature (`$FEC8`), page 0 socket ROM
+  and page 8 configuration module. The driver admits these exact builds for
+  the reviewed 2.0 features. Installer build order follows the beta and
+  stable images within each release line.
+- Both 2.1 images have the same Vault module on flash page `$10` (SHA-256
+  `3ef36acbea4e31576c28a35ab9680aed5644f067dbf0fd26f91f29f3af54d756`)
+  and XFS module on page `$0B` (SHA-256
+  `48a101fe1283bcbe9a32a5dcbe8124816da03d358a0838af8c9fb04d55cec161`).
+  XFS stages the scheme at `$1188` and the credential at `$11C8`.
+
+To reproduce with the unpacked image and z88dk on PATH, run the following
+from the repository root. [Firmware extraction](firmware-image.md).
+
+```sh
+python3 driver/tests/test_input_ota.py build/firmware/2.1-981cb29b
+python3 driver/tests/test_https_mount_ota.py build/firmware/2.1-981cb29b/z80/page0b_xfs_filesystem.bin
+python3 driver/tests/test_spxvault_rom.py --rom-dir build/firmware/2.1-981cb29b/z80
+```
+
 ## OTA review 2026-12-08
 
 | Channel | Firmware | SHA-256 of complete OTA image |

@@ -10,7 +10,7 @@
 SPXN_DIR ?= ../driver
 LIBDIR   ?= $(SPXN_DIR)/build/lib
 BUILD    := build
-EXAMPLES := detect status https_get counter clock
+EXAMPLES := detect status https_get counter clock vault
 
 ifeq ($(OS),Windows_NT)
 PYTHON   ?= python

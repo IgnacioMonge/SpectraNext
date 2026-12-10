@@ -12,6 +12,7 @@ program would. Copy one as the starting point for a new project.
 | [`https_get`](https_get/https_get.c) | HTTPS request through the cartridge's TLS offload; the poll, receive and close loop for any TCP stream | Wi-Fi and Internet access |
 | [`counter`](counter/counter.c) | A run counter saved in local XFS flash with an atomic replacement, so it survives power-off | Local XFS in slot 0 |
 | [`clock`](clock/clock.c) | UTC date and time from an SNTP server | Wi-Fi and Internet access |
+| [`vault`](vault/vault.c) | Import a disposable value, verify an approved read after restart, or delete the test entry | Firmware 2.1, a phone on the LAN for import |
 
 ## Build
 

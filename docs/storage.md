@@ -495,11 +495,11 @@ until the controller finishes and uses the channel-0 mailbox, so the
 
 Controller engine calls read their input through an explicit `N:path` mount
 prefix, or from the current `$3F6F` slot when the input has no prefix
-(`1.4-5217bab9`; the `rm` engine accepts only that form), but always create
-their output in RAM XFS. The output argument therefore
-has no mount prefix and is independent of the current `$3F6F` slot. Select slot
-0 before opening that result through `spxf`; engine output is temporary until a
-caller explicitly commits it.
+(`1.4-5217bab9`; the `rm` engine accepts only that form). Output uses an
+unprefixed path in the local XFS overlay, independent of the current
+`$3F6F` slot. Select the local XFS mount before opening the result.
+SDK 2.1 specifies that new output files go to USB when available, otherwise
+to temporary RAM. [Engine and authenticated mount contracts](firmware-2.1.md).
 
 `READDIR` is not esxDOS-compatible. It copies one NUL-terminated filename
 and can copy up to 255 characters. Consumers must provide 256 bytes or use a

@@ -30,7 +30,7 @@ make -C driver library
 The archive is written to `driver/build/lib/spectranext.lib`. Save the
 following as `detect.c` in the checkout root. The same program is
 [`examples/detect/detect.c`](../examples/detect/detect.c), and
-`make -C examples` builds it with four more [examples](../examples/README.md).
+`make -C examples` builds it alongside the other [examples](../examples/README.md).
 
 ```c
 #include <stdio.h>
@@ -220,7 +220,8 @@ hardware-proven yet. Successful connections reuse
 
 `spxengine.c` is an optional controller-compute extension. Its zero-copy
 `spxengine_call()` validates the fixed ROM mailbox bounds and forwards input
-path, output path and argv-shaped operation through `$3EF0` operation 6.
+path, output path and argv-shaped operation through `$3EF0` operation 22
+on reviewed 2.0/2.1 builds or operation 6 on legacy firmware.
 JSONPath therefore costs no parser, result tree or 256-byte command buffer on
 the Z80; applications pay only for the wrapper when they select it.
 
@@ -673,7 +674,7 @@ Do not link `libsocket` in v0. The body is an ASM jump-table shim.
 intended semantics; minor changes only add backward-compatible surface; patches
 preserve declarations and may correct behavior that violated the documented
 semantics. The
-current contract is **0.16.0**, for firmware `0.9-6fc153a3` or later; its
+current contract is **0.19.0**, for firmware `0.9-6fc153a3` or later; its
 `1.4-5217bab9`-derived surfaces (`spxtls_connect_port()`, `spxssh_connect()`,
 `spxmount_info()`, `spxload_pages()`) have not been checked on earlier builds. Source files remain selectively linkable: DNS
 is `spxresolve.c`, not part of the TCP state machine.
@@ -688,7 +689,7 @@ driver/
   spxresolve.c    DNS without TCP state or code
   spxn_stream.c   bounded TCP send completion
   spxudp.c        caller-owned UDP transport
-  spxicmp.c       optional beta 2.0 Echo, uses spxinfo and caller clock hooks
+  spxicmp.c       optional ICMP Echo on reviewed 2.0 and 2.1 builds, uses spxinfo and caller clock hooks
   spxtime.c       reusable SNTP-to-UTC service
   spxf.h spxf.c   general storage backend (docs/storage.md)
   spxf_space.c spxf_space_rom.asm  optional guarded capacity query
@@ -696,6 +697,7 @@ driver/
   spxf_mount_profile.asm  optional XFS mount-selection detection
   spxmount.c      optional mount/unmount/mount-info API
   spxmount_rom.asm  IX-argument MOUNT bridge, linked only with spxmount
+  spxvault.c, spxvault_rom.asm  optional signed Vault calls (firmware 2.1)
   spxinfo.c       optional raw controller message/version/string API
   spxwifi.c       optional stateless Wi-Fi scan/AP/connect/disconnect API
   spxtls.c        optional hostname-safe TLS 1.2 client API, any port

@@ -70,6 +70,10 @@ def main():
     require(0 <= probe_start < probe_end <= len(image), "CTRLREG probe range invalid")
     probe = image[probe_start:probe_end]
     require(
+        bytes.fromhex("ed 78 e6 f8 57") in probe,
+        "CTRLREG fallback must save only control bits 3-7",
+    )
+    require(
         probe.count(b"\xe6\x08") == 1,
         "Spectranext CTRLREG probe must retain bit 3 only while probing",
     )

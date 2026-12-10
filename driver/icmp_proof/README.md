@@ -1,10 +1,11 @@
-# ICMP echo on Spectranext beta 2.0
+# ICMP echo with the official SDK
 
 This standalone 48K TAP uses the official SDK's `socket(AF_INET, SOCK_RAW,
 IPPROTO_ICMP)`, `sendto`, `poll_fd`, `recvfrom` and `sockclose`. The
 hardware test targets firmware `2.0-79607872` with SDK
 [`f62819b1`](https://github.com/spectranext/spectranext-sdk/commit/f62819b160892d6bc02db821fe84814d7e1b33d5).
-It uses the paged classic sccz80 libraries supplied in that commit.
+Current builds use the paged classic sccz80 libraries from SDK 2.1. The
+standalone probe accepts firmware 2.0 and 2.1.
 
 ## Run on the cartridge
 
@@ -33,8 +34,7 @@ timeout is inconclusive. Older firmware exits before opening a socket.
 From the repository root, with z88dk and the host C compiler available:
 
 ```sh
-git clone https://github.com/spectranext/spectranext-sdk.git driver/build/icmp-sdk
-git -C driver/build/icmp-sdk checkout f62819b160892d6bc02db821fe84814d7e1b33d5
+git clone --branch 2.1 https://github.com/spectranext/spectranext-sdk.git driver/build/icmp-sdk
 make -C driver icmp-proof
 ```
 

@@ -32,7 +32,7 @@ uint16_t spxicmp_ticks(void);
 void spxicmp_idle(void);
 
 /* Send one 16-byte Echo Request to one supplied IPv4 address. Requires the
-   reviewed beta-2 firmware; older/unknown firmware returns SPXN_ENOTSUP before
+   reviewed 2.0 or 2.1 firmware; older/unknown firmware returns SPXN_ENOTSUP before
    opening a socket. timeout_ticks is 1..32767. Scratch capacity must be at
    least SPXICMP_SCRATCH_SIZE and must be disjoint
    from the request, address and result. No DNS, scan or raw-packet API.

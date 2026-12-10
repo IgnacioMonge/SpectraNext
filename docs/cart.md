@@ -8,13 +8,13 @@ additions a comms layer actually uses.
 Not a `$3EF0` operation. Probe `CTRLREG` `$033B` bit 7 using the fixed SDK
 sequence:
 
-1. Read `$033B`, save it, and retain only bit 3 in the first probe write.
+1. Read `$033B`, save bits 3–7, and retain only bit 3 in the first probe write.
 2. Write bit 7 = 0. On Spectranext, a following read has bit 7 = 1.
 3. Write bit 7 = 1. On Spectranext, a following read has bit 7 = 0.
 4. If that inverted pair matched, leave the final write in place. The SDK's
    `spectranext_detect` fix deliberately does not restore the original byte on
    this path; doing so can page the cartridge in. On other hardware, restore
-   the saved byte before continuing with the classic detection path.
+   the saved control bits. Bits 0–2 report the border on readback.
 
 Write `$80` on that final Spectranext path, not `(saved & $08) | $80`: bit 3
 is the programmable-trap enable and must end up **clear** (`memory.md`, "The
@@ -59,8 +59,9 @@ One jump-table slot. Operation in `A`. Carry set is error.
 | 15 | Firmware version (1.0+) | `HL` = buffer ≥ 32 | NUL build version, e.g. `1.1-88b77c01`. OTA `1.4-5217bab9` returns `1.4-82a28c20`, the controller-page tag, not the OTA tag; OTA `1.4-32d4e8c5` returns its own tag |
 
 The former `cp 0` … `cp 7` description was specific to the old 0.8 image.
-SDK 0.1.3 exposes operations 8–12 and 15 too. IDs 13/14 appear in the current
-binary dispatcher but are not exposed here as a supported backend API.
+SDK 0.1.3 exposes operations 8–12 and 15 too. The native input API uses
+operation 14 for gamepad status and 23 for the I/O expander. Vault uses
+the signed module via `MODULECALL`. [SDK 2.1 contracts](firmware-2.1.md).
 No clock operation is declared by the reviewed SDK; SNTP remains the backend
 time source. Unsupported operations return carry; do not probe mutating IDs.
 
@@ -128,6 +129,7 @@ The Z80 module checks the operation-6 vector, argument copier and command
 submission code in controller page `$48` on first use. The reviewed 1.4, 1.5
 and 1.6 images have CRC16 `$E466` across those 67 bytes. Beta 2.0 uses
 operation 22 and CRC16 `$FEC8` over its vector, copier and submission helper.
+Stable 2.0 and both reviewed 2.1 images match this signature.
 An unrecognized layout returns
 `SPXN_ENOTSUP` before any mailbox write. The stable 1.5 RP2350 task sets up
 channel 1 at `0x10047398` and channel 0 at `0x10047F12`. The shared engine
@@ -135,8 +137,9 @@ path stores its signed error at payload offset `$200` (`0x100476DE`).
 
 The `spxengine_async_on(channel, ...)` and `spxengine_result_on(channel)`
 entry points retain one pending/completed result per channel. Reserve channel
-0 exclusively when using it. Both beta 2.0 channels accept the extended
-input and store the signed result at payload offset `$380`. [Firmware review](firmware-2.0.md).
+0 exclusively when using it. On the reviewed 2.0 and 2.1 builds both channels
+accept 511 input bytes and store the signed result at payload offset `$380`.
+[Firmware layout](firmware-2.0.md) · [SDK 2.1 contract](firmware-2.1.md#engines-and-sdk-tools).
 
 In the original API 0.15 `sdcc_iy` test composition, adding async to a synchronous caller cost
 409 linked bytes including 7 bytes of state. With emulated paging helpers,

@@ -18,8 +18,8 @@
 #include "../spxengine.h"
 #include "../spxmatch.h"
 
-#if SPXN_API_VERSION_MAJOR != 0u || SPXN_API_VERSION_MINOR != 18u || \
-    SPXN_API_VERSION_PATCH != 0u || SPXN_API_VERSION != 0x001200UL
+#if SPXN_API_VERSION_MAJOR != 0u || SPXN_API_VERSION_MINOR != 19u || \
+    SPXN_API_VERSION_PATCH != 0u || SPXN_API_VERSION != 0x001300UL
 #error unexpected public API version
 #endif
 

@@ -46,6 +46,14 @@ int main(void)
     assert(spxinput_expander(1, &expander) == SPXN_ENOTSUP);
     version = "2.0-unknown";
     assert(spxinput_expander(1, &expander) == SPXN_ENOTSUP);
+    version = "2.1-unknown";
+    assert(!spxinfo_has_beta2());
+    version = "2.0-cba36a12";
+    assert(spxinfo_has_beta2());
+    version = "2.1-9ba5a90d";
+    assert(spxinfo_has_beta2());
+    version = "2.1-981cb29b";
+    assert(spxinfo_has_beta2());
     version = "2.0-79607872";
     assert(spxinput_expander(2, &expander) == SPXN_EINVAL);
     assert(spxinput_expander(1, NULL) == SPXN_EINVAL);

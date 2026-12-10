@@ -122,12 +122,19 @@ class BuildInstallerTests(unittest.TestCase):
                 "1.5-540277fd",
                 "1.6-5fa04408",
                 "2.0-79607872",
+                "2.0-cba36a12",
+                "2.1-9ba5a90d",
+                "2.1-981cb29b",
                 "0.10",
                 "1.0.0",
             ):
                 data["minimum_firmware"] = firmware
                 manifest.write_text(json.dumps(data), encoding="utf-8")
                 self.assertEqual(build_installer.load_manifest(manifest)["minimum_firmware"], firmware)
+        self.assertLess(
+            build_installer.firmware_version("2.1-9ba5a90d", "beta"),
+            build_installer.firmware_version("2.1-981cb29b", "stable"),
+        )
         self.assertLess(
             build_installer.firmware_version("0.9-6fc153a3", "minimum"),
             build_installer.firmware_version("0.9-9cca51b2", "actual"),
