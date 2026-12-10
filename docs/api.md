@@ -375,7 +375,7 @@ add `#pragma output CRT_ENABLE_EIDI = 0x03` ([examples](../examples/README.md)).
 | `spxf_close_all()` | Close every file and directory handle before returning to BASIC |
 | `spxf_open_raw(path, de)` | Diagnostic open with a raw flags word; not for applications |
 | `spxf_stat(path, out, raw)` | Declared only with `SPXF_ENABLE_STAT`; disabled for production |
-| `spxf_mount_profile_init()` | Declared only with `SPXF_MOUNT_PROFILE_1_6`; verifies the 1.6 and 2.0 XFS slot vectors |
+| `spxf_mount_profile_init()` | Declared only with `SPXF_MOUNT_PROFILE_1_6`; verifies the 1.6, 2.0 and 2.1 XFS slot vectors |
 
 ### Mounts: `spxmount.h`
 

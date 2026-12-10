@@ -249,24 +249,28 @@ see `status.md`.
   SFTP slot. The driver, `spxf_replace_atomic()` and the compatibility adapter
   first run `OPENDIR` on the same path (`RENAME`: its source), plus `CLOSEDIR`
   if that opened, which stores the slot without writing a caller buffer.
-  Beta `1.6-5fa04408` stores the slot in all four handlers. The shared
-  driver still performs this preparation for older firmware.
+  Beta `1.6-5fa04408` and reviewed 2.0 and 2.1 builds store the slot in all
+  four handlers. The shared driver still performs this preparation for older
+  firmware.
   To enable detection, compile the C storage wrapper and assemble its native
   atomic and compact adapters with `SPXF_MOUNT_PROFILE_1_6`, link
   `spxf_mount_profile.asm`, and call `spxf_mount_profile_init()` during setup.
-  `SPXN_OK` enables direct mutation calls on the reviewed XFS instruction
-  layout. An uninitialized or unrecognized layout retains the preparatory
-  calls. A build without the define does not link the detector.
-  The detector adds 270 bytes of code and one byte of BSS. Allow 7 more
+  `SPXN_OK` enables direct mutation calls when the page-`$0B` header,
+  workspace-mapping helper and the four jump-table-dispatched handler prologues
+  match across `1.6`, `2.0` and `2.1` layouts. An uninitialized or unrecognized
+  layout retains the preparatory calls. A build without the define does not
+  link the detector.
+  The detector adds 327 bytes of code and one byte of BSS. Allow 7 more
   code bytes for the native C selection, 6 for the atomic helper and 5 for
   the compact adapter, counting only the units linked. The native size
   comparison uses the same caller in `driver/tests/z80_mount_profile_check.c`.
   Initialize outside a ROM-held burst. With interrupts initially enabled,
-  detection reads 88 bytes across eight interrupt-disabled windows. The
-  measured upper bound for one window in the Z80 fixture was 14,706 T-states
-  (4.2 ms at 3.5 MHz). The full call took 70,846 T-states and required up
-  to 28 driver-owned stack bytes. A held caller controls its outer interrupt
-  and paging state.
+  detection inspects the four jump-table vectors and hashes 76 bytes (88 bytes
+  read in total) across six interrupt-disabled windows. The measured upper
+  bound for one window in the Z80 fixture was 14,757 T-states (4.2 ms at
+  3.5 MHz). The full call took 60,735 T-states and required up to 28
+  driver-owned stack bytes. A held caller controls its outer interrupt and
+  paging state.
 - A lookup against an unmounted slot fails before it reaches the
   filesystem driver: the path dispatcher reads `($3F97 + slot)` and
   returns carry with `A = $23` (`Filesystem not mounted`) when it is

@@ -30,10 +30,11 @@
 #ifdef SPXF_MOUNT_PROFILE_1_6
 /* Optional verified-XFS profile: link spxf_mount_profile.asm and pass the same
    define to C and ASM. Before init, or for every unrecognized identity, retain
-   the conservative mount primer. init checks the actual four XFS vectors,
-   slot-saving prologues and page-mapping helper shared by 1.6 and 2.0, with no
-   controller-version dependency. Returns OK or ENOTSUP; restores page B,
-   cart mapping, IX/IY and IFF. Reinitialize after any firmware change. */
+   the conservative mount primer. init verifies the module header, page-mapping
+   helper, and the four jump-table-dispatched XFS slot-saving prologues shared
+   by 1.6, 2.0 and 2.1, with no controller-version dependency. Returns OK or
+   ENOTSUP; restores page B, cart mapping, IX/IY and IFF. Reinitialize after
+   any firmware change. */
 int16_t spxf_mount_profile_init(void);
 #endif
 

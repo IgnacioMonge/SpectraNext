@@ -57,6 +57,10 @@
 
 - Synchronous engines, ICMP, expander control and configuration transactions
   recognize the reviewed stable 2.0 and beta/stable 2.1 builds.
+- `SPXF_MOUNT_PROFILE_1_6` follows the XFS page-`$0B` jump-table vectors so
+  `spxf_mount_profile_init()` recognizes reviewed 2.1 builds alongside 1.6
+  and 2.0 regardless of handler relocation.
+- The `examples/vault` demo wipes its stack secret buffer before returning.
 - Cartridge detection now masks the three border readback bits when restoring
   CTRLREG on the classic or absent-cartridge path, matching the SDK.
 - The `spxn_stream.h` comment no longer calls a zero-byte send

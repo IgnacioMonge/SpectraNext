@@ -17,7 +17,9 @@
    optional fields use an empty NUL-terminated string, never NULL.
    On HTTPS with firmware 2.1, user is the HTTP Authorization scheme
    (1..63 token characters), password the ready-to-send credential
-   (1..255 printable ASCII bytes). Leave both empty for anonymous mounts. */
+   (1..255 printable ASCII bytes). Firmware before 2.1 silently truncates
+   user/password to 63 bytes and does not support arbitrary-scheme HTTPS
+   authorization. Leave both empty for anonymous mounts. */
 struct spxmount_spec {
     const char *protocol;
     const char *host;

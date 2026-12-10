@@ -12,6 +12,8 @@ int main(void)
     unsigned char value[sizeof expected - 1];
     int16_t result;
     int action;
+    uint8_t i;
+    int exit_code = 1;
 
     if (spxn_detect() != 1) {
         puts("Spectranext cartridge required");
@@ -38,12 +40,12 @@ int main(void)
     }
     if (result < 0) {
         printf("Vault result %d\n", result);
-        return 1;
-    }
-    if (result != sizeof value || memcmp(value, expected, sizeof value)) {
+    } else if (result != sizeof value || memcmp(value, expected, sizeof value)) {
         puts("Unexpected test value");
-        return 1;
+    } else {
+        puts("PASS: eight test bytes matched");
+        exit_code = 0;
     }
-    puts("PASS: eight test bytes matched");
-    return 0;
+    for (i = 0; i < sizeof value; ++i) ((volatile unsigned char *)value)[i] = 0;
+    return exit_code;
 }

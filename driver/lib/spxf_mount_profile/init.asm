@@ -34,7 +34,8 @@ profile_detected:
     ld hl,profile_checks
     ld (ix+4),l
     ld (ix+5),h
-    ld (ix+6),8
+    ld (ix+6),6
+    ld (ix+7),0
 profile_window:
     call asm_z80_push_di
     push iy
@@ -62,12 +63,43 @@ profile_mapped:
     ld (ix+4),l
     ld (ix+5),h
     ex de,hl
+    bit 7,b
+    jr z,profile_range_ok
+    res 7,b
+    ld a,(hl)
+    cp $C3                      ; follow JP nn in page $0B jump table
+    jr nz,profile_bad
+    inc hl
+    ld e,(hl)
+    inc hl
+    ld d,(hl)
+    ld a,d
+    cp $20
+    jr c,profile_bad
+    cp $30
+    jr nc,profile_bad
+    ld h,d
+    ld l,e
+    ld c,b
+    ld b,0
+    add hl,bc
+    ld a,h
+    cp $30
+    jr c,profile_target_ok
+    jr nz,profile_bad
+    ld a,l
+    or a
+    jr nz,profile_bad
+profile_target_ok:
+    ld b,c
+    ex de,hl
+profile_range_ok:
     exx
     push bc
     push de
     push hl
-    ; CRC32 over only the module header, four dispatch vectors, four slot-
-    ; saving prologues and their page-mapping helper: 88 bytes, no ROM blob.
+    ; CRC32 over only the module header, page-mapping helper, and the four
+    ; jump-table-dispatched slot-saving prologues: 76 bytes, no ROM blob.
     ld l,(ix+0)
     ld h,(ix+1)
     ld e,(ix+2)
@@ -111,6 +143,11 @@ profile_crc_next:
     pop de
     pop bc
     exx
+    jr profile_window_close
+profile_bad:
+    ld (ix+7),1
+    ld (ix+6),1
+profile_window_close:
     call $3E8A                  ; POPPAGEB, also on every mismatch
     pop af
     or a
@@ -122,17 +159,20 @@ profile_unmapped:
     call asm_z80_pop_ei
     dec (ix+6)
     jp nz,profile_window
+    ld a,(ix+7)
+    or a
+    jr nz,profile_finish
     ld a,(ix+3)
-    cp $ED
+    cp $E9
     jr nz,profile_finish
     ld a,(ix+2)
-    cp $CF
+    cp $69
     jr nz,profile_finish
     ld a,(ix+1)
-    cp $BC
+    cp $A5
     jr nz,profile_finish
     ld a,(ix+0)
-    cp $3E                     ; CRC32 final = $123043C1
+    cp $63                     ; CRC32 final = $16965A9C (~$E969A563)
     jr nz,profile_finish
     ld a,1
     ld (_spxf_mount_profile_ready),a
@@ -151,22 +191,19 @@ profile_result:
     ld hl,0
     ret
 
-; address/length only. Fingerprint derived from the independently verified
-; official candidate page 0B; controller-version strings are irrelevant.
+; address/length only; bit 7 marks an indirect JP nn vector in page $0B.
+; Fingerprint matches 1.6, 2.0 and 2.1 XFS modules regardless of prologue
+; offset; controller-version strings are irrelevant.
 profile_checks:
     defw $2000
     defb 2
-    defw $201C
-    defb 9
-    defw $204C
-    defb 3
-    defw $27DA
-    defb 14
-    defw $2808
-    defb 14
-    defw $2836
-    defb 14
-    defw $2911
-    defb 14
     defw $20AC
     defb 18
+    defw $201C
+    defb $8E
+    defw $201F
+    defb $8E
+    defw $2022
+    defb $8E
+    defw $204C
+    defb $8E

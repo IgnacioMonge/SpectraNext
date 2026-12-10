@@ -57,6 +57,15 @@ documents that the initial HEAD and subsequent same-origin requests carry
 the header. Cross-origin redirects receive no mount credential.
 [HTTPS mount contract](https://docs.spectranext.net/filesystem/https-fs#authorization-on-an-https-mount).
 
+Firmware before 2.1 does not support arbitrary-scheme HTTPS authorization:
+in firmware 2.0, the Z80 XFS `MOUNT` marshaller silently truncates both
+`user` and `password` to 63 bytes without returning `ENAMETOOLONG`, and its
+RP2350 HTTP provider lacks the arbitrary-scheme `Authorization:` path added
+in 2.1. Callers requiring authenticated HTTPS must verify firmware 2.1 or
+later (for example by checking the version or that `spxvault_exists()` does
+not return `SPXVAULT_UNAVAILABLE`) instead of passing credentials on earlier
+firmware.
+
 For example, given a **trusted HTTPS origin** and a Vault entry containing its
 Bearer token, a caller can mount the origin on a free data slot. This
 function returns zero only when the slot is bound. The caller closes its
