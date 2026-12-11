@@ -970,6 +970,32 @@ def _local_sources(spec: PortSpec) -> list[dict[str, object]]:
                    for item in spec.raw["artifacts"])
     names = _git(spec, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
     names = set(filter(None, names.split("\0")))
+    # Bind the gitlink and the actual checkout bytes, including local line endings.
+    links = {}
+    for entry in _git(spec, "ls-tree", "-rz", "HEAD").split("\0"):
+        if not entry.startswith("160000 "):
+            continue
+        metadata, name = entry.split("\t", 1)
+        commit = metadata.split()[2]
+        path = spec.repo / name
+        _inside(spec.repo, path.resolve(), "local-test submodule")
+        if path.is_symlink() or not (path / ".git").exists():
+            raise PortError(f"local-test requires an initialized submodule: {name}")
+        label = f"submodule {name}: "
+        if _run_git(path, label, "rev-parse", "HEAD") != commit:
+            raise PortError(f"local-test submodule differs from the pinned commit: {name}")
+        if _run_git(path, label, "status", "--porcelain", "--untracked-files=all",
+                    "--ignore-submodules=none"):
+            raise PortError(f"local-test requires a clean submodule: {name}")
+        links[name] = commit
+        names.add(name)
+        for child in _run_git(path, label, "ls-files", "--stage", "-z").split("\0"):
+            if not child:
+                continue
+            mode, relative = child.split("\t", 1)
+            if not mode.startswith("100") or not (path / relative).is_file():
+                raise PortError(f"local-test requires ordinary submodule files: {name}/{relative}")
+            names.add(f"{name}/{relative}")
     installer = build_installer.load_manifest(spec.installer_manifest)
     names.update(path.relative_to(spec.repo).as_posix()
                  for path in _installer_source_paths(spec.installer_manifest, installer))
@@ -980,6 +1006,9 @@ def _local_sources(spec: PortSpec) -> list[dict[str, object]]:
         if path.is_symlink():
             raise PortError(f"local-test does not support symlink inputs: {name}")
         if resolved in outputs or resolved.is_relative_to(spec.installer_output):
+            continue
+        if name in links:
+            records.append({"path": name, "gitlink": links[name]})
             continue
         if path.exists() and not path.is_file():
             raise PortError(f"local-test requires ordinary file inputs: {name}")

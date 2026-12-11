@@ -303,10 +303,12 @@ declared artifact. The command fingerprints tracked and nonignored untracked
 files, deletions and explicit installer inputs before and after the gates;
 generated artifact paths, the installer output and preview are excluded from
 the source fingerprint and checked as build outputs. Changed source fingerprints,
-HEAD or platform authority abort report generation. Symlink/submodule inputs
-are unsupported and fail closed. Other ignored files and undeclared external
-dependencies are not source evidence; the fingerprint is not a reproducible
-source archive or a guarantee against edits reverted during execution.
+HEAD or platform authority abort report generation. Initialize submodules at
+the commits pinned by the consumer HEAD. The report records each gitlink and
+hashes its tracked files before and after the gates. Missing, dirty or mismatched
+submodules, nested submodules and symlink inputs fail closed. Other ignored
+files and undeclared external dependencies are outside the fingerprint. It does
+not record edits reverted during execution.
 
 The distinct `spectranext-local-test-1` report contains command results, source
 and artifact hashes, TNFS instructions and hardware cases initially `PENDING`.

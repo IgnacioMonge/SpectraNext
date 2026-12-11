@@ -267,6 +267,36 @@ class PortPipelineTests(unittest.TestCase):
         self.assertEqual(git(self.repo, "status", "--porcelain"), status)
         self.assertEqual(self.run_local_test(spec)["source_sha256"], report["source_sha256"])
 
+    def test_local_test_binds_clean_pinned_submodule_and_checks_it_after_build(self):
+        spec = self.local_spec()
+        dependency = self.root / "dependency"
+        dependency.mkdir()
+        git(dependency, "init", "-b", "main")
+        identity = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid")
+        (dependency / "driver.inc").write_text("ret\n")
+        git(dependency, "add", ".")
+        git(dependency, *identity, "commit", "-m", "driver")
+        git(self.repo, "-c", "protocol.file.allow=always", "submodule", "add",
+            str(dependency), "lib/test driver")
+        git(self.repo, "commit", "-m", "pin dependency")
+        module = self.repo / "lib/test driver"
+        source = module / "driver.inc"
+        report = self.run_local_test(spec)
+        records = {record["path"]: record for record in report["source_files"]}
+        self.assertEqual(records["lib/test driver"]["gitlink"], git(module, "rev-parse", "HEAD"))
+        self.assertEqual(len(records["lib/test driver/driver.inc"]["sha256"]), 64)
+
+        original = source.read_bytes()
+        with self.assertRaisesRegex(port_pipeline.PortError, "clean submodule"):
+            self.run_local_test(spec, mutate=lambda *a, **kw: source.write_bytes(b"nop"))
+        source.write_bytes(original)
+        git(module, *identity, "commit", "--allow-empty", "-m", "different revision")
+        with self.assertRaisesRegex(port_pipeline.PortError, "pinned commit"):
+            port_pipeline._local_sources(spec)
+        module.rename(self.root / "unmounted")
+        with self.assertRaisesRegex(port_pipeline.PortError, "initialized submodule"):
+            port_pipeline._local_sources(spec)
+
     def test_local_test_rejects_wrong_branch_and_changed_manifest(self):
         spec = port_pipeline.load_manifest(self.manifest)
         with self.assertRaisesRegex(port_pipeline.PortError, "integration branch"):

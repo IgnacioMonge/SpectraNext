@@ -55,6 +55,8 @@
 
 ### Fixed
 
+- `port local-test` accepts clean, initialized submodules at their pinned
+  commits and fingerprints their tracked files before and after the build.
 - Synchronous engines, ICMP, expander control and configuration transactions
   recognize the reviewed stable 2.0 and beta/stable 2.1 builds.
 - `SPXF_MOUNT_PROFILE_1_6` follows the XFS page-`$0B` jump-table vectors so
