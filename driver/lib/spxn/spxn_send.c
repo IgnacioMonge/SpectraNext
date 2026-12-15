@@ -1,7 +1,32 @@
 #include "spxn_members.h"
 
-int16_t spxn_send(const void *buf, uint16_t len) SPXN_CALLEE
+#ifdef SPXN_USE_Z80_IO
+#include "spxn_transfer.h"
+#endif
+
+int16_t spxn_send(const void *buf, uint16_t len) SPXN_CALLEE SPXN_IO_NAKED
 {
+#ifdef SPXN_USE_Z80_IO
+    (void)buf;
+    (void)len;
+    __asm
+        pop hl
+        pop de
+        pop bc
+        push hl
+        call _spxn_internal_stream_fd
+        ret c
+
+        ; SPXN_SEND_MAX is 0x0400, including the exact boundary.
+        ld a, b
+        cp 4
+        jr c, spxn_send_ready
+        ld bc, 1024
+    spxn_send_ready:
+        ld hl, ROM_SEND
+        jp _spxn_transfer
+    __endasm;
+#else
     if (spxn_private_state < ST_CONNECTED) return SPXN_EBADSTATE;
     /* The firmware queues the TX copy and reports $0800 free at once, so a
        back-to-back 2047-byte SEND can overwrite unsent bytes. 1 KiB per
@@ -16,4 +41,5 @@ int16_t spxn_send(const void *buf, uint16_t len) SPXN_CALLEE
 
     /* Short send is success. The caller sends the rest. */
     return (int16_t)spxn_regs.bc;
+#endif
 }

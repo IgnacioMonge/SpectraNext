@@ -11,6 +11,9 @@ native_members := $(foreach src,$(native_roots),$(or $(wildcard lib/$(basename $
 xfs_members := $(wildcard lib/xfs_compat/*.asm)
 lib_defs = $(addprefix -D,$(1)) $(addprefix -Ca-D,$(1))
 native_flags = $(CFLAGS) $(call lib_defs,$(SPX_DEFINES))
+ifneq ($(filter SPXN_Z80_IO SPXN_Z80_IO=%,$(SPX_DEFINES)),)
+native_flags += -Cs--no-reg-params
+endif
 xfs_flags = $(CFLAGS) $(call lib_defs,$(SPX_DEFINES) $(XFS_DEFINES))
 lib_object = $(LIBDIR)/obj/$(subst /,_,$(basename $(1))).o
 native_objects := $(foreach src,$(native_members),$(call lib_object,$(src)))
@@ -60,7 +63,7 @@ endif
 
 check_profile := $(LIBDIR)-check
 library-check:
-	$(MAKE) library xfs-library LIBDIR="$(check_profile)" SPX_DEFINES="SPXN_ROM_HELD SPXMATCH_CHANNEL1 SPXF_MOUNT_PROFILE_1_6 SPXF_ENABLE_STAT" XFS_DEFINES="$(patsubst -D%,%,$(XFS_ADAPTER_DEFS)) SPXN_XFS_KEEP_HANDLES"
+	$(MAKE) library xfs-library LIBDIR="$(check_profile)" SPX_DEFINES="SPXN_ROM_HELD SPXN_Z80_IO SPXMATCH_CHANNEL1 SPXF_MOUNT_PROFILE_1_6 SPXF_ENABLE_STAT" XFS_DEFINES="$(patsubst -D%,%,$(XFS_ADAPTER_DEFS)) SPXN_XFS_KEEP_HANDLES"
 	$(MAKE) "$(check_profile)/passed"
 
 $(check_profile)/passed: tests/check_library.py $(check_default)/spectranext.lib $(check_profile)/spectranext.lib $(check_profile)/spectranext_xfs.lib

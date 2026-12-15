@@ -1,8 +1,8 @@
 /* Spectranext comms backend — state machine and rules.
  *
- * Ordinary C on purpose: everything the ROM does not do itself lives
- * here, so it can be run and tested on a PC (tests/). The ROM contact
- * surface is spxn_rom.asm.
+ * The default C implementation also runs on a PC (tests/). SPXN_Z80_IO
+ * selects smaller SDCC routines for the resident TCP paths. Both use
+ * spxn_rom.asm to reach the cartridge.
  *
  * docs/driver.md is the contract this file implements.
  */

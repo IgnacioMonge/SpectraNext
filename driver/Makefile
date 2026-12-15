@@ -255,7 +255,11 @@ adapter-check: $(ADAPTER_CHECK)
 rom-dispatch-check:
 	@$(PYTHON) tests/test_rom_dispatch.py
 
-z80-check: library-check $(Z80_CHECK) $(Z80_TIME_CHECK) $(Z80_ATOMIC_CHECK) $(Z80_WIFI_CHECK)
+.PHONY: spxn-io-check
+spxn-io-check:
+	@$(PYTHON) tests/test_spxn_io.py
+
+z80-check: spxn-io-check library-check $(Z80_CHECK) $(Z80_TIME_CHECK) $(Z80_ATOMIC_CHECK) $(Z80_WIFI_CHECK)
 
 installer-check:
 	@cd .. && $(PYTHON) -m unittest tools.tests.test_installer_package tools.tests.test_spectrum_screen tools.tests.test_build_installer
