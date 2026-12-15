@@ -10,6 +10,13 @@
 #define ST_CONNECTED  2
 #define ST_SINGLE     3
 
+#if defined(SPXN_Z80_IO) && !defined(SPXN_HOST)
+#define SPXN_USE_Z80_IO
+#define SPXN_IO_NAKED __naked
+#else
+#define SPXN_IO_NAKED
+#endif
+
 #ifdef SPXN_AGGREGATE
 #define SPXN_PRIVATE static
 #else

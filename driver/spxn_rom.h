@@ -1,7 +1,7 @@
 /* Internal interface to the production ROM jump-table bridge.
  *
- * Everything above this line is ordinary C, so the driver's state
- * machine can be tested on a PC against a scripted ROM (tests/).
+ * The C reference and optional Z80 TCP routines use the same bridge.
+ * PC tests run the C state machine against a scripted ROM (tests/).
  *
  * Registers travel through one block instead of the C calling
  * convention: the ROM wants A, BC, DE and HL set in combinations no C
