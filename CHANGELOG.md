@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- `SPXN_Z80_IO` reduces resident TCP code in SDCC builds while keeping
+  the C API and existing ROM bridge. C remains the default. The new
+  `spxn-io-check` compares both implementations with normal and held
+  cartridge paging. See the [build flags](docs/driver.md#optional-z80-tcp-routines).
+
 ## [1.0.0] - 2026-11-28
 
 ### Added

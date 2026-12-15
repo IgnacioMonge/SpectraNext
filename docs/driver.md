@@ -11,6 +11,7 @@ The platform minimum is **firmware `0.9-6fc153a3`**. See
 for changes to the write and commit model.
 
 [Selective libraries](#selective-linking-with-z88dk) ·
+[Z80 TCP option](#optional-z80-tcp-routines) ·
 [Direct-source builds](#direct-source-composition) ·
 [Calling convention](#c--asm-abi) · [Integration checklist](#integration-per-tree)
 
@@ -95,6 +96,39 @@ resident/overlay split is still supported. When staging these sources outside
 the driver tree, preserve their relative paths to the included `lib/` files
 and headers. Supplying a whole driver source or object on the final link line
 explicitly includes that entire unit.
+
+### Optional Z80 TCP routines
+
+The default implementation is C. For a smaller resident, compile the TCP
+sources with z88dk SDCC and these flags.
+
+```text
+-clib=sdcc_iy -compiler=sdcc -Cs--no-reg-params -DSPXN_Z80_IO
+```
+
+Apply the flags to `spxn.c` and, if used, `spxn_stream.c`. A translation unit
+that includes selected `lib/spxn/*.c` members can use the same flags and
+filenames. Rebuild the selected TCP objects together when changing profiles.
+The native archive accepts `make -C driver library SPX_DEFINES=SPXN_Z80_IO`.
+`SPXN_HOST` always selects C.
+
+The option covers connect, poll, send, receive, send-all, close and their
+socket and descriptor helpers. In a split build, keep
+`spxn_internal_stream_fd.c` with the resident operations. Its Z80 entry
+also returns carry on a bad state and the descriptor in A on success.
+Send and receive share one register setup and count check when compiled
+together. Separate archive members each keep a local copy so either can
+link alone. Measure the saving in the final consumer map.
+
+The C ABI, private state and ROM bridge stay the same. The option needs
+no assembler define on `spxn_rom.asm` and works with normal and held
+dispatch. `make -C driver spxn-io-check` runs both implementations under
+`z88dk-ticks` with the production bridge and a scripted jump table. It
+compares results, state, errors and ordered register traces, and checks
+SP, IX, IY and interrupt state. It also exercises C callers of the socket,
+connect and poll helpers. This check is part of `make check`.
+Validate the application with the option enabled on the physical cartridge
+before relying on it in a release.
 
 ### Direct source composition
 
@@ -533,8 +567,8 @@ usual SDCC `_name`.
 | Alternate set | Not used by the driver |
 | Interrupts | Unchanged on return. The trampolines, MOUNT bridge, `detect`, proof-only probe and register dump mask them while cart state is exposed. All restore the caller's prior state with z88dk's NMOS-safe helper pair |
 
-ASM next to the jump table may use carry / `A` as the ROM does. The C
-wrapper is the only public convention.
+ASM next to the jump table may use carry / `A` as the ROM does. Both TCP
+implementations expose the same C calling convention.
 
 ```c
 int16_t spxn_detect(void);
@@ -675,8 +709,8 @@ states and normal/held dispatch; checking only the final return would miss
 an IM1 window with the ROM's temporary IY. This is an ABI regression test with
 a simulated ROM, not evidence that a particular physical firmware clobbers IY.
 
-That split leaves everything else as ordinary C, which runs on the host
-against a scripted ROM: `make test` checks state gating, rollback after a
+The C reference runs on the host against a scripted ROM.
+`make test` checks state gating, rollback after a
 failed BIND or CONNECT, the poll-before-recv rule, one-poll-one-recv,
 short sends, closing twice, listen after close, the refusal of ports 22 and
 443, and the real SNTP→UDP→ROM composition including the 2047-byte receive
