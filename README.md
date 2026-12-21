@@ -16,7 +16,7 @@ on physical hardware.
 | What would you like to do? | Where to start |
 | --- | --- |
 | Set up a cartridge | [Supported Spectrum models](docs/identity.md#host) · [First boot](https://docs.spectranext.net/tutorials/getting-started) · [Connect to Wi-Fi](https://docs.spectranext.net/tutorials/connecting-wifi) |
-| Find software to run | [Games and an IRC client](#applications-using-spectranext) · [Browse the Resource Index](https://docs.spectranext.net/tutorials/navigating-resources) |
+| Find software to run | [Games, IRC and instant messaging](#applications-using-spectranext) · [Browse the Resource Index](https://docs.spectranext.net/tutorials/navigating-resources) |
 | Load or save files | [Mount a computer or web server](https://docs.spectranext.net/tutorials/setting-up-mounts) · [How XFS stores files](docs/storage.md) |
 | Check a firmware feature | [SDK and firmware 2.1](docs/firmware-2.1.md) · [Cartridge test results](docs/status.md) · [Changelog](CHANGELOG.md) |
 | Write or port a program | [Build your first TAP](docs/driver.md#build-your-first-tap) · [Examples](examples/README.md) · [C API](docs/api.md) · [Port an existing application](docs/porting.md) |
@@ -26,10 +26,10 @@ on physical hardware.
 Open **Resource Index** in the cartridge launcher to browse published software
 on the Spectrum. The project pages below describe how to run each application.
 
-| [Shatranj](https://github.com/IgnacioMonge/shatranj) | [SpecTalkZX](https://github.com/IgnacioMonge/spectalkzx) | [Mirror Shift](https://github.com/IgnacioMonge/MirrorShift) |
-| --- | --- | --- |
-| ![Chess match in progress on Spectranext](https://raw.githubusercontent.com/IgnacioMonge/shatranj/main/docs/screenshots/shatranj-1.4-spectranext-match-game.png) | ![SpecTalkZX connected to IRC on Spectranext](https://raw.githubusercontent.com/IgnacioMonge/spectalkzx/main/images/snapshot-connected.png) | ![Reversi match over MQTT on Spectranext](https://raw.githubusercontent.com/IgnacioMonge/MirrorShift/main/docs/screenshots/mirrorshift-1.0-spectranext-game.png) |
-| Online chess with cartridge matchmaking. | IRC client with bookmarks stored in local XFS. | Networked Reversi over direct TCP or MQTT. |
+| [Shatranj](https://github.com/IgnacioMonge/shatranj) | [SpecTalkZX](https://github.com/IgnacioMonge/spectalkzx) | [Mirror Shift](https://github.com/IgnacioMonge/MirrorShift) | [OUIJA!](https://github.com/IgnacioMonge/ouija) |
+| --- | --- | --- | --- |
+| ![Chess match in progress on Spectranext](https://raw.githubusercontent.com/IgnacioMonge/shatranj/main/docs/screenshots/shatranj-1.4-spectranext-match-game.png) | ![SpecTalkZX connected to IRC on Spectranext](https://raw.githubusercontent.com/IgnacioMonge/spectalkzx/main/images/snapshot-connected.png) | ![Reversi match over MQTT on Spectranext](https://raw.githubusercontent.com/IgnacioMonge/MirrorShift/main/docs/screenshots/mirrorshift-1.0-spectranext-game.png) | ![OUIJA! showing a private chat beside its contact list](https://raw.githubusercontent.com/IgnacioMonge/ouija/main/docs/img/lobby.png) |
+| Online chess with cartridge matchmaking. | IRC client with bookmarks stored in local XFS. | Networked Reversi over direct TCP or MQTT. | Instant messaging with a public lobby and private peer-to-peer chats. |
 
 ## Requirements
 
