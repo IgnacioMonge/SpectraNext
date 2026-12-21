@@ -26,10 +26,32 @@ on physical hardware.
 Open **Resource Index** in the cartridge launcher to browse published software
 on the Spectrum. The project pages below describe how to run each application.
 
-| [Shatranj](https://github.com/IgnacioMonge/shatranj) | [SpecTalkZX](https://github.com/IgnacioMonge/spectalkzx) | [Mirror Shift](https://github.com/IgnacioMonge/MirrorShift) | [OUIJA!](https://github.com/IgnacioMonge/ouija) |
-| --- | --- | --- | --- |
-| ![Chess match in progress on Spectranext](https://raw.githubusercontent.com/IgnacioMonge/shatranj/main/docs/screenshots/shatranj-1.4-spectranext-match-game.png) | ![SpecTalkZX connected to IRC on Spectranext](https://raw.githubusercontent.com/IgnacioMonge/spectalkzx/main/images/snapshot-connected.png) | ![Reversi match over MQTT on Spectranext](https://raw.githubusercontent.com/IgnacioMonge/MirrorShift/main/docs/screenshots/mirrorshift-1.0-spectranext-game.png) | ![OUIJA! showing a private chat beside its contact list](https://raw.githubusercontent.com/IgnacioMonge/ouija/main/docs/img/lobby.png) |
-| Online chess with cartridge matchmaking. | IRC client with bookmarks stored in local XFS. | Networked Reversi over direct TCP or MQTT. | Instant messaging with a public lobby and private peer-to-peer chats. |
+<table>
+<tr>
+<td width="50%" valign="top">
+<a href="https://github.com/IgnacioMonge/shatranj"><img src="docs/assets/apps/shatranj.png" alt="Chess match in progress in Shatranj" width="100%"></a><br>
+<b><a href="https://github.com/IgnacioMonge/shatranj">Shatranj</a></b><br>
+Online chess with cartridge matchmaking.
+</td>
+<td width="50%" valign="top">
+<a href="https://github.com/IgnacioMonge/spectalkzx"><img src="docs/assets/apps/spectalkzx.png" alt="SpecTalkZX connected to the Libera Chat IRC network" width="100%"></a><br>
+<b><a href="https://github.com/IgnacioMonge/spectalkzx">SpecTalkZX</a></b><br>
+IRC client with bookmarks stored in local XFS.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<a href="https://github.com/IgnacioMonge/MirrorShift"><img src="docs/assets/apps/mirrorshift.png" alt="Reversi match in progress in Mirror Shift" width="100%"></a><br>
+<b><a href="https://github.com/IgnacioMonge/MirrorShift">Mirror Shift</a></b><br>
+Networked Reversi over direct TCP or MQTT.
+</td>
+<td width="50%" valign="top">
+<a href="https://github.com/IgnacioMonge/ouija"><img src="docs/assets/apps/ouija.png" alt="OUIJA! showing a private chat beside its contact list" width="100%"></a><br>
+<b><a href="https://github.com/IgnacioMonge/ouija">OUIJA!</a></b><br>
+Instant messaging with a public lobby and private peer-to-peer chats.
+</td>
+</tr>
+</table>
 
 ## Requirements
 

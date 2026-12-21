@@ -5,7 +5,8 @@
 ### Changed
 
 - The README lists [OUIJA!](https://github.com/IgnacioMonge/ouija), an instant
-  messenger, among the applications that use the driver.
+  messenger, among the applications that use the driver. The four screenshots
+  now share one size and frame, in two columns.
 
 ## [1.1.0] - 2026-12-21
 
