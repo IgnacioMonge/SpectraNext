@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-21
+
 ### Added
 
 - Driver API 0.20.0 adds `spxf_open_long()`, which opens names of up to 507
@@ -92,6 +94,8 @@
   the 255-byte total for identified TNFS mounts.
 - A compact file close or retained-handle release reports a backend error
   and drops the consumed descriptor. Later opens can reuse its number safely.
+  Clear a retained ID after `spxn_xfs_release_keep()` even when it fails.
+  [Resource lifetime](docs/porting.md).
 - Compact replacement resolves `0:name` and `0:/name` against the same
   local directory during the existence check and open. It rejects a
   nonlocal slot or empty basename before touching the current handle.
@@ -538,5 +542,6 @@
   repository, so `make check` no longer fails on macOS, where the temporary
   directory sits behind the `/var` symlink.
 
-[Unreleased]: https://github.com/IgnacioMonge/SpectraNext/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/IgnacioMonge/SpectraNext/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/IgnacioMonge/SpectraNext/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/IgnacioMonge/SpectraNext/releases/tag/v1.0.0

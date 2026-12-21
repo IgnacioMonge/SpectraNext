@@ -444,9 +444,10 @@ For an existing compact `esx_*` consumer:
    the remote filename. No mount-variable scraping or remount is needed.
 5. On partial startup failure or actual application exit, call
    `spxn_xfs_close_active()` even if `esx_handle` is zero, then attempt
-   `spxn_xfs_release_keep(id)` for every acquired ID. Clear an ID only after
-   release returns zero. Preserve/report failed cleanup and keep ownership for
-   retry; initialization is not cleanup. A network disconnect alone does not
+   `spxn_xfs_release_keep(id)` for every acquired ID. Clear each ID after
+   the call, whatever it returns: the ROM has already released the descriptor.
+   Report a nonzero result, but never release that ID again. Initialization is
+   not cleanup. A network disconnect alone does not
    end the lifetime of resources still needed by the running application.
 
 Native `spxf_*` consumers already receive independent descriptors: keep their
