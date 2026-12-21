@@ -49,7 +49,7 @@ One jump-table slot. Operation in `A`. Carry set is error.
 | 3 | Connect AP | `HL` = SSID, `DE` = password, `BC` = six-byte BSSID or 0 on current firmware | — |
 | 4 | Disconnect | — | — |
 | 5 | DNS | `HL` = hostname, `DE` → 4 bytes | IPv4 **host** order at `(DE)`, except `1.4-5217bab9` (below) |
-| 6 | Engine call (JSONPath) | `HL` = input path with mount prefix (`N:path`), or without one for the current slot (`1.4-5217bab9`), `DE` = output path on RAM XFS, `BC` = argv operation string, space-separated; all NUL-terminated | — |
+| 6 | Legacy engine call, deprecated by the manufacturer since 2.0 but still available | `HL` = input path with mount prefix (`N:path`), or without one for the current slot (`1.4-5217bab9`), `DE` = output path on RAM XFS, `BC` = argv operation string, space-separated; all NUL-terminated | — |
 | 7 | Controller text/message | `HL` = buffer ≥ 128 | 128-byte NUL text at `(HL)`; 1.1 returns pending flag in `A` |
 | 8 | XFS range to cartridge RAM | `HL` = packed 139-byte request | actual count in `DEHL` |
 | 9 | Settings read | `HL` = buffer, `BC` = capacity | 16-byte payload; length in `BC` |
@@ -57,6 +57,7 @@ One jump-table slot. Operation in `A`. Carry set is error.
 | 11 | Diagnostics | `HL` = 10-byte output | bootloader version, policy, lock reason, safety support |
 | 12 | Upgrade | — | may initiate an upgrade; not a capability probe |
 | 15 | Firmware version (1.0+) | `HL` = buffer ≥ 32 | NUL build version, e.g. `1.1-88b77c01`. OTA `1.4-5217bab9` returns `1.4-82a28c20`, the controller-page tag, not the OTA tag; OTA `1.4-32d4e8c5` returns its own tag |
+| 22 | Extended engine call (2.0+) | Same registers as operation 6; input path up to 511 bytes plus NUL | — |
 
 The former `cp 0` … `cp 7` description was specific to the old 0.8 image.
 SDK 0.1.3 exposes operations 8–12 and 15 too. The native input API uses
@@ -86,7 +87,10 @@ non-scalar match, `-6` bad argv. For the `cp`, `rm` and `lz4` engines of
 
 The legacy operation copies at most 128 bytes from `HL`, 128 from `DE` and
 256 from `BC`, including terminators. Operation 22, from firmware 2.0, extends
-the input field at `HL` to 512 bytes.
+the input field at `HL` to 512 bytes, which leaves room for long signed
+download URLs. `spxengine_call()` selects operation 22 on reviewed 2.0 and 2.1
+builds and operation 6 on earlier firmware.
+[Manufacturer's compatibility note](https://docs.spectranext.net/api/enginecall#firmware-and-command-compatibility).
 
 `driver/spxengine.c` exposes this as the optional zero-copy
 `spxengine_call(input, output, operation)` API. It accepts a mount-prefixed

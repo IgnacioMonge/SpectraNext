@@ -42,7 +42,8 @@ an end-to-end test. [HTTP filesystem](https://docs.spectranext.net/filesystem/ht
 The HTTP provider builds the final URL in a 512-byte field and its mount
 base in 256 bytes. The final URL includes scheme, host and path. A longer
 engine input does not enlarge ordinary XFS OPEN or RENAME fields, which
-still allow 127 name bytes. The 1.6 and 2.0 XFS module pages are identical
+still allow 127 name bytes. For a longer signed URL, mount its host and use
+`spxengine_call()` with `cp` to copy the file to local XFS first. The 1.6 and 2.0 XFS module pages are identical
 (SHA-256 `79956165c831f7a7a24ab6d8911dc923525242cfa2ea435e3c40fecdbcbdfa67`).
 The public SIZE/FREE dispatcher moved from `$0D68` to `$0D8A`. The native
 guard checks both the CALL target and the slot-indexing code. [Storage ABI](storage.md).

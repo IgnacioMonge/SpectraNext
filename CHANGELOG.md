@@ -29,6 +29,7 @@
   on the Spectrum keyboard. The native driver verified a reply from the LAN
   router on a physical cartridge. [Hardware result](docs/status.md#icmp-echo-to-the-lan-router-2026-11-29).
 - Engines accept 511 input bytes on reviewed 2.0 and 2.1 builds and 127 on legacy firmware.
+  The longer input leaves room for signed download URLs.
   Applications can select either asynchronous channel and collect its
   result independently. The original calls still select channel 1.
 - Input APIs expose extended Kempston buttons, USB gamepad status and
