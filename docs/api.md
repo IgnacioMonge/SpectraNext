@@ -11,7 +11,7 @@ tasks: cartridge status, an HTTPS request, a saved file and network time.
 ## TCP API and state
 
 The public contract is [`spxn.h`](../driver/spxn.h). It exposes API version
-`0.19.0` as `SPXN_API_VERSION` (`0x001300`).
+`0.20.0` as `SPXN_API_VERSION` (`0x001400`).
 
 | Function | Contract |
 | --- | --- |
@@ -166,8 +166,8 @@ Storage rules that consumers must preserve:
   mounts cannot store files. On firmware 2.1 a read/write open sends
   [a GET or POST request](firmware-2.1.md#http-requests-through-files).
 - Allow up to 127 name bytes for open, rename and replacement, and 253 for
-  commit. A valid `0:`–`3:` prefix on an accepted input is separate from
-  the XFS name. Native calls and retained reads recognize TNFS mounts and
+  commit. `spxf_open_long()` extends open to 507. A valid `0:`–`3:` prefix
+  on an accepted input is separate from the XFS name. Native calls and retained reads recognize TNFS mounts and
   preserve the existing 255-byte total there. After a file
   close error, propagate the error and discard the descriptor.
 - Commit new RAM-backed files when they need to survive power-off. A previous
@@ -357,6 +357,7 @@ add `#pragma output CRT_ENABLE_EIDI = 0x03` ([examples](../examples/README.md)).
 | --- | --- |
 | `spxf_select_slot(slot)` | Choose mount slot 0–3 for the following path calls |
 | `spxf_open(path, flags, mode)` | Open a file with `SPXF_RDONLY` … `SPXF_EXCL`; returns handle 0–255 or a negative error |
+| `spxf_open_long(path, flags, mode)` | Open a name of up to 507 bytes, such as a signed URL, on reviewed 2.0 and 2.1 builds; `path` is writable with four spare bytes. [Long paths](storage.md#long-paths-and-signed-urls) |
 | `spxf_read(fd, buf, max)` | Byte count, possibly short; `0` at end of file |
 | `spxf_write(fd, buf, len)` | Byte count, possibly short |
 | `spxf_seek(fd, offset, whence, &pos)` | Signed 32-bit seek from `SPXF_SEEK_SET`, `_CUR` or `_END` |

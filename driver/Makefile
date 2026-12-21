@@ -15,7 +15,7 @@
 #   make commit-proof gates plus the two-run XFS directory commit proof TAP
 #   make persistence-proof standalone gates plus the three-boot XFS Q15 TAP
 #   make mount-persistence-proof  two-boot MOUNTS readback TAP
-#   make backend-proof engine-async-proof engine-async-latency-proof mount-slot-proof   FuseX regression TAPs
+#   make backend-proof engine-async-proof engine-async-latency-proof mount-slot-proof open-long-proof   FuseX regression TAPs
 #   make installer-persistence-proof  build the two-resource hardware proof
 #   make run        emulator diagnostic only: build it and launch FuseX.
 #                   The binding ROM proof still runs on hardware
@@ -102,6 +102,7 @@ HOSTCC   := gcc
 HOSTFLAGS := -std=c99 -Wall -Wextra -Wno-unused-parameter -DSPXN_HOST -g
 TEST     := $(BUILD)/test_spxn.exe
 TEST_FS  := $(BUILD)/test_spxf.exe
+TEST_FS_LONG := $(BUILD)/test_spxf_long.exe
 TEST_MOUNT := $(BUILD)/test_spxmount.exe
 TEST_INFO := $(BUILD)/test_spxinfo.exe
 TEST_INFO_STRING := $(BUILD)/test_spxinfo_string.exe
@@ -185,6 +186,12 @@ cursor-space-proof: $(BUILD)/cursor-space-proof.tap
 
 $(BUILD)/cursor-space-proof.tap: cursor_space_proof/main.c console.asm spxf.h spxinfo.h spxmount.h spxengine.h spxengine_async.h $(LIBDIR)/spectranext.lib
 	$(CC) $(CFLAGS) -pragma-define:CRT_ENABLE_EIDI=0x03 cursor_space_proof/main.c console.asm -l$(LIBDIR)/spectranext.lib -o $(BUILD)/cursor-space-proof -create-app
+
+.PHONY: open-long-proof
+open-long-proof: $(BUILD)/open-long-proof.tap
+
+$(BUILD)/open-long-proof.tap: open_long_proof/main.c console.asm spxf.h spxinfo.h spxmount.h spxn_rom.h $(PROOF_HTTP_HEADER) $(LIBDIR)/spectranext.lib
+	$(CC) $(PROOF_CFLAGS) -pragma-define:CRT_ENABLE_EIDI=0x03 open_long_proof/main.c console.asm -l$(LIBDIR)/spectranext.lib -o $(BUILD)/open-long-proof -create-app
 
 cursor-space-check: $(BUILD)/test_spxf_cursor_space.exe
 	@./$<
@@ -352,9 +359,10 @@ accept-data-check: $(TAP) $(ACCEPT_DATA_TAP)
 		--normal-map $(BUILD)/proof.map \
 		--normal-code $(BUILD)/proof_CODE.bin
 
-test: test-tools $(TEST) $(TEST_FS) $(TEST_MOUNT) $(TEST_INFO) $(TEST_INFO_STRING) $(TEST_MATCH) $(TEST_INFO_PROOF) $(TEST_WIFI) $(TEST_WIFI_PROOF) $(TEST_WIFI_JOIN) $(TEST_PERSISTENCE) $(TEST_TLS) $(TEST_ENGINE) $(TEST_LOAD) $(TEST_MATCH_CH1) $(TEST_UDP) $(TEST_TIME) $(TEST_TIME_UDP) $(TEST_STREAM) $(TEST_ACCEPT) $(TEST_ACCEPT_DATA) $(TEST_STATUS_SPLIT) $(TEST_OMIT)
+test: test-tools $(TEST) $(TEST_FS) $(TEST_FS_LONG) $(TEST_MOUNT) $(TEST_INFO) $(TEST_INFO_STRING) $(TEST_MATCH) $(TEST_INFO_PROOF) $(TEST_WIFI) $(TEST_WIFI_PROOF) $(TEST_WIFI_JOIN) $(TEST_PERSISTENCE) $(TEST_TLS) $(TEST_ENGINE) $(TEST_LOAD) $(TEST_MATCH_CH1) $(TEST_UDP) $(TEST_TIME) $(TEST_TIME_UDP) $(TEST_STREAM) $(TEST_ACCEPT) $(TEST_ACCEPT_DATA) $(TEST_STATUS_SPLIT) $(TEST_OMIT)
 	@./$(TEST)
 	@./$(TEST_FS)
+	@./$(TEST_FS_LONG)
 	@./$(TEST_MOUNT)
 	@./$(TEST_INFO)
 	@./$(TEST_INFO_STRING)
@@ -509,6 +517,9 @@ $(Z80_TIME_CHECK): $(call driver_inputs,Makefile spxresolve.c spxudp.c spxtime.c
 
 $(TEST_FS): $(call driver_inputs,spxf.c tests/test_spxf.c tests/fake_rom.c spxf.h spxn_rom.h tests/fake_rom.h) | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) -DSPXF_ENABLE_STAT spxf.c tests/test_spxf.c tests/fake_rom.c -o $@
+
+$(TEST_FS_LONG): $(call driver_inputs,spxf.c tests/test_spxf_long.c tests/fake_rom.c spxf.h spxinfo.h spxn_rom.h tests/fake_rom.h) | $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) -DSPXF_ENABLE_LONG_OPEN spxf.c tests/test_spxf_long.c tests/fake_rom.c -o $@
 
 $(TEST_MOUNT): $(call driver_inputs,spxmount.c tests/test_spxmount.c tests/fake_rom.c spxmount.h spxmount_rom.h spxn.h spxn_rom.h tests/fake_rom.h) | $(BUILD)
 	$(HOSTCC) $(HOSTFLAGS) spxmount.c tests/test_spxmount.c tests/fake_rom.c -o $@

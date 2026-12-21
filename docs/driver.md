@@ -708,7 +708,7 @@ Do not link `libsocket` in v0. The body is an ASM jump-table shim.
 intended semantics; minor changes only add backward-compatible surface; patches
 preserve declarations and may correct behavior that violated the documented
 semantics. The
-current contract is **0.19.0**, for firmware `0.9-6fc153a3` or later; its
+current contract is **0.20.0**, for firmware `0.9-6fc153a3` or later; its
 `1.4-5217bab9`-derived surfaces (`spxtls_connect_port()`, `spxssh_connect()`,
 `spxmount_info()`, `spxload_pages()`) have not been checked on earlier builds. Source files remain selectively linkable: DNS
 is `spxresolve.c`, not part of the TCP state machine.

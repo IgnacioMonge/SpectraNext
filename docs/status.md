@@ -155,6 +155,10 @@ power cycles each require a separate test.
   on 1.1; production persistence policy is unchanged. [Procedure](persistence.md).
 - **USB/revision C:** separately validate visible layers, persistence, rename
   and ejection. Q15 does not certify USB or copying USB files to onboard flash.
+- **Long OPEN:** run `open-long-proof.tap` on `2.1-d4450169`. Expected
+  verdict: `PASS LONG OPEN`. It passed over HTTP on FuseX, which runs the same
+  Z80 ROM with its own controller code. HTTPS is untested.
+  [Build and fixture](storage.md#long-paths-and-signed-urls).
 
 Host, target-link and FuseX results below do not close these physical cases.
 Record board, exact firmware build and artifact hashes with each acceptance;

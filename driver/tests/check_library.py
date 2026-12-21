@@ -31,6 +31,7 @@ USES = {
     "spxssh_connect": {"spxn_resolve"},
     "spxmatch_open": {"spxn_resolve", "spxn_close", "spxmatch_socket_index"},
     "spxmount_mount": {"spxn_rom_error"},
+    "spxf_open_long": {"spxinfo_has_beta2"},
     "spxf_replace_atomic": {"spxn_rom_error_clear"},
     "spxtime_sntp": {
         "spxn_resolve",

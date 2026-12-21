@@ -126,7 +126,8 @@ short write.
   request that sets `Host`, `Content-Length`, `Transfer-Encoding`,
   `Connection` or `Expect`.
 - The method line and headers share 8 KiB. The body and the buffered response
-  are limited to 256 KiB each. The path keeps the 127-byte XFS name limit.
+  are limited to 256 KiB each. `spxf_open()` accepts a 127-byte path.
+  Use [`spxf_open_long()`](storage.md#long-paths-and-signed-urls) for up to 507.
 - Each mount keeps up to four cookies until it is unmounted.
 
 [Manufacturer's contract](https://docs.spectranext.net/filesystem/https-fs#sending-get-and-post-requests).

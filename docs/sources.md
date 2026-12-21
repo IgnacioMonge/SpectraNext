@@ -37,7 +37,16 @@ python3 driver/tests/test_input_ota.py build/firmware/2.1-d4450169
 python3 driver/tests/test_https_mount_ota.py build/firmware/2.1-d4450169/z80/page0b_xfs_filesystem.bin
 python3 driver/tests/test_spxvault_rom.py --rom-dir build/firmware/2.1-d4450169/z80
 python3 driver/tests/test_spxf_space_rom.py --beta2-flash build/firmware/2.1-d4450169/z80/flash.bin
+make -C driver library
+python3 driver/tests/test_open_long_ota.py driver/build/lib build/firmware/2.1-d4450169
 ```
+
+`test_open_long_ota.py` runs the compiled `spxf_open_long()` on the real
+dispatcher and XFS module, with a modeled controller. It passes on
+`2.0-79607872`, `2.0-cba36a12`, `2.1-9ba5a90d`, `2.1-981cb29b` and
+`2.1-d4450169` for names of 127 to 507 bytes. On FuseX 1.10.2-fusex-0.1 the
+`open-long-proof` TAP reported **`PASS LONG OPEN`** against the HTTP fixture.
+On 1.10.1-fusex-0.3, with ROM 1.5, it reported `PASS LONG OPEN REFUSED`.
 
 ## SDK and OTA review 2026-12-10
 

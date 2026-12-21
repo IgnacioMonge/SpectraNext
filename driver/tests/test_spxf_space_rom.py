@@ -11,7 +11,7 @@ from test_rom_dispatch import symbols
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def execute(work, data, sym, entry):
+def execute(work, data, sym, entry, counter=50000):
     src, out = work / "input.bin", work / "output.bin"
     src.write_bytes(data)
     subprocess.run(
@@ -25,7 +25,7 @@ def execute(work, data, sym, entry):
             "-end",
             hex(sym["done"]),
             "-counter",
-            "50000",
+            str(counter),
             "-output",
             str(out),
             str(src),

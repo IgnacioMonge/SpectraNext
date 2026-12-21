@@ -449,6 +449,51 @@ plus the errno values that its injected failures need. Its 16-bit seek storage
 matches this adapter and the sub-64K installer package surface, not the native
 `spxf_*` 32-bit seek API or the cartridge's RAM/flash implementation.
 
+### Long paths and signed URLs
+
+`spxf_open_long()` opens names of up to 507 bytes on reviewed 2.0 and 2.1
+builds, and returns `SPXN_ENOTSUP` on other firmware. Mount the root of the
+host, then pass the absolute URL with an optional slot prefix:
+
+```c
+/* Slot 3 is mounted as https://files.example/. Keep 4 spare bytes. */
+static char url[SPXF_LONG_PATH_SIZE] = "3:https://files.example/game.tap?sig=...";
+int16_t fd = spxf_open_long(url, SPXF_RDONLY, 0);
+```
+
+- The URL scheme must match the mount. The controller uses an absolute URL
+  unchanged. It normalizes any other name, which must fit in 255 bytes with
+  its leading slash.
+- `path` must be writable. The call moves its tail by four bytes and restores
+  the string before returning, also after an error.
+- A name longer than 127 bytes with a space returns `SPXN_EINVAL`. Encode it
+  as `%20`.
+- Names of up to 127 bytes and TNFS paths behave as in `spxf_open()` on any
+  firmware.
+
+The controller reads up to 508 path bytes when bit 15 of the OPEN flags is
+set: 128 at mailbox `$1008`, then 380 at `$108C`, after the flags and mode
+words. The manufacturer [documents this layout for FuseX](https://github.com/speccytools/fusex/blob/1.10.2-fusex-0.1/hacking/http-filesystem-post.md#long-open-paths-and-explicit-urls);
+the RP2350 code in the reviewed 1.6, 2.0 and 2.1 images also implements it. The ROM OPEN
+entry copies the whole string and then stores flags and mode over bytes
+128–131, so the driver leaves a gap there. **This use of the ROM entry is
+undocumented.** It is enabled only on the exact builds that were checked.
+
+A program with this single call links 689 bytes more than one that calls
+`spxf_open()`. Direct-source builds define `SPXF_ENABLE_LONG_OPEN` and add
+`spxinfo.c`.
+
+Build `driver/build/open-long-proof.tap` with `make -C driver open-long-proof`.
+Run `driver/tests/fusex_http_fixture.py` with Python 3, then:
+
+```sh
+tools/dev fusex-test driver/build/open-long-proof.tap --exe <FuseX-1.10.2-executable> --expect "PASS LONG OPEN" --reject FAIL
+```
+
+The fixture returns the length and byte sum of each path it receives. For a
+cartridge, build with `PROOF_HTTP_IP=<host-ip>` and start the fixture with
+`--bind <host-ip>`.
+
 `spxf_open_raw()` remains for proof code: it hands `DE` to the ROM untouched
 and clears `BC`. Normal code uses `spxf_open()`.
 

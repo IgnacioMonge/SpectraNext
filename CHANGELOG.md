@@ -4,6 +4,10 @@
 
 ### Added
 
+- Driver API 0.20.0 adds `spxf_open_long()`, which opens names of up to 507
+  bytes on reviewed 2.0 and 2.1 builds. A program can read a file from a long
+  signed URL without copying it to local XFS. Tested on FuseX; the cartridge
+  test is pending. [Long paths](docs/storage.md#long-paths-and-signed-urls).
 - `SPXN_Z80_IO` reduces resident TCP code in SDCC builds while keeping
   the C API and existing ROM bridge. C remains the default. The new
   `spxn-io-check` compares both implementations with normal and held

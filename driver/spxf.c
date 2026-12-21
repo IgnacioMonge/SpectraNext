@@ -19,6 +19,9 @@
 #include "lib/spxf/spxf_has_kind.c"
 #include "lib/spxf/spxf_open_raw.c"
 #include "lib/spxf/spxf_open.c"
+#ifdef SPXF_ENABLE_LONG_OPEN
+#include "lib/spxf/spxf_open_long.c"
+#endif
 #include "lib/spxf/spxf_read.c"
 #include "lib/spxf/spxf_write.c"
 #include "lib/spxf/spxf_seek.c"

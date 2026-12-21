@@ -74,6 +74,19 @@ int16_t spxf_open(const char *path, uint16_t flags, uint16_t mode) SPXN_CALLEE;
 /* DE reaches the ROM exactly as given; BC is zero. Kept for proof code. */
 int16_t spxf_open_raw(const char *path, uint16_t de) SPXN_CALLEE;
 
+/* OPEN for names up to 507 bytes, such as a signed URL on an HTTP(S) mount.
+   Pass the absolute URL, with the mount's own scheme, to have it used
+   unchanged; the controller normalizes other names and limits them to 255.
+   path is writable RAM with four spare bytes after its NUL
+   (SPXF_LONG_PATH_SIZE holds any case). The call edits it and restores it
+   before returning. Names over 127 bytes contain no spaces and need a
+   reviewed 2.0 or 2.1 build, else SPXN_ENOTSUP. Shorter names and TNFS
+   mounts follow spxf_open(). The archive links this call only when used;
+   direct-source builds define SPXF_ENABLE_LONG_OPEN and add spxinfo.c. */
+#define SPXF_LONG_NAME_MAX 507u
+#define SPXF_LONG_PATH_SIZE (2u + SPXF_LONG_NAME_MAX + 4u + 1u)
+int16_t spxf_open_long(char *path, uint16_t flags, uint16_t mode) SPXN_CALLEE;
+
 /* Both return the byte count, which may be short, or a negative error.
    spxf_read returns 0 at end of file (ROM carry with A = EOF $21) and for
    max == 0 without calling the ROM. */

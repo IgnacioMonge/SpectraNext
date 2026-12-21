@@ -1,4 +1,4 @@
-"""HTTP fixtures for the XFS mount and async latency proof TAPs."""
+"""HTTP fixtures for the XFS mount, async latency and long OPEN proof TAPs."""
 
 from argparse import ArgumentParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -18,6 +18,10 @@ class ProofHandler(BaseHTTPRequestHandler):
 
     def reply(self, send_body):
         data = self.files.get(self.path)
+        if self.path.startswith("/signed?"):
+            # Report the path as received, so a lost or changed byte shows up.
+            path = self.path.encode("latin-1")
+            data = b"%05d %05d" % (len(path), sum(path) % 65536)
         if send_body and self.path == "/delayed.json":
             sleep(1)
         self.send_response(404 if data is None else 200)
