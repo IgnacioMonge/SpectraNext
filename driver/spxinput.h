@@ -23,7 +23,7 @@ struct spxinput_gamepad {
     uint16_t vendor_id, product_id;
 };
 
-/* Operation 14, supported by stable 1.5 and beta 2.0. USB state 1 waiting,
+/* Operation 14, supported from firmware 1.5. USB state 1 waiting,
    2 detected, 3 unsupported, 4 device mode. detail is firmware-specific. */
 int16_t spxinput_gamepad(struct spxinput_gamepad *out) SPXN_FASTCALL;
 

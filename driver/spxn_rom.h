@@ -39,7 +39,7 @@
 #define ROM_UNLINK         0x3EB4  /* IXCALL: HL path */
 #define ROM_MKDIR          0x3EB7  /* IXCALL: HL path */
 #define ROM_RMDIR          0x3EBA  /* IXCALL: HL path */
-#define ROM_SIZE           0x3EBD  /* slot ABI on reviewed beta only */
+#define ROM_SIZE           0x3EBD  /* slot ABI from the 1.6 beta */
 #define ROM_FREE           0x3EC0
 #define ROM_STAT           0x3EC3  /* IXCALL: HL path, DE result */
 #define ROM_CHMOD          0x3EC6  /* IXCALL: HL path, DE mode */

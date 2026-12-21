@@ -52,6 +52,10 @@
   for building a TAP and loading it over Wi-Fi. The firmware guide compares
   stable and beta APIs and gives commands for the OTA and cartridge tests.
   [First TAP](docs/driver.md#build-your-first-tap) · [Firmware 2.0 guide](docs/firmware-2.0.md).
+- The API and storage guides state which features work on stable 2.0 and 2.1
+  instead of describing them as beta-only. The 2.1 guide documents GET and POST
+  requests through HTTP(S) mounts, and the ping guide covers building and
+  loading its TAP. [HTTP requests](docs/firmware-2.1.md#http-requests-through-files).
 - The standalone ping TAP builds against SDK 2.1 and accepts firmware
   2.0 and 2.1. Choose a LAN IPv4 address at the keyboard or use the gateway.
   A physical cartridge verified an Echo Reply from the LAN router on 2.0. The
@@ -62,7 +66,8 @@
 - `port local-test` accepts clean, initialized submodules at their pinned
   commits and fingerprints their tracked files before and after the build.
 - Synchronous engines, ICMP, expander control and configuration transactions
-  recognize the reviewed stable 2.0 and beta/stable 2.1 builds.
+  recognize the reviewed stable 2.0 and beta/stable 2.1 builds, including
+  `2.1-d4450169`. [Build comparison](docs/sources.md#ota-review-2026-12-21).
 - `SPXF_MOUNT_PROFILE_1_6` follows the XFS page-`$0B` jump-table vectors so
   `spxf_mount_profile_init()` recognizes reviewed 2.1 builds alongside 1.6
   and 2.0 regardless of handler relocation.

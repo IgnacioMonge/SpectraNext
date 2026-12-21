@@ -52,7 +52,7 @@ Starting with the reviewed 2.0 builds, programs can ping an IPv4 host, submit up
 bytes on either asynchronous engine channel, and query total and free space
 on an XFS mount. Firmware 2.0 also exposes extra Kempston buttons and I/O
 expander firmware updates. USB gamepad status and per-app settings work on
-stable 1.5 as well. [Firmware 2.0 beta guide](docs/firmware-2.0.md).
+stable 1.5 as well. [Firmware 2.0 guide](docs/firmware-2.0.md) · [Build and run the ping TAP](driver/icmp_proof/README.md) · [Ping from C](docs/api.md#ping-and-input-on-firmware-20-and-later).
 
 ### Hardware evidence
 

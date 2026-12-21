@@ -13,7 +13,7 @@
 #define SPXENGINE_OUTPUT_CAPACITY    128u
 #define SPXENGINE_OPERATION_CAPACITY 256u
 
-/* PNG/JPEG to a 6912-byte Spectrum screen on 1.6-5fa04408. Pass to either
+/* PNG/JPEG to a 6912-byte Spectrum screen from 1.6-5fa04408. Pass to either
    engine entry point. Firmware without this engine returns EENGINE. */
 #define SPXENGINE_IMAGE_SCR "image 256 192 scr resize=bilinear"
 
@@ -38,7 +38,7 @@
  * argument. Engines: "jsonpath" (alias "json"), "xpath" (each expression is
  * one output column), "cp" / "cp OFFSET LENGTH" (deletes the output first,
  * so copy to a fresh temporary and rename), "rm" (a missing file is
- * success) and "lz4". Firmware 1.6 beta also accepts "zip list" and
+ * success) and "lz4". Firmware from 1.6 also accepts "zip list" and
  * "zip extract 'member'" and the image engine (see SPXENGINE_IMAGE_SCR).
  * Raw -3 maps to SPXENGINE_EARCHIVE for zip, SPXENGINE_EARGV for
  * cp/rm/lz4/image, and SPXENGINE_EJSON for the parsers.

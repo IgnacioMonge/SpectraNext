@@ -147,23 +147,24 @@ separate unsigned result; close; unlink; mkdir/rmdir; rename; commit; atomic
 replace; and directory iteration. `READDIR` returns one NUL-terminated filename,
 not an esxDOS dirent, and requires a 256-byte destination.
 
-On XFS in 1.5 and 1.6, `spxf_telldir(dir, &pos)` saves a four-byte
+On XFS from firmware 1.5, `spxf_telldir(dir, &pos)` saves a four-byte
 `struct spxf_dirpos`. Use `spxf_seekdir(dir, &pos)` on the same open,
 unchanged directory to resume at the next entry. Other providers must
 implement the directory cursor ABI.
 
 `spxf_space(slot, SPXF_SPACE_TOTAL, &kib)` and `SPXF_SPACE_FREE` read a
-32-bit KiB count on the reviewed 1.6 beta. Zero free is a successful result.
+32-bit KiB count on the reviewed 1.6, 2.0 and 2.1 builds. Zero free is a successful result.
 On stable 1.5 the driver returns `SPXN_ENOTSUP`; an unmounted slot or a
-provider error on the beta returns `SPXN_EROM`. The output changes only on
+provider error on the supported builds returns `SPXN_EROM`. The output changes only on
 success. The archive links this feature on demand. Direct-source users add
 `spxf_space.c` and `spxf_space_rom.asm`.
 
 Storage rules that consumers must preserve:
 
 - Select the intended slot before each batch of path operations. Slot 0
-  normally mounts local XFS. HTTP(S) mounts are read-only. Store configuration
-  and saves on local XFS.
+  normally mounts local XFS. Store configuration and saves there. HTTP(S)
+  mounts cannot store files. On firmware 2.1 a read/write open sends
+  [a GET or POST request](firmware-2.1.md#http-requests-through-files).
 - Allow up to 127 name bytes for open, rename and replacement, and 253 for
   commit. A valid `0:`–`3:` prefix on an accepted input is separate from
   the XFS name. Native calls and retained reads recognize TNFS mounts and
@@ -268,25 +269,26 @@ calls. Reviewed 2.0 and 2.1 builds accept 511 input bytes excluding NUL.
 The legacy layout accepts 127.
 Both accept 127 output-path bytes and 255 operation bytes. [Engine contract](cart.md#asynchronous-engine-calls).
 
-On the reviewed 1.6 and 2.0 betas, pass `SPXENGINE_IMAGE_SCR` to either engine entry point
+On the reviewed 1.6, 2.0 and 2.1 builds, pass `SPXENGINE_IMAGE_SCR` to either engine entry point
 to convert PNG/JPEG input into a 6,912-byte Spectrum screen. After async
 completion, open the result on local XFS. `zip list` and
 `zip extract 'member'` use the same entry points. A missing engine returns
 `SPXENGINE_EENGINE`, so an application can load a preconverted resource on
-stable firmware.
+firmware 1.5.
 
 The native archive pulls each requested operation and its dependencies.
 
-## Ping and input on firmware 2.0
+## Ping and input on firmware 2.0 and later
 
 - `spxicmp_ping(&request)` sends one Echo Request. Supply a unicast IPv4
   address in network order, a 512-byte scratch buffer, an identifier/sequence
   pair, a deadline of 1–32767 ticks and result storage. Implement
   `spxicmp_ticks()` and `spxicmp_idle()` for your event loop. Success requires
   a matching peer, identifier, sequence, payload and checksum, followed by
-  a successful socket close. [Complete 48K example](../driver/beta2_proof/main.c).
+  a successful socket close. [Complete 48K example](../driver/beta2_proof/main.c) ·
+  [Ready-to-build ping TAP](../driver/icmp_proof/README.md).
 - `spxinput_gamepad(&pad)` reads HID state, Kempston input and USB vendor and
-  product IDs on stable and beta. For a game loop, `spxinput_kempston()`
+  product IDs on firmware 1.5 and later. For a game loop, `spxinput_kempston()`
   reads the port directly. On 2.0 and 2.1 bits 5, 6 and 7 mean Fire 2, Fire 3
   and Start. On 1.5 use bits 0–4. USB keyboards and controller buttons
   mapped to keys use the ordinary Spectrum keyboard interface.
@@ -294,7 +296,7 @@ The native archive pulls each requested operation and its dependencies.
   update state and progress. Only `SPXINPUT_EXPANDER_START` requests
   installation. While state is `SPXINPUT_EXPANDER_UPDATING`, use POLL.
   Ping and expander control return `SPXN_ENOTSUP` on older or unknown builds.
-  `spxinfo_has_beta2()` recognizes the reviewed 2.0 and 2.1 builds. [Reviewed identities](sources.md#sdk-and-ota-review-2026-12-10).
+  `spxinfo_has_beta2()` recognizes the reviewed 2.0 and 2.1 builds. [Reviewed identities](sources.md#ota-review-2026-12-21).
 
 ## Persistent program settings
 
@@ -370,7 +372,7 @@ add `#pragma output CRT_ENABLE_EIDI = 0x03` ([examples](../examples/README.md)).
 | `spxf_telldir(dir, &pos)` | Save a position in an open, unchanged directory |
 | `spxf_seekdir(dir, &pos)` | Resume after a saved position |
 | `spxf_closedir(dir)` | Close a directory |
-| `spxf_space(slot, counter, &kib)` | Total or free KiB on the 1.6 and 2.0 betas; `SPXN_ENOTSUP` on stable 1.5 |
+| `spxf_space(slot, counter, &kib)` | Total or free KiB on the reviewed 1.6, 2.0 and 2.1 builds; `SPXN_ENOTSUP` on 1.5 |
 | `spxf_open_count()` | Number of file and directory handles this driver holds |
 | `spxf_close_all()` | Close every file and directory handle before returning to BASIC |
 | `spxf_open_raw(path, de)` | Diagnostic open with a raw flags word; not for applications |
@@ -417,7 +419,7 @@ add `#pragma output CRT_ENABLE_EIDI = 0x03` ([examples](../examples/README.md)).
 
 | Function | Contract |
 | --- | --- |
-| `spxinput_kempston()` | Read Kempston port `$1F`; mask with `0x1F` on stable firmware |
+| `spxinput_kempston()` | Read Kempston port `$1F`; mask with `0x1F` on firmware 1.5 |
 | `spxinput_gamepad(&pad)` | USB gamepad state and vendor and product IDs (operation 14) |
 | `spxinput_expander(action, &status)` | Poll or start an accessory update on reviewed 2.0 and 2.1 builds |
 

@@ -1,8 +1,10 @@
 # SDK 2.1 and cartridge firmware 2.1
 
 The author released SDK **2.1** on 2026-12-10. SDK releases now use the
-firmware version number. Both OTA channels served **`2.1-981cb29b`** at
-review. The SDK ships the paged and no-page libraries for named Vault
+firmware version number. Both OTA channels served `2.1-981cb29b` at that
+review and **`2.1-d4450169`** on 2026-12-21. The later build only changes how
+the TNFS module parses a mount URL, and the driver admits both.
+[Comparison](sources.md#ota-review-2026-12-21). The SDK ships the paged and no-page libraries for named Vault
 entries and dual-channel engine calls. The native driver exposes the Vault
 functions through its own `sdcc_iy` API. [SDK release](https://github.com/spectranext/spectranext-sdk/releases/tag/2.1) · [Source and image identities](sources.md#sdk-and-ota-review-2026-12-10).
 
@@ -101,6 +103,38 @@ On FuseX 1.10.1-fusex-0.3 with the 1.5 ROM, a native call to
 `spxvault_exists()` returned `SPXVAULT_UNAVAILABLE`. The Z80 tests
 exercise the SDK calling convention and 16-bit return values. Full-size
 value transfers and the approval UI require separate cartridge evidence.
+
+## HTTP requests through files
+
+On firmware 2.1 an HTTP(S) mount can send a GET with custom headers or a POST
+through the ordinary file calls. Open the path with `SPXF_RDWR`, write the
+request, then read the response body and close the handle.
+
+```c
+static const char request[] =
+    "POST\r\nContent-Type: application/json\r\n\r\n{\"score\":120}";
+```
+
+Write the string without its terminating NUL, repeating `spxf_write()` after a
+short write.
+
+- The first line is `GET` or `POST` in uppercase. Zero or more header lines
+  and a blank line follow. Only POST accepts a body.
+- The first read sends the request once. **Closing before that read still sends
+  a POST** and discards its response. `spxf_close_all()` has the same effect.
+- The cartridge supplies `Host` and the POST `Content-Length`, and rejects a
+  request that sets `Host`, `Content-Length`, `Transfer-Encoding`,
+  `Connection` or `Expect`.
+- The method line and headers share 8 KiB. The body and the buffered response
+  are limited to 256 KiB each. The path keeps the 127-byte XFS name limit.
+- Each mount keeps up to four cookies until it is unmounted.
+
+[Manufacturer's contract](https://docs.spectranext.net/filesystem/https-fs#sending-get-and-post-requests).
+Stable 2.0 lacks this method line. The manufacturer describes an older POST
+format that starts with the headers, so check for firmware 2.1 before sending.
+The method table is present in all three reviewed 2.1 images and the behavior
+matches the [FuseX source](https://github.com/speccytools/fusex/commit/389465f3).
+The driver has not yet sent such a request on a cartridge or in FuseX.
 
 ## Engines and SDK tools
 

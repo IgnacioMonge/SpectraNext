@@ -30,8 +30,9 @@ driver, existing applications, and the hardware contracts behind both.
 ## Check evidence and compatibility
 
 - [Hardware evidence](status.md) records physical results and their test scope.
-- [SDK and firmware 2.1](firmware-2.1.md) covers Vault, authenticated HTTPS, engine compatibility and pending cartridge tests.
-- [Firmware 2.0 beta](firmware-2.0.md) covers new application APIs, peripherals and compatibility with stable 1.5.
+- [SDK and firmware 2.1](firmware-2.1.md) covers Vault, authenticated HTTPS, HTTP requests through files, engine compatibility and pending cartridge tests.
+- [Firmware 2.0](firmware-2.0.md) covers the application APIs and peripherals added since 1.5. Its beta review also applies to stable 2.0 and 2.1.
+- [Ping TAP](../driver/icmp_proof/README.md) sends an ICMP Echo to an address typed on the Spectrum.
 - [Persistence tests](persistence.md) explain MOUNTS replacement and the
   three-boot Q15 procedure.
 - [Firmware reviews](firmware-1.1.md) and [the 1.2 follow-up](firmware-1.2.md)

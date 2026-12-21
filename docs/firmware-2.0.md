@@ -1,5 +1,9 @@
 # Firmware 2.0 beta on Classic 48K
 
+These features later reached stable 2.0 and 2.1. The driver enables them on
+the [reviewed builds](sources.md#ota-review-2026-12-21). The rest of this
+page records the beta review.
+
 Reviewed on 2026-11-29. The production OTA was `1.5-540277fd` and beta
 was `2.0-79607872`. The latest SDK commit was `f62819b1`. The controller
 in the earlier `1.6-5fa04408` OTA reports **`1.5-64bb0624`** from operation

@@ -125,6 +125,7 @@ class BuildInstallerTests(unittest.TestCase):
                 "2.0-cba36a12",
                 "2.1-9ba5a90d",
                 "2.1-981cb29b",
+                "2.1-d4450169",
                 "0.10",
                 "1.0.0",
             ):
@@ -134,6 +135,10 @@ class BuildInstallerTests(unittest.TestCase):
         self.assertLess(
             build_installer.firmware_version("2.1-9ba5a90d", "beta"),
             build_installer.firmware_version("2.1-981cb29b", "stable"),
+        )
+        self.assertLess(
+            build_installer.firmware_version("2.1-981cb29b", "previous"),
+            build_installer.firmware_version("2.1-d4450169", "stable"),
         )
         self.assertLess(
             build_installer.firmware_version("0.9-6fc153a3", "minimum"),

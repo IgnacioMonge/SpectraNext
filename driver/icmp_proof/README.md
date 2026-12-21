@@ -9,10 +9,22 @@ standalone probe accepts firmware 2.0 and 2.1.
 
 ## Run on the cartridge
 
-With Wi-Fi connected and the TNFS resource selected, load the TAP from BASIC:
+[Build the TAP](#rebuild-and-check) and serve it from your computer. In
+PowerShell, use `tools\dev.cmd` instead of `tools/dev`.
+
+```sh
+tools/dev bootstrap-tnfs
+tools/dev deploy driver/build/icmp-proof.tap --name PING20.tap
+tools/dev tnfs
+```
+
+With the cartridge connected to Wi-Fi, load it from BASIC. Replace `<host-ip>`
+with the address printed by `tools/dev tnfs`.
 
 ```basic
-%tapein "/diagnostics/PING20.TAP"
+%mount 3,"tnfs://<host-ip>/"
+%fs 3
+%tapein "PING20.tap"
 LOAD ""
 ```
 

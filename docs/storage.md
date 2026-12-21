@@ -101,13 +101,13 @@ present. The portable `spxf_rename()` always uses public `$3EE4`. Stable 0.8 is
 not a supported platform target; the driver never calls its private module
 address.
 
-On stable 1.5 both capacity vectors enter the path dispatcher. On the
-1.6 and 2.0 betas they enter the mount dispatcher directly with the slot in A
-at `$0D68` and `$0D8A`, respectively.
+On firmware 1.5 both capacity vectors enter the path dispatcher. On the
+reviewed 1.6 beta they enter the mount dispatcher directly with the slot in A
+at `$0D68`. The reviewed 2.0 and 2.1 builds use `$0D8A`.
 `spxf_space()` checks the live vector and slot-dispatch instructions before
 the call and returns `SPXN_ENOTSUP` for an unknown layout. Local RAM and USB
 provide counters. The provider decides which backing store an overlay reports.
-TNFS on the reviewed beta returns an error. No slot change is required.
+TNFS on those builds returns an error. No slot change is required.
 
 `LSEEK` uses `C=0/1/2` for `SEEK_SET`/`SEEK_CUR`/`SEEK_END`. Its
 32-bit signed input is `DEHL`, and platform-minimum firmware `0.9-6fc153a3`
@@ -222,8 +222,9 @@ see `status.md`.
 - Four VFS handles open at once (`cart.md`). Files and directories
   share that budget.
 - Four mount slots, 0–3. Slot 0 is `xfs://ram/` at boot.
-- HTTP(S) mounts are **read-only**. Overlays, atlases, and data files
-  can live there; config and saved games cannot.
+- HTTP(S) mounts **cannot store files**. Overlays, atlases, and data files
+  can live there; config and saved games cannot. On firmware 2.1 a read/write
+  open sends [a GET or POST request](firmware-2.1.md#http-requests-through-files).
 - Without USB storage, new files land in RAM and die on power-off until
   committed (`spx commit`, `fscommit()`, or `CHMOD` with the commit flag).
   Firmware 1.1 can instead direct writes to USB. An existing committed name

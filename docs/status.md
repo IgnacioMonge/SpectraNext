@@ -166,7 +166,7 @@ earlier hardware evidence remains valid only for its recorded configuration.
 
 **Pending on physical hardware.** Build [the Vault example](../examples/vault/vault.c)
 with `make -C examples` and load `examples/build/vault.tap` on
-`2.1-981cb29b`. It uses the dedicated key `spectranext.example.vault` and
+`2.1-d4450169`. It uses the dedicated key `spectranext.example.vault` and
 the disposable value `vault-ok` (8 ASCII bytes). The first approved save on a new cartridge
 provisions its device key in one-time programmable memory.
 [Firmware review](firmware-2.1.md).

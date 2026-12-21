@@ -4,6 +4,41 @@ Binding provenance for the device canon. Read this file when validating or
 changing device facts; normal implementation work uses the relevant surface
 document instead.
 
+## OTA review 2026-12-21
+
+Both OTA channels served `2.1-d4450169`, built on 2026-12-11. The
+3,855,312-byte MXNS image has SHA-256
+`374e90377c5c44f0fa0f84cc8966373901f24627f62390d90fcb39e7c7567983`.
+The SDK and ROM repositories had no commits after the 2026-12-10 review.
+[Official image](https://ota.spectranext.net/2.1-d4450169-SPECTRAN.EXT).
+
+Compared with `2.1-981cb29b`:
+
+- The TNFS module on flash page `$03` clears the user and password pointers
+  of the mount record (`IX+6` to `IX+9`) before parsing a URL. A URL without
+  credentials previously left them unset. `spxmount` supplies all five
+  pointers itself and does not use this parser.
+- The other 31 Z80 flash pages, the ESP32-C3 application and the ROM filesystem
+  contents are identical. The RP2350 application differs in its GNU build ID,
+  the version string and two file timestamps.
+- Controller page `$48` differs only in the version string at `$23CD-$23D4`,
+  outside the code covered by the operation-22 signature (`$FEC8`).
+
+The controller identity, HTTPS mount, Vault dispatcher and XFS capacity checks
+passed on the unpacked image. The driver and the installer admit this exact
+build, ordered after `2.1-981cb29b`. Cartridge tests are pending.
+
+FuseX [1.10.2-fusex-0.1](https://github.com/speccytools/fusex/releases/tag/1.10.2-fusex-0.1)
+bundles the same Z80 flash and controller page byte for byte. The
+`bootstrap-fusex` pin stays at 1.10.1-fusex-0.3.
+
+```sh
+python3 driver/tests/test_input_ota.py build/firmware/2.1-d4450169
+python3 driver/tests/test_https_mount_ota.py build/firmware/2.1-d4450169/z80/page0b_xfs_filesystem.bin
+python3 driver/tests/test_spxvault_rom.py --rom-dir build/firmware/2.1-d4450169/z80
+python3 driver/tests/test_spxf_space_rom.py --beta2-flash build/firmware/2.1-d4450169/z80/flash.bin
+```
+
 ## SDK and OTA review 2026-12-10
 
 The official SDK release `2.1` points to commit

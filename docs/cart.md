@@ -85,7 +85,7 @@ non-scalar match, `-6` bad argv. For the `cp`, `rm` and `lz4` engines of
 `1.4-5217bab9`, `-3` means bad arguments, not a JSON parse error.
 
 The legacy operation copies at most 128 bytes from `HL`, 128 from `DE` and
-256 from `BC`, including terminators. Operation 22 in the 2.0 beta extends
+256 from `BC`, including terminators. Operation 22, from firmware 2.0, extends
 the input field at `HL` to 512 bytes.
 
 `driver/spxengine.c` exposes this as the optional zero-copy
@@ -102,7 +102,7 @@ engine returns the ordinary unknown-engine error. [ZIP operations](https://docs.
 Use `"jsonpath $.field"` for JSONPath; the generic operation string avoids a
 resident 256-byte concatenation buffer and permits other controller engines.
 
-The `1.6-5fa04408` beta accepts `image 256 192 scr resize=bilinear`
+Firmware from the `1.6-5fa04408` beta onward accepts `image 256 192 scr resize=bilinear`
 (`SPXENGINE_IMAGE_SCR`) on PNG/JPEG input. The controller's self-test expects
 a 6,912-byte SCR. Raw `-3` from `image` maps to `SPXENGINE_EARGV` in both
 the blocking call and the asynchronous result. Use `SPXENGINE_EENGINE` to
@@ -129,7 +129,7 @@ The Z80 module checks the operation-6 vector, argument copier and command
 submission code in controller page `$48` on first use. The reviewed 1.4, 1.5
 and 1.6 images have CRC16 `$E466` across those 67 bytes. Beta 2.0 uses
 operation 22 and CRC16 `$FEC8` over its vector, copier and submission helper.
-Stable 2.0 and both reviewed 2.1 images match this signature.
+Stable 2.0 and all three reviewed 2.1 images match this signature.
 An unrecognized layout returns
 `SPXN_ENOTSUP` before any mailbox write. The stable 1.5 RP2350 task sets up
 channel 1 at `0x10047398` and channel 0 at `0x10047F12`. The shared engine
@@ -269,8 +269,9 @@ is required before extending our hardware guarantees.
 At most four files or directories open at once. VFS handles are not
 socket fds. ROM-level file calls are `storage.md`.
 
-HTTP(s) mounts are read-only. They are not required to open a TCP
-socket.
+HTTP(S) mounts cannot store files. Firmware 2.1 can send
+[GET and POST requests](firmware-2.1.md#http-requests-through-files) through
+them. They are not required to open a TCP socket.
 
 Firmware 1.1 also provides SFTP mounts and optional DivMMC `esxdos://` mounts.
 The generic `spxmount_mount()` forwards protocol/credentials already; no new

@@ -459,7 +459,7 @@ tree must answer them before its first Spectranext build:
 | 48K only; assume no host banking (`memory.md`) | A tree that needs 128K has no Spectranext build |
 | No time syscall (`porting.md` q2) | Wall-clock time comes from `spxtime_sntp()` over UDP/123 or nowhere; relative clocks fine |
 | TLS off port 443 and SSH off port 22 only through the selector (`spxtls_connect_port()`, `spxssh_connect()`), not yet hardware-proven | MQTT 8883 or IRC 6697 depends on that proof |
-| Storage is XFS; HTTP mounts read-only | Config and saves need the RAM layer plus commit |
+| Storage is XFS; HTTP mounts cannot store files | Config and saves need the RAM layer plus commit |
 | NMI belongs to the cart | No own NMI handler; Magic is a hard pause |
 | Foreground only | No jump-table call from an ISR |
 | `ACCEPT` blocks until a peer arrives, with interrupts disabled and no timeout | The existing wait-for-client UI must surround the call; call it only after `SPXN_POLLCON`, never from a frame loop or ISR |
